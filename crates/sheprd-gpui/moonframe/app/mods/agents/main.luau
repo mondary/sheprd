@@ -3,14 +3,13 @@
 -- (its workspace, tab and pane) over the agent itself, and its status's word
 -- when its integration shows one. Orca and Minimal keep each agent to one
 -- line. Rows are their lines, sized by their text; the order is Sheprd's
--- sort (`app.sheprd.agent_sort`), the highlight the focused pane's, and a
--- click shows that pane.
+-- sort (`app.sheprd.agent_sort`), the highlight the focused pane's, a pencil
+-- at the end while its chat holds a draft not sent, a dot while the agent has
+-- a reply no one read, and a click shows that pane.
 local row = use "sheprd-row"
 local status_dot = use "sheprd-status-dot"
 local subhead = use "sheprd-subhead"
 
--- The tallest the list grows before it scrolls, leaving the worktrees room.
-local MOST = 280
 local LINK = "provider:sheprd"
 -- The status dot's slot, which the lines under a row's first step past.
 local DOT = 8
@@ -103,6 +102,23 @@ local function agent_row(agent: any, layout: any, theme: any)
 			style = { gap = gap },
 			status_dot { status = agent.status, theme = theme, height = DOT },
 			first,
+			-- A draft typed in the agent's chat and not sent, kept across
+			-- restarts (`app.sheprd` marks it).
+			if agent.drafted
+				then ui.icon { "pencil", class = "agent-drafted", size = "small", tooltip = "Draft not sent", style = { color = theme.accent or theme.foreground } }
+				else false,
+			-- A reply no one read, on any device (`app.sheprd` marks it); the
+			-- row's click shows the agent, which reads it.
+			if agent.unread
+				then ui.row {
+					class = "agent-unread",
+					width = 7,
+					height = 7,
+					shrink = false,
+					tooltip = "Unread",
+					style = { background = theme.unread or theme.foreground, radius = 3.5 },
+				}
+				else false,
 		},
 		if single then false else under(gap, who(agent, theme)),
 		if not single and agent.state
@@ -131,13 +147,14 @@ return mod {
 		for _, agent in sheprd.agents do
 			table.insert(rows, agent_row(agent, layout, theme))
 		end
+		-- It fills the pane the shell gives it, whose top edge resizes it.
 		return ui.column {
 			class = "sheprd-agents",
-			shrink = false,
+			grow = true,
 			gap = "none",
-			-- Sheprd's sidebar font: see src/theme.rs.
-			style = { background = theme.sidebar, font = "mono" },
-			ui.row { class = "sheprd-rule", height = 1, shrink = false, style = { background = theme.active } },
+			-- Sheprd's sidebar font (src/luau_window/theme.rs) at the size
+			-- step nearest its own (`sidebar_size`, src/sidebar/hosted.rs).
+			style = { background = theme.sidebar, font = "mono", size = theme.sidebar_size },
 			subhead {
 				text = "agents",
 				theme = theme,
@@ -153,9 +170,10 @@ return mod {
 					else nil,
 			},
 			ui.column {
-				max_height = MOST,
-				shrink = false,
+				grow = true,
 				scroll = true,
+				-- As Sheprd's own agents list, with no scrollbar.
+				scrollbar = false,
 				gap = "none",
 				ui.column { shrink = false, gap = "none", table.unpack(rows) },
 			},

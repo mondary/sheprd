@@ -39,6 +39,7 @@ impl<R: FnMut(Update)> Session<R> {
             .config
             .harness
             .zip(self.acp_session.as_ref().map(|id| id.0.to_string()));
+        self.keep_leaving();
         let resume = self
             .thread
             .switch(leaving, self.transcript.last_entry_id(), agent);
@@ -67,14 +68,19 @@ impl<R: FnMut(Update)> Session<R> {
         // The conversation stays; what the old agent alone held does not.
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;
+        // What the conversation worked on stays listed, added by hand too.
+        transcript.pull_requests = std::mem::take(&mut self.transcript.pull_requests);
         // Prompts typed while the old agent started go to the new one.
         transcript.queued = std::mem::take(&mut self.transcript.queued);
         transcript.harnesses = Some(Harnesses {
             available,
             current: Some(agent),
         });
+        super::known::seed(&self.config.known, Some(agent), &mut transcript);
         self.transcript = transcript;
         self.projector = self.projector.restart();
+        // Settings carried into the chat were for the agent it started with.
+        self.config.settings = None;
 
         // A new epoch: no client's cursor or logged change applies to the
         // new transcript, so every client replaces what it holds.
@@ -102,6 +108,7 @@ impl<R: FnMut(Update)> Session<R> {
             );
             self.emit(notice);
         }
+        self.recall_picks();
         (self.report)(Update::Harness(agent));
         self.report_activity();
         self.launch = Some(agent);

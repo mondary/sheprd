@@ -4,7 +4,7 @@
 
 <h1 align="center">Sheprd</h1>
 
-**SheprdPK — version 2026.11.08** · [English](README_en.md) · [Changelog du fork](docs/pk/CHANGELOG.md)
+**SheprdPK — version 2026.11.09** · [English](README_en.md) · [Changelog du fork](docs/pk/CHANGELOG.md)
 
 La barre Moonframe reprend les quotas et les ressources de la vue classique. Le panneau Git permet de choisir un dépôt dans un dossier parent. Le bouton **Details** place le panneau à droite, le masque, puis le place à gauche entre les workspaces et les onglets. [Documentation Moonframe](docs/moonframe.md) · [Soutenir le fork sur Ko-fi](https://ko-fi.com/pouark).
 
@@ -28,7 +28,9 @@ A native Rust/GPUI workspace for terminals and AI agents on macOS, Linux, and
 Windows. Organize repositories, worktrees, tabs and splits; chat with agents,
 review their changes, track pull requests and usage, and work across local,
 SSH and cloud machines. Browser previews, automations, mods and phone remote
-control connect those workflows in one app. The iPhone and iPad app is in a
+control connect those workflows in one app. MCP clients such as Claude Desktop,
+Cursor, and Codex can use it too, through [`sheprd mcp`](docs/cli.md#mcp), once
+turned on in Settings. The iPhone and iPad app is in a
 [TestFlight beta](https://sheprd.org/testflight/).
 
 Sheprd supports both an existing [Herdr](https://herdr.dev/) daemon and

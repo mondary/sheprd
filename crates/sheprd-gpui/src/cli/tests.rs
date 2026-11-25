@@ -4,19 +4,31 @@ use control::BrowserCommand;
 mod automation;
 mod browser_zoom;
 mod chat;
+mod chat_brief;
+mod chat_pull_requests;
 mod chat_shortcuts;
+mod chat_unread;
+mod classic;
 mod cloud_batch;
 mod cloud_exec;
 mod cloud_images;
 mod cloud_setup;
 mod control_commands;
+mod fleet;
 mod language;
 mod links;
 mod local_ports;
+mod machine;
+mod machine_agent;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod memory;
 mod menu_bar;
 mod mods;
 mod open_command;
+mod phone;
+mod pr_create;
+mod pr_merge;
 mod px0;
 mod quota;
 mod remote;
@@ -24,6 +36,7 @@ mod remote_update;
 mod security;
 mod ui_agent_group;
 mod ui_panel;
+mod ui_traces;
 mod usage_pick;
 mod worktrees;
 
@@ -65,7 +78,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "localhost:3000".into(),
             workspace: None,
-            focus: true,
+            focus: false,
             placement: None,
         })
     );
@@ -74,7 +87,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "demo.html".into(),
             workspace: None,
-            focus: true,
+            focus: false,
             placement: Some(control::Placement::Beside),
         })
     );
@@ -83,7 +96,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "demo.html".into(),
             workspace: None,
-            focus: true,
+            focus: false,
             placement: Some(control::Placement::Tab),
         })
     );

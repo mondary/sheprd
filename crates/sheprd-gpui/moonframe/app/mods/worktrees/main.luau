@@ -958,6 +958,8 @@ return mod {
 				ui.column {
 					grow = true,
 					scroll = true,
+					-- Sheprd's own sidebar scrolls with no scrollbar.
+					scrollbar = false,
 					padding = "small",
 					style = { gap = 4 },
 					table.unpack(tiles),
@@ -1073,6 +1075,8 @@ return mod {
 			ui.column {
 				grow = true,
 				scroll = true,
+				-- Sheprd's own sidebar scrolls with no scrollbar.
+				scrollbar = false,
 				gap = "none",
 				ui.column { shrink = false, gap = "none", table.unpack(rows) },
 			},

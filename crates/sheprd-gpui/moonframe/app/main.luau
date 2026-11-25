@@ -47,11 +47,22 @@ local function details_news(state: any)
 	return { to = "status", msg = { details_place = state.details_side, details_shown = state.details == true } }
 end
 
-local function details_pane(state: any, sheprd: any)
+local function cycle_details(state: any)
+	if not state.details then
+		state.details = true
+	elseif state.details_side == "left" then
+		state.details_side = "right"
+	else
+		state.details = false
+		state.details_side = "left"
+	end
+end
+
+local function details_pane(state: any)
 	return ui.pane {
 		size = 300,
 		min = 200,
-		visible = if sheprd.details_visible == nil then state.details else sheprd.details_visible,
+		visible = state.details,
 		ui.mount "details",
 	}
 end
@@ -160,14 +171,7 @@ return mod {
 
 	update = function(state, msg)
 		if msg == "toggle-details" then
-			if not state.details then
-				state.details = true
-			elseif state.details_side == "left" then
-				state.details_side = "right"
-			else
-				state.details = false
-				state.details_side = "left"
-			end
+			cycle_details(state)
 			return state, { details_news(state) }
 		elseif msg == "details-state" then
 			return state, { details_news(state) }
@@ -181,6 +185,14 @@ return mod {
 			state.left = msg.left
 			state.status_bar = msg.status_bar
 			state.titlebar = msg.titlebar or false
+			if type(msg.details_toggle) == "boolean" then
+				local changed = state.native_details_toggle ~= nil and state.native_details_toggle ~= msg.details_toggle
+				state.native_details_toggle = msg.details_toggle
+				if changed then
+					cycle_details(state)
+					return state, { details_news(state) }
+				end
+			end
 		elseif type(msg) == "table" and msg.sidebar_width then
 			-- The column's edge: its handle here, the width in Sheprd.
 			-- Returning a table would replace the state, so the drag goes on
@@ -213,7 +225,7 @@ return mod {
 	view = function(state, app)
 		local theme = app.sheprd_theme or {}
 		local sheprd = app.sheprd or {}
-		local pending = git_pending(sheprd, app.gitcounts, theme)
+		local pending = not state.titlebar and git_pending(sheprd, app.gitcounts, theme)
 		-- A host with a separate title-bar region reports its width, even
 		-- when zero. On older hosts an unknown region creates a second main
 		-- view (and a second window overlay).
@@ -351,8 +363,8 @@ return mod {
 						id = if left then "body-left" else "body-right",
 						divider = false,
 						table.unpack(if left
-							then { details_pane(state, sheprd), terminals }
-							else { terminals, details_pane(state, sheprd) }),
+							then { details_pane(state), terminals }
+							else { terminals, details_pane(state) }),
 					},
 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
 				},

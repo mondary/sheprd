@@ -1,7 +1,7 @@
 import Foundation
 
 /// How a computer is reached right now.
-public enum LinkStatus: Hashable, Sendable {
+public enum LinkStatus: Codable, Hashable, Sendable {
     case connecting
     case online(origin: String)
     /// Nothing answered, or the connection dropped; it retries by itself
@@ -12,6 +12,13 @@ public enum LinkStatus: Hashable, Sendable {
     /// The computer's Sheprd has no live API for this app: update Sheprd
     /// there. It keeps retrying, so an update is picked up by itself.
     case outdated
+
+    /// A reconnect attempt does not change what the person last saw until
+    /// the computer answers or the attempt fails.
+    public func presented(lastKnown: LinkStatus?) -> LinkStatus {
+        if case .connecting = self, let lastKnown, lastKnown != .connecting { return lastKnown }
+        return self
+    }
 }
 
 /// What a link reports: its status, and what its socket says.
@@ -87,6 +94,12 @@ public actor ComputerLink {
     private var watched: [LiveView: Cursor?] = [:]
     /// The size each watched terminal asked for, sent again on reconnect.
     private var sizes: [LiveView: TermSize] = [:]
+    /// The chats watched while no screen shows them, so again on reconnect.
+    private var background: Set<LiveView> = []
+    /// Whether agents on the computer may drive the app, once its person
+    /// has turned the switch on at all: `nil` sends nothing, as an older
+    /// computer would answer an error.
+    private var agentControl: Bool?
     private var connection: LiveConnection?
     /// The address `connection` is open at, and since when.
     private var connected: String?
@@ -125,11 +138,13 @@ public actor ComputerLink {
     }
 
     /// Watches `view`; for a chat, `since` is the cursor of the cached
-    /// transcript, so an unchanged chat costs no snapshot.
-    public func watch(_ view: LiveView, since: Cursor? = nil, size: TermSize? = nil) async {
+    /// transcript, so an unchanged chat costs no snapshot, and
+    /// `background` says no screen shows it (`LiveRequest.subscribe`).
+    public func watch(_ view: LiveView, since: Cursor? = nil, size: TermSize? = nil, background: Bool = false) async {
         watched[view] = .some(since)
         sizes[view] = size
-        try? await connection?.send(.subscribe(view, since: since, size: size))
+        if background { self.background.insert(view) } else { self.background.remove(view) }
+        try? await connection?.send(.subscribe(view, since: since, size: size, background: background))
     }
 
     /// Scrolls a watched terminal; dropped while the link is down, as a
@@ -142,7 +157,24 @@ public actor ComputerLink {
     public func unwatch(_ view: LiveView) async {
         guard watched.removeValue(forKey: view) != nil else { return }
         sizes[view] = nil
+        background.remove(view)
         try? await connection?.send(.unsubscribe(view))
+    }
+
+    /// Tells the computer whether its agents may drive the app (`drive`),
+    /// now and after every reconnect while allowed. A socket starts not
+    /// allowed, so a reconnect says nothing while it is off.
+    public func setAgentControl(_ allowed: Bool) async {
+        guard agentControl != allowed else { return }
+        let sent = agentControl != nil || allowed
+        agentControl = allowed
+        if sent { try? await connection?.send(.agentControl(allowed: allowed)) }
+    }
+
+    /// Answers the computer's `drive` numbered `id`; dropped while the
+    /// link is down, as the computer stopped waiting with the socket.
+    public func reply(id: UInt64, outcome: AgentOutcome) async {
+        try? await connection?.send(.driven(id: id, outcome: outcome))
     }
 
     /// The network changed: stop waiting and try every address again.
@@ -196,8 +228,9 @@ public actor ComputerLink {
                 reported = false
                 continuation.yield(.status(.online(origin: origin)))
                 for (view, since) in watched {
-                    try await opened.send(.subscribe(view, since: since, size: sizes[view]))
+                    try await opened.send(.subscribe(view, since: since, size: sizes[view], background: background.contains(view)))
                 }
+                if agentControl == true { try await opened.send(.agentControl(allowed: true)) }
                 let ending = try await follow(opened)
                 connection = nil
                 opened.close()
@@ -252,14 +285,14 @@ public actor ComputerLink {
                 if let held, let first = changes.first, !held.isFollowed(by: first.cursor) {
                     // A gap: what follows does not apply to what the phone
                     // holds. Ask again from where it is.
-                    try await opened.send(.subscribe(view, since: held))
+                    try await opened.send(.subscribe(view, since: held, background: background.contains(view)))
                     continue
                 }
                 watched[view] = .some(last.cursor)
             case let .reload(view):
                 if watched[view] != nil {
                     watched[view] = .some(nil)
-                    try await opened.send(.subscribe(view, since: nil, size: sizes[view]))
+                    try await opened.send(.subscribe(view, since: nil, size: sizes[view], background: background.contains(view)))
                 }
                 // Passed on as well, so the phone's log shows a view that
                 // keeps reloading.

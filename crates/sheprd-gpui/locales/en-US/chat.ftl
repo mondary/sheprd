@@ -202,9 +202,11 @@ chat-summary = Context summary
 chat-summary-show = Show
 chat-summary-hide = Hide
 
-# The side rail: the agent's plan and the files it changed.
+# The side rail: the agent's plan, the files it changed, and the pull
+# requests it worked on.
 chat-rail-plan = Plan
 chat-rail-changed = Changed
+chat-rail-pull-requests = Pull requests
 chat-rail-subagents = Sub-agents
 chat-rail-shells = Shells
 chat-rail-monitors = Monitors
@@ -250,6 +252,7 @@ chat-settings-search = Search…
 chat-settings-hint = { $name }: { $value }
 chat-settings-mode = Mode
 chat-settings-agent = Agent
+chat-settings-auto-accept = Auto-accept
 chat-settings-auto-accept-on = Auto-accepting
 chat-settings-auto-accept-off = Asks first
 chat-settings-no-match = No match
@@ -264,3 +267,6 @@ chat-form-read-only = Read-only transcript
 chat-form-range = { $min } to { $max }
 chat-form-not-ready = The agent is not ready to receive this form
 chat-form-busy = Finish your current message before sending this form
+
+chat-file-open = Open
+chat-file-on-host = File on the agent’s computer

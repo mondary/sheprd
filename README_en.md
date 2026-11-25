@@ -1,4 +1,4 @@
-# SheprdPK — version 2026.11.08
+# SheprdPK — version 2026.11.09
 
 [Français et documentation amont](README.md) · [Fork changelog](docs/pk/CHANGELOG.md)
 

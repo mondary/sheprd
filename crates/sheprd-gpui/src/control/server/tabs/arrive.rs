@@ -268,6 +268,77 @@ pub(super) fn devices(
     );
 }
 
+/// The virtual Mac called `name`, in a tab of the caller's workspace.
+/// Shows machine `name`, with its setup guide beside it when `setup`.
+pub(super) fn machine(
+    caller: &Caller,
+    name: String,
+    setup: bool,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    let Ok(name) = crate::machine::Name::try_from(name) else {
+        return incoming.respond(Response::error(
+            ErrorCode::InvalidRequest,
+            "A machine name takes letters, digits, '-', and '_', and starts with a letter or digit",
+        ));
+    };
+    // Resolve before the tab stores its name: the tab, live VM, and claims
+    // must all use the installed directory entry's spelling.
+    let resolved = std::rc::Rc::new(std::cell::RefCell::new(None));
+    #[cfg(target_os = "macos")]
+    {
+        let ready = resolved.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { crate::machine::resolve_name(&name) });
+        cx.spawn(async move |_: &mut gpui::AsyncApp| {
+            *ready.borrow_mut() = Some(read.await);
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        *resolved.borrow_mut() = Some(Ok::<_, crate::machine::Error>(name));
+    }
+    let ready = resolved.clone();
+    open_there(
+        caller,
+        incoming,
+        watches,
+        cx,
+        move |_| ready.borrow().is_some(),
+        move |view, workspace, window, cx| {
+            let name = match resolved.borrow_mut().take() {
+                Some(Ok(name)) => name,
+                Some(Err(error)) => return Response::error(ErrorCode::Failed, error.to_string()),
+                None => {
+                    return Response::error(ErrorCode::Timeout, "Machine name was not resolved");
+                }
+            };
+            #[cfg(target_os = "macos")]
+            if let Err(error) = crate::machine::check_capacity(&name) {
+                return Response::error(ErrorCode::Busy, error.to_string());
+            }
+            #[cfg(target_os = "macos")]
+            if setup {
+                crate::machine::guide::begin(&name, crate::machine::guide::Opening::Shown, cx);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = setup;
+            view.open_machine(name.clone(), window, cx);
+            opened(
+                view,
+                workspace,
+                "the machine",
+                cx,
+                |location| matches!(location, Location::Machine { name: open } if *open == name),
+            )
+        },
+    );
+}
+
 /// The workspace's issues in the activity bar's Issues section, listing the
 /// repository of `repo`, or of the workspace's focused pane.
 pub(super) fn orchestrator(

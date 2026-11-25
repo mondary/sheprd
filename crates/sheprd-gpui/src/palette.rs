@@ -772,6 +772,7 @@ impl SheprdWindow {
                     Command::ToggleMenuBar => crate::menus::IN_WINDOW,
                     // Only a build with the Moonframe window has a choice.
                     Command::SwitchWindowMode => cfg!(feature = "moonframe"),
+                    Command::OpenMachine | Command::NewMachine => cfg!(target_os = "macos"),
                     _ => true,
                 })
                 .map(|info| {

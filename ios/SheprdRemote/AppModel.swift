@@ -101,6 +101,9 @@ final class AppModel {
     /// A tab to switch to, from a Control or an intent; the root view
     /// shows it and clears it.
     var pendingTab: RootTab?
+    /// Whether `pendingTab` opens at its root, as an agent's open does:
+    /// the pages on top of it close. Cleared with `pendingTab`.
+    var pendingTabRoot = false
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
@@ -232,14 +235,22 @@ final class AppModel {
     }
     let sessions: Sessions
     let tokens: ActivityTokens
+    /// Settings' "Send test push", per computer.
+    let pushTests: PushTests
+    /// Settings' "Start Test Activity".
+    let activityTest: ActivityTest
     let fleet: Fleet
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
+    /// This phone as a member of the person's fleet.
+    let fleetMembership: FleetMembership
     let nearby = NearbyBrowser()
     let collapsed = CollapsedStore()
     let tagFilter = TagFilterStore()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
+    /// Agents on paired computers driving the app, where each is allowed.
+    let agents: AgentControl
     let termKeys = TermKeyStore()
     let bluetooth = NearbyBluetooth()
     /// Bluetooth presence with the computers that have it on.
@@ -256,8 +267,12 @@ final class AppModel {
         let sessions = Sessions()
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
+        pushTests = PushTests(sessions: sessions, tokens: tokens)
+        activityTest = ActivityTest(tokens: tokens)
         fleet = Fleet(sessions: sessions)
+        agents = AgentControl()
         hostLinks = HostLinks(sessions: sessions)
+        fleetMembership = FleetMembership(sessions: sessions)
         var loaded = false
         do {
             computers = try ComputerStore.load()
@@ -268,6 +283,7 @@ final class AppModel {
         }
         // Property observers do not run during `init`.
         tokens.computers = computers
+        fleet.agentsAllowed = { [agents] in agents.allows($0) }
         fleet.sync(computers)
         // Every relay a paired computer named is kept, so it is there to
         // pick from, and to dial, when that computer cannot be asked.
@@ -290,8 +306,20 @@ final class AppModel {
         presence.computers = computers
         hostLinks.computers = { [weak self] in self?.computers ?? [] }
         hostLinks.onPaired = { [weak self] in self?.add($0) }
-        fleet.onOnline = { [weak self] in self?.hostLinks.check($0) }
+        fleetMembership.computers = { [weak self] in self?.computers ?? [] }
+        fleetMembership.links = fleet
+        fleetMembership.onLinked = { [weak self] in self?.add($0) ?? false }
+        tokens.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
+        fleet.onOnline = { [weak self] computer in
+            self?.tokens.online(computer)
+            self?.hostLinks.check(computer)
+            self?.fleetMembership.online(computer)
+        }
         fleet.onTags = { [weak self] in self?.tagsArrived($0, for: $1) }
+        fleet.onDrive = { [weak self] id, command, computer in
+            guard let self else { return }
+            agents.perform(id, command, from: computer, model: self)
+        }
         fleet.onTagsAnswer = { [weak self] in self?.tagsAnswered($0, for: $1) }
         shortcuts.perform = { [weak fleet] actions in
             for action in actions {
@@ -319,18 +347,43 @@ final class AppModel {
         paths.start(queue: .main)
     }
 
-    func add(_ computer: Computer) {
+    /// The computers the lists show: the paired ones, or the demo's while
+    /// it runs. Settings and pairing still read `computers`.
+    var shownComputers: [Computer] { fleet.demo ? DemoFleet.computers : computers }
+
+    /// Whether there is anything to list: a paired computer or the demo.
+    /// Until then the app shows only its offer to install, pair, or explore
+    /// the demo, with no search, buttons, or tabs leading nowhere.
+    var hasComputers: Bool { !shownComputers.isEmpty }
+
+    /// Shows the demo's made-up computers until one is paired (`DemoFleet`).
+    func startDemo() {
+        guard computers.isEmpty else { return }
+        fleet.startDemo()
+    }
+
+    func endDemo() {
+        fleet.endDemo()
+        fleet.sync(computers)
+    }
+
+    /// Keeps `computer`; whether it was saved.
+    @discardableResult
+    func add(_ computer: Computer) -> Bool {
         var computer = computer
         computer.carryTags(from: computers)
         // A computer is its CA: pairing the same CA (or the same device id)
         // again replaces the old record. Names are display only.
         computers.removeAll { $0.fingerprint == computer.fingerprint || $0.device == computer.device }
         computers.append(computer)
-        save()
+        let saved = save()
         learnRelays(of: computer.relay)
         Task { await AppDelegate.enableAlerts() }
         Task { await tokens.sync(only: computer.fingerprint) }
         hostLinks.check(computer, force: true)
+        // A computer in a fleet offers joining it.
+        if computer.via == nil { Task { await fleetMembership.check(computer) } }
+        return saved
     }
 
     /// Turns Bluetooth presence on or off for one computer.
@@ -376,7 +429,9 @@ final class AppModel {
         guard let index = computers.firstIndex(where: { $0.device == device }),
               computers[index].relay != record
         else { return }
-        computers[index].relay = record
+        // The highest fleet record checked for it stays, so a lagging
+        // computer cannot roll it back to an older one.
+        computers[index].relay = record?.keepingSignedRev(of: computers[index].relay)
         save()
         learnRelays(of: record)
     }
@@ -447,18 +502,24 @@ final class AppModel {
         Task { await GitHubReads.reader.tokens.forget(lender: computer.device) }
     }
 
-    private func save() {
+    /// Saves the paired computers; whether that landed.
+    @discardableResult
+    private func save() -> Bool {
         do {
             try ComputerStore.save(computers)
+            return true
         } catch {
             log.error("Could not save the paired computers: \(error.localizedDescription, privacy: .public)")
             message = error.localizedDescription
+            return false
         }
     }
 
     /// Opens a Live Activity's or notification's link in the app.
     func open(_ url: URL) {
         guard let link = ChatLink(url: url) else { return }
+        // The test activity this phone started on itself opens no chat.
+        guard link.computerId != SelfTestPush.sender else { return }
         guard let fingerprint = link.fingerprint,
               let computer = computers.first(where: { $0.fingerprint == fingerprint })
         else {
@@ -469,6 +530,11 @@ final class AppModel {
         // An agent in a plain terminal alerts too, and opens its terminal,
         // even before this phone has heard of a new one.
         let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
+        // Its conversation, when the computer shows the agent's as a chat.
+        if !link.terminal, let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
+            pendingRoute = .chat(key, title: title)
+            return
+        }
         if link.terminal || terminal != nil {
             pendingRoute = .term(key, title: terminal?.terminal.label ?? "Terminal")
             return
@@ -523,7 +589,8 @@ final class AppModel {
 
     /// Starts a local activity with sample content and plays it through a
     /// few steps to done, to check the layouts and updates on a device
-    /// without an APNs key.
+    /// without any push. Its content is plain, so it shows the sealed
+    /// cover while the push relay is on.
     func startSample() {
         let facts = ChatActivityFacts(
             computer: computers.first?.name ?? "studio",
@@ -546,7 +613,7 @@ final class AppModel {
         do {
             id = try Activity.request(
                 attributes: ChatActivityAttributes(facts: facts),
-                content: .init(state: state, staleDate: nil)
+                content: .init(state: .plain(state), staleDate: nil)
             ).id
         } catch {
             sampleStatus = "Could not start: \(error.localizedDescription)"
@@ -570,14 +637,14 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(5))
             state.step = step
             state.planDone = min(3 + index, 4)
-            await Activity<ChatActivityAttributes>.activities.first { $0.id == id }?.update(.init(state: state, staleDate: nil))
+            await Activity<ChatActivityAttributes>.activities.first { $0.id == id }?.update(.init(state: .plain(state), staleDate: nil))
         }
         try? await Task.sleep(for: .seconds(5))
         state.phase = .finished
         state.summary = "Split the tests into four files; just ci passes."
         state.working = 1
         await Activity<ChatActivityAttributes>.activities.first { $0.id == id }?
-            .end(.init(state: state, staleDate: nil), dismissalPolicy: .after(.now + 60))
+            .end(.init(state: .plain(state), staleDate: nil), dismissalPolicy: .after(.now + 60))
     }
     #endif
 }

@@ -45,18 +45,26 @@ return mod {
 		local function status_toggle()
 			return control(status.view({}, app), "Details")
 		end
-		local toggle = assert(status_toggle(), "host without a titlebar toggle needs a status button")
+		local toggle = assert(status_toggle(), "the status bar needs a Details button")
 		assert(toggle.to == "shell" and not opened())
 		shell.update(layout, toggle.msg)
 		assert(opened(), "status button did not open Details")
 		shell.update(layout, toggle.msg)
 		assert(not opened(), "status button did not close Details")
-		shell.update(layout, toggle.msg) -- Local open must not override a native close.
-		for _, visible in { false, true, false } do
-			app.sheprd.details_visible = visible
-			assert(opened() == visible and not status_toggle(), "native titlebar must own visibility")
+		local function native_toggle(signal)
+			return shell.update(layout, {
+				left = 300, header = 34, activity_bar = 48, status_bar = 24,
+				titlebar = 0, details_toggle = signal,
+			})
 		end
-		app.sheprd.details_visible = nil
+		native_toggle(false)
+		assert(not opened(), "the initial native signal must not toggle Details")
+		local _, native_news = native_toggle(true)
+		assert(opened() and status_toggle() and native_news[1].msg.details_place == "left")
+		native_toggle(true)
+		assert(layout.details_side == "left", "repeated geometry reports must not cycle Details")
+		native_toggle(false)
+		assert(opened() and layout.details_side == "right", "native and status buttons share the same cycle")
 		local bar = status.init(nil)
 		status.update(bar, "toggle-version")
 		local _, about = status.update(bar, "choose-version")

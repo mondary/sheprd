@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.09] - 2026-11-25
+
+### Changed
+
+- Integrate upstream Sheprd `v20261123.1` while keeping the PK profiles, project groups, movable Details pane and native Moonframe indicators.
+
 ## [2026.11.08] - 2026-11-24
 
 ### Fixed

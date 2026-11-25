@@ -48,14 +48,14 @@ struct WorkspacesTab: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
         // No title, as Home and Settings have none; the search names it.
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0) }
-        .navigationDestination(item: $details) { ComputerScreen(device: $0) }
+        .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .forgetConfirmation($forgetting)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }
         #endif
         .toolbar {
-            if query.isEmpty, !ComputerTags.all(in: model.computers).isEmpty || model.computers.count > 1 {
+            if query.isEmpty, !ComputerTags.all(in: model.shownComputers).isEmpty || model.shownComputers.count > 1 {
                 ToolbarItem(placement: .topBarLeading) { TagFilterMenu() }
             }
             if query.isEmpty, machines.count > 1 {
@@ -122,16 +122,16 @@ struct WorkspacesTab: View {
         .refreshable { model.fleet.networkChanged() }
         .nearbyBanner()
         .overlay {
-            if model.computers.isEmpty {
+            if model.shownComputers.isEmpty {
                 ContentUnavailableView("No computers yet", systemImage: "desktopcomputer",
-                                       description: Text("Pair one in Settings to see its workspaces here."))
+                                       description: Text("Install Sheprd on your computer from [sheprd.org](https://sheprd.org), then pair it from Home to see its workspaces here."))
             }
         }
     }
 
     /// The computers the filter leaves.
     private var machines: [Fleet.Machine] {
-        let shown = model.tagFilter.shown(among: model.computers)
+        let shown = model.tagFilter.shown(among: model.shownComputers)
         return model.fleet.machines.filter { shown.contains($0.computer.device) }
     }
 
@@ -234,7 +234,7 @@ struct MachineStatus: View {
     var machine: Fleet.Machine
 
     var body: some View {
-        switch machine.status {
+        switch machine.presentedStatus {
         case .online:
             HStack(spacing: 6) {
                 if let waiting = machine.home?.waiting, waiting > 0 {
@@ -347,6 +347,7 @@ private struct WorkspaceRow: View {
                 if let counts { Text(counts).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 4)
+            if workspace.uncommitted == true { UncommittedMark() }
             WorkspacePullRequestBadge(workspace: workspace)
         }
     }
@@ -430,6 +431,21 @@ struct UnopenedPill: View {
     }
 }
 
+/// Uncommitted changes in a checkout: the pencil in a yellow square that
+/// Sheprd's sidebar draws.
+struct UncommittedMark: View {
+    var size: CGFloat = 20
+
+    var body: some View {
+        Image(systemName: "pencil").font(.system(size: size * 0.55, weight: .semibold))
+            .foregroundStyle(.yellow)
+            .frame(width: size, height: size)
+            .background(Color.yellow.opacity(0.15), in: .rect(cornerRadius: size * 0.28))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(Color.yellow.opacity(0.55), lineWidth: 1))
+            .accessibilityLabel("Uncommitted changes")
+    }
+}
+
 /// A pull request's number, colored as Sheprd colors its state.
 struct PullRequestPill: View {
     var pullRequest: Home.PullRequest
@@ -451,6 +467,7 @@ extension Home.PullRequest.Tone {
         case .attention: .red
         case .held: .orange
         case .merged: .purple
+        case .queued: .brown
         case .ready: .green
         case .waiting: .yellow
         case .other: .secondary
@@ -463,6 +480,7 @@ extension Home.PullRequest.Tone {
         case .attention: "xmark.circle.fill"
         case .held: "exclamationmark.triangle.fill"
         case .merged: "arrow.triangle.merge"
+        case .queued: "hourglass.circle.fill"
         case .ready: "checkmark.circle.fill"
         case .waiting: "clock.fill"
         case .other: "pencil.circle.fill"
@@ -474,6 +492,7 @@ extension Home.PullRequest.Tone {
         case .attention: "needs attention"
         case .held: "blocked or behind"
         case .merged: "merged"
+        case .queued: "queued to merge"
         case .ready: "ready to merge"
         case .waiting: "checks or review pending"
         case .other: "draft"

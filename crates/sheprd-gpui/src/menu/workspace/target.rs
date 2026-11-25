@@ -69,6 +69,14 @@ impl Source {
 }
 
 impl WorkspaceTarget {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn keeper(&self) -> sheprd_session::Keeper {
+        self.keeper
+    }
+
     pub(in crate::menu) fn new(
         snapshot: &ClientShellSnapshot,
         workspace: &ClientShellWorkspace,

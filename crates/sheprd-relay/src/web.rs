@@ -28,12 +28,13 @@ use axum::{
         ConnectInfo, FromRequestParts, Path, Request, State,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+pub use sheprd_dashboard::same_origin;
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -126,31 +127,6 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// Whether a request comes from the relay's own pages, or from no page at
-/// all. Browsers send `Sec-Fetch-Site`, or at least `Origin`, on every
-/// cross-site form post and WebSocket; a client that sends neither, such
-/// as `curl` or Sheprd, is not a browser being used against its owner.
-#[must_use]
-pub fn same_origin(headers: &HeaderMap) -> bool {
-    let text = |name| {
-        headers
-            .get(name)
-            .and_then(|value: &HeaderValue| value.to_str().ok())
-    };
-    if let Some(site) = text("sec-fetch-site") {
-        return matches!(site, "same-origin" | "none");
-    }
-    let Some(origin) = text("origin") else {
-        return true;
-    };
-    let host = text("host").unwrap_or_default();
-    let origin_host = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"));
-    origin_host
-        .is_some_and(|origin_host| !host.is_empty() && origin_host.eq_ignore_ascii_case(host))
-}
-
 async fn info(State(shared): State<Shared>) -> Json<Info> {
     Json(Info {
         listen_token: shared.hub.access.requires_token(),
@@ -206,23 +182,49 @@ fn refused(reason: Refused) -> Response {
     }
 }
 
-/// Sends a challenge and reads the peer's proof: the nonce it signed over,
-/// and its hello. `None` when the peer does not answer in time or sends
-/// something else.
-async fn challenge(socket: &mut WebSocket) -> Option<([u8; NONCE_LEN], Hello)> {
+/// Only invalid application data earns a strike. A cancelled relay race,
+/// lost cellular connection, or handshake deadline is not evidence of abuse.
+async fn challenge(
+    socket: &mut WebSocket,
+    hub: &Arc<Hub>,
+    address: IpAddr,
+) -> Option<([u8; NONCE_LEN], Hello)> {
     let mut nonce = [0; NONCE_LEN];
     getrandom::fill(&mut nonce).ok()?;
-    let challenge = ToPeer::Challenge {
-        nonce: URL_SAFE_NO_PAD.encode(nonce),
-        version: PROTOCOL,
+    let exchange = async {
+        let challenge = ToPeer::Challenge {
+            nonce: URL_SAFE_NO_PAD.encode(nonce),
+            version: PROTOCOL,
+        };
+        if !send(socket, &challenge).await {
+            return None;
+        }
+        loop {
+            match socket.recv().await {
+                Some(Ok(Message::Text(text))) => {
+                    let hello = serde_json::from_str(&text).ok();
+                    if hello.is_none() {
+                        hub.offend(address, Offense::Malformed);
+                    }
+                    return hello;
+                }
+                Some(Ok(Message::Binary(_))) => {
+                    hub.offend(address, Offense::Malformed);
+                    return None;
+                }
+                // Axum automatically responds to pings; control frames do
+                // not replace the hello or extend its absolute deadline.
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+            }
+        }
     };
-    if !send(socket, &challenge).await {
-        return None;
-    }
-    match timeout(HELLO_TIMEOUT, socket.recv()).await {
-        Ok(Some(Ok(Message::Text(text)))) => Some((nonce, serde_json::from_str(&text).ok()?)),
-        _ => None,
-    }
+    // Bound the send as well as the receive, including a stream of pings.
+    timeout(HELLO_TIMEOUT, exchange)
+        .await
+        .ok()
+        .flatten()
+        .map(|hello| (nonce, hello))
 }
 
 async fn listen(
@@ -250,9 +252,8 @@ async fn listen(
 }
 
 async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, host: Arc<str>) {
-    let Some((nonce, hello)) = challenge(&mut socket).await else {
-        hub.offend(address, Offense::Malformed);
-        return close(socket, code::PROTOCOL).await;
+    let Some((nonce, hello)) = challenge(&mut socket, &hub, address).await else {
+        return close_within(socket, code::PROTOCOL, HELLO_TIMEOUT).await;
     };
     let token = hello.token.as_deref().unwrap_or_default().as_bytes();
     let Some((key, signature)) = hello.decode() else {
@@ -370,9 +371,8 @@ async fn serve_dialer(
     host: Arc<str>,
     route: RouteId,
 ) {
-    let Some((nonce, hello)) = challenge(&mut socket).await else {
-        hub.offend(address, Offense::Malformed);
-        return close(socket, code::PROTOCOL).await;
+    let Some((nonce, hello)) = challenge(&mut socket, &hub, address).await else {
+        return close_within(socket, code::PROTOCOL, HELLO_TIMEOUT).await;
     };
     let Some((key, signature)) = hello.decode() else {
         hub.offend(address, Offense::Malformed);

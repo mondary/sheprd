@@ -82,7 +82,7 @@ return mod {
 			} else ui.spacer(),
 			ui.row {
 				align = "center", shrink = false, style = { gap = 14 },
-				if sheprd.details_visible == nil then details_item(state, theme) else false,
+				details_item(state, theme),
 				item("palette", "Theme", theme.subtext, { command = "themes" }, "provider:sheprd"),
 				item("keyboard", "Shortcuts", theme.subtext, { command = "keybindings" }, "provider:sheprd"),
 				item("command", "Commands", theme.subtext, { command = "command_palette" }, "provider:sheprd"),

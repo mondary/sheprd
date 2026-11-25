@@ -48,7 +48,15 @@ fn config(palette: &Palette) -> ThemeConfig {
     let mut colors = ThemeConfigColors::default();
     colors.accent = Some(color(active));
     colors.accent_foreground = Some(color(foreground));
-    colors.background = Some(color(background));
+    // Moonframe paints this behind its entire shell. On macOS native pages
+    // lie below GPUI, so the shell must leave their pixels untouched. The
+    // native window supplies the opaque base, and Sheprd paints its main
+    // region around pages. Panels and popovers keep their own solid colors.
+    colors.background = Some(if cfg!(target_os = "macos") {
+        "#00000000".into()
+    } else {
+        color(background)
+    });
     colors.border = Some(blend(14));
     colors.caret = Some(color(cursor));
     colors.danger = Some(color(danger));
@@ -81,14 +89,14 @@ fn config(palette: &Palette) -> ThemeConfig {
     colors.title_bar = Some(color(sidebar));
     colors.title_bar_border = Some(blend(14));
     colors.warning = Some(color(warning));
-    ThemeConfig {
-        colors,
-        font_family: Some(palette.font_family.clone().into()),
-        font_size: Some(palette.font_size),
-        mode: mode(dark),
-        name: "Sheprd".into(),
-        ..ThemeConfig::default()
-    }
+    // `ThemeConfig` is non-exhaustive: start from its default.
+    let mut config = ThemeConfig::default();
+    config.colors = colors;
+    config.font_family = Some(palette.font_family.clone().into());
+    config.font_size = Some(palette.font_size);
+    config.mode = mode(dark);
+    config.name = "Sheprd".into();
+    config
 }
 
 fn mode(dark: bool) -> ThemeMode {
