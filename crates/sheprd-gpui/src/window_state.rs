@@ -115,7 +115,7 @@ impl Global for WindowState {}
 impl WindowState {
     /// Called before starting GPUI. Fixtures never call this or install the global.
     pub(crate) fn load() -> Self {
-        let path = crate::preferences::state_dir().map(|dir| dir.join("window-state.json"));
+        let path = crate::preferences::state_dir().map(|dir| dir.join("window-state-pk.json"));
         let restored = path
             .as_ref()
             .map_or_else(Vec::new, |path| match read(path) {

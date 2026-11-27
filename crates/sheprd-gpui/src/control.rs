@@ -60,6 +60,9 @@ pub(crate) fn reload_command() -> String {
 /// named pipe on Windows.
 fn socket_path() -> crate::Result<PathBuf> {
     let state = crate::preferences::state_dir().ok_or(crate::Error::MissingStateRoot)?;
+    // The PK launcher and CLI must never focus or quit the official GUI.
+    #[cfg(target_os = "macos")]
+    let state = state.join("sheprdpk");
     Ok(socket::address(&state)?)
 }
 

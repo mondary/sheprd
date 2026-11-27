@@ -2,6 +2,24 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.12] - 2026-11-25
+
+### Fixed
+
+- Keep the legacy UI profile out of the official app and isolate SheprdPK preferences and tabs for side-by-side use.
+
+## [2026.11.11] - 2026-11-25
+
+### Fixed
+
+- Give SheprdPK its own UI settings, browser tabs and window state, independent of the official app.
+
+## [2026.11.10] - 2026-11-25
+
+### Fixed
+
+- Route SheprdPK's macOS launcher and CLI to their own control socket so launching PK does not bring up the official window.
+
 ## [2026.11.09] - 2026-11-25
 
 ### Changed
