@@ -586,7 +586,7 @@ impl SheprdWindow {
             let mut items: Vec<_> = self.workspace_fold_item(target).into_iter().collect();
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(item) = self.reveal_item() {
-                items.push(item);
+                items.insert(0, item);
             }
             items.push((WorkspaceMenuAction::RemoveProject, Label::REMOVE_PROJECT));
             return items;
@@ -606,12 +606,12 @@ impl SheprdWindow {
                 self.checkpoint_checkout().is_some(),
                 self.fan_out_item(),
             );
-            items.extend(self.workspace_fold_item(target));
-            items.extend(self.teleport_items());
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Some(item) = self.reveal_item() {
-                items.push(item);
+                items.insert(1, item);
             }
+            items.extend(self.workspace_fold_item(target));
+            items.extend(self.teleport_items());
             return items;
         }
         let mut items = vec![if target.muted {
@@ -619,6 +619,10 @@ impl SheprdWindow {
         } else {
             (WorkspaceMenuAction::Mute, Label::MUTE)
         }];
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(item) = self.reveal_item() {
+            items.insert(1, item);
+        }
         if target.can_create() || self.linked_new_worktree_target().is_some() {
             items.push((Dialog(WorkspaceAction::NewWorktree), Label::NEW_WORKTREE));
         }
@@ -633,10 +637,6 @@ impl SheprdWindow {
         }
         if self.note_checkout().is_some() {
             items.push((Dialog(WorkspaceAction::Note), Label::NOTE));
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if let Some(item) = self.reveal_item() {
-            items.push(item);
         }
         if target.worktree.is_some() && self.orchestrator_host() {
             items.push((WorkspaceMenuAction::Orchestrator, Label::ORCHESTRATOR));
@@ -949,7 +949,7 @@ impl SheprdWindow {
             WorkspaceMenuAction::TeleportBack => self.teleport_back(window, cx),
             WorkspaceMenuAction::ClearTeleported => self.clear_teleport_mark(window, cx),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            WorkspaceMenuAction::RevealInFileManager => self.reveal_workspace_target(window, cx),
+            WorkspaceMenuAction::RevealInFileManager => self.reveal_workspace_target(cx),
             WorkspaceMenuAction::Checkpoints => self.open_checkpoints(window, cx),
             WorkspaceMenuAction::FanOut => self.open_fan_out(window, cx),
             WorkspaceMenuAction::Script(kind) => self.run_workspace_script(kind, window, cx),
