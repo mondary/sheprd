@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.13] - 2026-11-30
+
+### Fixed
+
+- Keep the Orca agent mark before grouped project names, as on every workspace row.
+
 ## [2026.11.12] - 2026-11-25
 
 ### Fixed

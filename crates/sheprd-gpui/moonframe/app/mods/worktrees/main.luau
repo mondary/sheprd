@@ -631,6 +631,8 @@ local function group_row(group: any, session: any, layout: any, theme: any)
 			if group
 				then ui.icon { if group.folded then "folder-closed" else "folder-open", size = "small", style = { color = group.color } }
 				else false,
+			-- The agent's mark leads the name, as every workspace row draws it.
+			if session then status_dot { status = session.agent_status, theme = theme, height = DOT } else false,
 			ui.text {
 				if group then group.name else "Ungrouped",
 				class = "worktree-group-name",
@@ -639,7 +641,6 @@ local function group_row(group: any, session: any, layout: any, theme: any)
 				weight = if focused then "bold" else "medium",
 				style = { color = if focused then theme.foreground else theme.subtext },
 			},
-			if session then status_dot { status = session.agent_status, theme = theme, height = DOT } else false,
 		},
 		if group
 			then icon_button {
