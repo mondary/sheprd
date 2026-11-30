@@ -35,6 +35,11 @@ impl Label {
     pub(crate) const ORCHESTRATOR: Self = Self::new("worktree-popover-orchestrator");
     pub(crate) const REMOVE_PROJECT: Self = Self::new("worktree-popover-remove-project");
     pub(crate) const RENAME: Self = Self::new("worktree-popover-rename");
+    #[cfg(target_os = "linux")]
+    pub(crate) const REVEAL_IN_FILE_MANAGER: Self =
+        Self::new("worktree-popover-reveal-in-file-manager");
+    #[cfg(target_os = "macos")]
+    pub(crate) const REVEAL_IN_FINDER: Self = Self::new("worktree-popover-reveal-in-finder");
     pub(crate) const RUN_SCRIPT: Self = Self::new("worktree-popover-run-script");
     pub(crate) const RUN_SETUP_SCRIPT: Self = Self::new("worktree-popover-run-setup-script");
     pub(crate) const TELEPORT: Self = Self::new("worktree-popover-teleport");

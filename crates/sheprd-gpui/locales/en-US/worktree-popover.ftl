@@ -14,6 +14,8 @@ worktree-popover-fan-out = Fan out prompt...
 worktree-popover-fan-out-comparison = Fan-out comparison...
 worktree-popover-remove-project = Remove from list
 worktree-popover-rename = Rename
+worktree-popover-reveal-in-file-manager = Reveal in File Manager
+worktree-popover-reveal-in-finder = Reveal in Finder
 # Focuses the copy this workspace was teleported to.
 worktree-popover-go-to-teleported = Go to teleported copy
 worktree-popover-clear-teleported = Clear teleported mark

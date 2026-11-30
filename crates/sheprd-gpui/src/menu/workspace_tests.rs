@@ -28,6 +28,8 @@ mod naming;
 mod pull_requests;
 mod remote_branches;
 mod rename_double_click;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod reveal;
 #[cfg(all(feature = "container", any(target_os = "linux", target_os = "macos")))]
 mod sandbox_dispatch;
 #[cfg(all(

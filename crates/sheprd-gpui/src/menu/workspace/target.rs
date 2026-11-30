@@ -6,6 +6,9 @@ pub(crate) struct WorkspaceTarget {
     pub(in crate::menu) boot_id: String,
     pub(in crate::menu) id: String,
     pub(in crate::menu) label: String,
+    /// The folder the reveal action opens; only macOS and Linux offer it.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in crate::menu) cwd: String,
     pub(in crate::menu) worktree: Option<ClientShellWorktree>,
     pub(in crate::menu) close_members: Vec<String>,
     /// The key toggled by the sidebar row's chevron.
@@ -53,6 +56,8 @@ impl WorkspaceTarget {
             id,
             label,
             worktree,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            cwd: cwd.clone(),
             close_members: Vec::new(),
             fold_key: None,
             branch,
