@@ -295,6 +295,16 @@ impl SheprdWindow {
                                 .child(fl!("worktree-popover-backend", backend = backend.label())),
                         )
                     },
+                )
+                .children(
+                    items
+                        .iter()
+                        .find(|(action, _)| {
+                            matches!(action, WorkspaceMenuAction::RevealInFileManager)
+                        })
+                        .map(|&(action, label)| {
+                            self.render_workspace_header_icon(action, label, cx)
+                        }),
                 );
             let names = names.child(details);
             panel = panel.child(
@@ -391,6 +401,7 @@ impl SheprdWindow {
         let selected = Some(action) == self.menu.workspace_selected;
         let line = self.config.ui.line_height();
         let ink = rgb(theme.muted);
+        let detail_line = px((line * 0.9).max(12.));
         div()
             .id(label.id())
             .debug_selector(move || format!("workspace-menu-{}", label.english()))
@@ -398,7 +409,7 @@ impl SheprdWindow {
             .aria_label(label.text())
             .when(selected, |button| button.aria_active_descendant())
             .flex_none()
-            .size(px(line))
+            .size(detail_line)
             .flex()
             .items_center()
             .justify_center()
