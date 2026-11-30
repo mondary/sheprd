@@ -210,12 +210,13 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
     });
     // GPUI retains removed debug selectors; measure the remaining action panel.
     // Seven actions, in the tile grid and the rows below it, and the target
-    // header with its mute toggle: no PR section or stale metadata.
+    // header actions (the mute toggle and, on macOS and Linux, reveal): no PR
+    // section or stale metadata.
     let rows = cx.update(|_, cx| {
         let view = view.read(cx);
         let actions = view.workspace_menu_actions();
         assert!(actions[0].in_header());
-        actions.len() - 1
+        actions.iter().filter(|action| !action.in_header()).count()
     });
     assert_eq!(rows, 7);
     let panel = cx.debug_bounds("menu-panel").unwrap().size.height;

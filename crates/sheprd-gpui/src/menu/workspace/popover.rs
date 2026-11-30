@@ -309,12 +309,9 @@ impl SheprdWindow {
                     .items_start()
                     .gap(px(8.))
                     .child(names)
-                    .children(
-                        items
-                            .iter()
-                            .find(|(action, _)| action.in_header())
-                            .map(|&(action, label)| self.render_workspace_mute(action, label, cx)),
-                    ),
+                    .children(items.iter().filter(|(action, _)| action.in_header()).map(
+                        |&(action, label)| self.render_workspace_header_action(action, label, cx),
+                    )),
             );
         }
         if self
@@ -323,7 +320,7 @@ impl SheprdWindow {
             .as_ref()
             .is_some_and(|target| target.retained)
         {
-            for (action, label) in items {
+            for (action, label) in items.into_iter().filter(|(action, _)| !action.in_header()) {
                 panel = panel.child(self.render_workspace_row(action, label, cx));
             }
             if self.menu.pr.value.is_some() || self.pr_signed_in() {
@@ -366,6 +363,68 @@ impl SheprdWindow {
             panel = panel.child(self.render_workspace_pr(pr_width, cx));
         }
         panel
+    }
+
+    /// One of the header's actions: the mute toggle keeps its word, while a
+    /// reveal action stays an icon so the header never grows a line.
+    fn render_workspace_header_action(
+        &self,
+        action: WorkspaceMenuAction,
+        label: Label,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        match action {
+            WorkspaceMenuAction::Mute | WorkspaceMenuAction::Unmute => {
+                self.render_workspace_mute(action, label, cx)
+            }
+            _ => self.render_workspace_header_icon(action, label, cx),
+        }
+    }
+
+    fn render_workspace_header_icon(
+        &self,
+        action: WorkspaceMenuAction,
+        label: Label,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let selected = Some(action) == self.menu.workspace_selected;
+        let line = self.config.ui.line_height();
+        let ink = rgb(theme.muted);
+        div()
+            .id(label.id())
+            .debug_selector(move || format!("workspace-menu-{}", label.english()))
+            .role(Role::Button)
+            .aria_label(label.text())
+            .when(selected, |button| button.aria_active_descendant())
+            .flex_none()
+            .size(px(line))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::config::corners::CONTROL))
+            .border_1()
+            .border_color(Rgba { a: 0.5, ..ink })
+            .map(|button| match selected {
+                true => button.bg(rgb(theme.active)),
+                false => button,
+            })
+            .text_color(ink)
+            .cursor_pointer()
+            .on_hover(Self::workspace_hover(action, cx))
+            .when_some(action.icon(), |button, icon| {
+                button.child(
+                    svg()
+                        .path(icon)
+                        .size(px((line - 6.).clamp(8., ICON_SIZE - 4.)))
+                        .flex_none()
+                        .text_color(ink),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.activate_workspace_menu(action, window, cx);
+            }))
     }
 
     /// The header's toggle for the workspace's notifications, `action` with
