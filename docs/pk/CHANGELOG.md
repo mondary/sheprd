@@ -2,6 +2,13 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.15] - 2026-11-30
+
+### Fixed
+
+- The Details Files tab follows the focused workspace folder again: the files provider asks the running SheprdPK app for the focused workspace, instead of the official app or stale snapshots.
+- The local Details profile copy is back in sync with the built-in pane, so its Reveal button on the Files tab is active.
+
 ## [2026.11.14] - 2026-11-30
 
 ### Added

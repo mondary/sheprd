@@ -269,10 +269,11 @@ def snapshot_cwd(wsid):
     return None
 
 def cli_cwd():
-    for exe in (shutil.which("sheprd"), "/opt/homebrew/bin/sheprd",
+    for exe in (home + "/Applications/SheprdPK.app/Contents/MacOS/sheprd",
+                home + "/Applications/Sheprd Groupes.app/Contents/MacOS/sheprd",
+                shutil.which("sheprd"), "/opt/homebrew/bin/sheprd",
                 home + "/.local/bin/sheprd",
-                "/Applications/Sheprd.app/Contents/MacOS/sheprd",
-                home + "/Applications/Sheprd Groupes.app/Contents/MacOS/sheprd"):
+                "/Applications/Sheprd.app/Contents/MacOS/sheprd"):
         if not exe or not os.path.exists(exe):
             continue
         try:
