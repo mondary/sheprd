@@ -1,6 +1,6 @@
 // i18n: migrated
 use crate::{
-    APP_VERSION, SheprdWindow,
+    SheprdWindow,
     i18n::{Localize, fl},
     menu::Page,
     progress::{self, Progress},
@@ -316,7 +316,7 @@ impl SheprdWindow {
             | State::Ready { version }
             | State::Homebrew { version, .. }
             | State::Restart { version } => version.clone(),
-            State::Current => APP_VERSION.to_owned(),
+            State::Current => crate::app_version().to_owned(),
             _ => self
                 .updater
                 .latest_version()
@@ -410,7 +410,7 @@ impl SheprdWindow {
                             [
                                 (
                                     fl!("update-panel-current-version"),
-                                    APP_VERSION.to_owned(),
+                                    crate::app_version().to_owned(),
                                     "app-update-current-version",
                                 ),
                                 (

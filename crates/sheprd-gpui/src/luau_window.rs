@@ -32,7 +32,8 @@ mod theme;
 /// each mod's state). The classic window keeps its own under `herdr`, so
 /// neither reads or writes the other's. Moonframe finds these through `HOME`
 /// or the XDG variables, which Windows does not set for apps it starts.
-const NAME: &str = "sheprd";
+// The PK profile and Moonframe's persisted layout live under their own name.
+const NAME: &str = "sheprd-moonframe";
 /// The layout, compiled in: a release has no checkout to read it from.
 #[cfg(not(feature = "moonframe-studio"))]
 #[derive(moonframe::rust_embed::RustEmbed)]
@@ -366,6 +367,16 @@ fn other_window_held() -> bool {
     false
 }
 
+/// The local fork's version, from its embedded changelog, so About, the status
+/// bar and the update panel name what is actually running.
+pub(crate) fn pk_version() -> &'static str {
+    include_str!("../../../docs/pk/CHANGELOG.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ["))
+        .find_map(|line| line.split_once("] - ").map(|(version, _)| version))
+        .unwrap_or(crate::APP_VERSION)
+}
+
 /// Runs the app in the Luau window until it quits. The app's private entry
 /// points (`app::run_helpers`) have already had their turn.
 pub(crate) fn run() -> ExitCode {
@@ -409,7 +420,7 @@ pub(crate) fn run() -> ExitCode {
     let moonframe = Moonframe::new(NAME)
         .title(crate::constants::WINDOW_TITLE)
         .app_id(crate::constants::LINUX_APP_ID)
-        .version(crate::constants::APP_VERSION)
+        .version(pk_version())
         // The sparkles: ask an agent to change the layout or add something.
         // Over the compiled-in layout it writes to `~/.config/sheprd`, the
         // user's copies, never the release's own files.

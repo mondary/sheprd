@@ -399,7 +399,7 @@ fn own(path: &std::path::Path, wait: std::time::Duration) -> std::io::Result<std
 
 impl Store {
     pub(crate) fn path() -> Option<PathBuf> {
-        crate::preferences::state_dir().map(|dir| dir.join("browser-tabs.json"))
+        crate::preferences::state_dir().map(|dir| dir.join("browser-tabs-pk.json"))
     }
 
     /// Called before starting GPUI, like the window state. A missing or

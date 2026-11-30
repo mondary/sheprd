@@ -11,6 +11,18 @@ pub(super) const MAX_CLOSED_PROJECTS: usize = 128;
 pub(super) const MAX_CLOSED_PROJECT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const PREFIX: &str = "closed-project-";
 
+fn path_for_tabs(tabs: &Path) -> std::path::PathBuf {
+    let name = if tabs
+        .file_name()
+        .is_some_and(|name| name == "browser-tabs-pk.json")
+    {
+        "closed-projects-pk.json"
+    } else {
+        "closed-projects.json"
+    };
+    tabs.with_file_name(name)
+}
+
 #[derive(Deserialize, Serialize)]
 pub(super) struct Saved {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -25,7 +37,7 @@ pub(super) fn load(
     Option<state_file::Writer<Saved>>,
     Option<std::fs::File>,
 ) {
-    let Some(path) = tabs_path.map(|path| path.with_file_name("closed-projects.json")) else {
+    let Some(path) = tabs_path.map(path_for_tabs) else {
         return (Vec::new(), None, None);
     };
     let owner = match super::own(&path, wait) {
@@ -47,6 +59,24 @@ pub(super) fn load(
         .unwrap_or_default();
     let writer = state_file::Writer::start("closed-projects", path).ok();
     (projects, writer, Some(owner))
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::path_for_tabs;
+    use std::path::Path;
+
+    #[test]
+    fn pk_and_official_closed_projects_use_separate_files() {
+        assert_eq!(
+            path_for_tabs(Path::new("/state/browser-tabs.json")),
+            Path::new("/state/closed-projects.json")
+        );
+        assert_eq!(
+            path_for_tabs(Path::new("/state/browser-tabs-pk.json")),
+            Path::new("/state/closed-projects-pk.json")
+        );
+    }
 }
 
 impl Store {

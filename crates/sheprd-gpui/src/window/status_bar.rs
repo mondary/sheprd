@@ -6,7 +6,6 @@ use super::SheprdWindow;
 use crate::direction::Logical;
 use crate::i18n::{Localize, fl};
 use crate::{
-    APP_VERSION,
     config::status_bar::{AwakeScope, Button},
     device_tags::Status,
     state::ConnectionStatus,
@@ -184,7 +183,7 @@ impl SheprdWindow {
                     .aria_label(if self.updater.update_available() {
                         fl!("status-bar-update-available")
                     } else {
-                        fl!("status-bar-version", version = APP_VERSION)
+                        fl!("status-bar-version", version = crate::app_version())
                     })
                     .flex_none()
                     .whitespace_nowrap()
@@ -201,7 +200,7 @@ impl SheprdWindow {
                     .child(if self.updater.update_available() {
                         fl!("status-bar-update-available")
                     } else {
-                        APP_VERSION.to_owned()
+                        crate::app_version().to_owned()
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_app_update(false, window, cx);

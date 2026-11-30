@@ -1,0 +1,105 @@
+# SheprdPK changelog
+
+Local fork versions; upstream release notes are generated separately.
+
+## [2026.11.16] - 2026-11-30
+
+### Changed
+
+- Rebase SheprdPK on upstream `main`: the sidebar groups, project retention, Details pane, Changed panel, Edge Lighting and Orca marks now come from upstream, which carries the merged fork work.
+- Keep only the PK layer on top: the separate Moonframe profile, control socket, UI settings, browser tabs and window state, the About support link, and the PK version.
+
+## [2026.11.15] - 2026-11-30
+
+### Fixed
+
+- The Details Files tab follows the focused workspace folder again: the files provider asks the running SheprdPK app for the focused workspace, instead of the official app or stale snapshots.
+- The local Details profile copy is back in sync with the built-in pane, so its Reveal button on the Files tab is active.
+
+## [2026.11.14] - 2026-11-30
+
+### Added
+
+- Reveal button on the Details Files tab, opening the browsed folder in Finder or the file manager without needing Git.
+
+## [2026.11.13] - 2026-11-30
+
+### Fixed
+
+- Keep the Orca agent mark before grouped project names, as on every workspace row.
+
+## [2026.11.12] - 2026-11-25
+
+### Fixed
+
+- Keep the legacy UI profile out of the official app and isolate SheprdPK preferences and tabs for side-by-side use.
+
+## [2026.11.11] - 2026-11-25
+
+### Fixed
+
+- Give SheprdPK its own UI settings, browser tabs and window state, independent of the official app.
+
+## [2026.11.10] - 2026-11-25
+
+### Fixed
+
+- Route SheprdPK's macOS launcher and CLI to their own control socket so launching PK does not bring up the official window.
+
+## [2026.11.09] - 2026-11-25
+
+### Changed
+
+- Integrate upstream Sheprd `v20261123.1` while keeping the PK profiles, project groups, movable Details pane and native Moonframe indicators.
+
+## [2026.11.08] - 2026-11-24
+
+### Fixed
+
+- Closing a project from its menu removes its row from Spaces, and a retained project row offers "Remove from list".
+
+## [2026.11.07] - 2026-11-24
+
+### Fixed
+
+- `update-app.sh` reads the project changelog at the repository root after the umbrella grouping.
+
+## [2026.11.06] - 2026-11-24
+
+### Changed
+
+- SheprdPK lives in one umbrella repository now: this fork is its `vendor/` submodule and the local profiles sit beside it as `patch/`.
+
+## [2026.11.05] - 2026-11-24
+
+### Added
+
+- The Details button moves the column on each click: right of the tabs, hidden, then left between the workspaces and the tabs. The choice is kept.
+
+### Fixed
+
+- Give the native status metrics the bar's full height, so quotas, resources and the keep-awake cup show.
+
+## [2026.11.04] - 2026-11-24
+
+### Fixed
+
+- Restore the Moonframe status bar after native metrics become available at startup.
+
+## [2026.11.03] - 2026-11-24
+
+### Fixed
+
+- Show the read-only check for official releases in the App Updates panel instead of About.
+
+## [2026.11.02] - 2026-11-24
+
+### Added
+
+- Browse the changes, branch, and history of each Git checkout in a local parent folder.
+- Open About or check for updates from the status bar version menu.
+
+### Fixed
+
+- Share the classic status bar's provider usage, system resources and steaming keep-awake cup with Moonframe.
+- Pass Tab and Shift-Tab to the focused terminal rather than navigating the window.

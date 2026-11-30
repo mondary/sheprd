@@ -64,7 +64,7 @@ impl SheprdWindow {
                 div()
                     .debug_selector(|| "about-version".into())
                     .text_color(muted)
-                    .child(fl!("about-version", version = crate::APP_VERSION)),
+                    .child(fl!("about-version", version = crate::app_version())),
             )
             .child(
                 div()
@@ -91,7 +91,9 @@ impl SheprdWindow {
                     .child(self.about_link("about-homepage", fl!("about-website"), HOMEPAGE))
                     .child(self.about_link("about-website", "herdr.dev", WEBSITE))
                     // i18n: data
-                    .child(self.about_link("about-repository", "GitHub", REPOSITORY)),
+                    .child(self.about_link("about-repository", "GitHub", REPOSITORY))
+                    // i18n: data
+                    .child(self.about_link("about-support", "Ko-fi", "https://ko-fi.com/pouark")),
             )
             .child(
                 div()

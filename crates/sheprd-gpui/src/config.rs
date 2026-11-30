@@ -664,14 +664,14 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui.toml"))
+        Ok(config_root()?.join("herdr/config-gpui-pk.toml"))
     }
 
     /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this
     /// app's config rather than at Herdr's top level, so a folder Herdr adds
     /// later cannot collide with it.
     pub fn mods_dir() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/gpui-mods"))
+        Ok(config_root()?.join("herdr/gpui-mods-pk"))
     }
 
     pub fn local_path() -> Result<PathBuf> {

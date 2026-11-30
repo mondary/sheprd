@@ -106,6 +106,19 @@ mod log_targets;
 mod log_window;
 #[cfg(feature = "moonframe")]
 mod luau_window;
+
+/// The version the UI names: the fork's own in a Moonframe build, else the
+/// release the updater carries.
+pub(crate) fn app_version() -> &'static str {
+    #[cfg(feature = "moonframe")]
+    {
+        luau_window::pk_version()
+    }
+    #[cfg(not(feature = "moonframe"))]
+    {
+        APP_VERSION
+    }
+}
 mod machine;
 mod mark_layer;
 #[cfg(feature = "mcp")]
