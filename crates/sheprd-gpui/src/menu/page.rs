@@ -186,6 +186,9 @@ pub(crate) enum WorkspaceMenuAction {
     /// Forget a retained project: its row leaves Spaces until its folder is
     /// opened again.
     RemoveProject,
+    /// Show a local workspace folder in Finder or the system file manager.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    RevealInFileManager,
     Checkpoints,
     /// Send one prompt to several agents, or reopen their comparison.
     FanOut,
@@ -317,6 +320,8 @@ impl WorkspaceMenuAction {
             Self::TeleportBack => "icons/teleport-back.svg",
             Self::ClearTeleported => "icons/close.svg",
             Self::RemoveProject => "icons/close.svg",
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::RevealInFileManager => "icons/file.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
             Self::Orchestrator => "icons/github.svg",
