@@ -300,7 +300,11 @@ impl SheprdWindow {
                     items
                         .iter()
                         .find(|(action, _)| {
-                            matches!(action, WorkspaceMenuAction::RevealInFileManager)
+                            action.in_header()
+                                && !matches!(
+                                    action,
+                                    WorkspaceMenuAction::Mute | WorkspaceMenuAction::Unmute
+                                )
                         })
                         .map(|&(action, label)| {
                             self.render_workspace_header_icon(action, label, cx)
