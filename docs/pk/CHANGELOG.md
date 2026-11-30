@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.14] - 2026-11-30
+
+### Added
+
+- Reveal button on the Details Files tab, opening the browsed folder in Finder or the file manager without needing Git.
+
 ## [2026.11.13] - 2026-11-30
 
 ### Fixed

@@ -721,13 +721,33 @@ return mod {
 				material_image(material_folder_icon(nil, not state.files_collapsed, material)),
 				ui.text { string.upper(files.root or "Files"), weight = "bold", size = "small" },
 			}
+			-- Reveal the browsed folder in Finder or the file manager: the Files
+			-- tab works without Git, so the button lives here, beside the root,
+			-- through the same provider call the Git tab's Reveal uses.
+			local files_head = ui.row {
+				class = "details-files-head",
+				align = "center",
+				root_row,
+				ui.spacer(),
+				if type(files.path) == "string" and files.path ~= ""
+					then ui.row {
+						class = "details-reveal",
+						align = "center",
+						gap = "small",
+						msg = { reveal = files.path },
+						to = "provider:files",
+						tooltip = "Reveal in Finder",
+						ui.icon { name = "folder-open", size = "small", style = { color = theme.muted } },
+						ui.text { "Reveal", size = "small", tone = "muted" },
+					} else false,
+			}
 			if state.files_collapsed then
 				files_pane = ui.column {
 					class = "details-files-pane",
 					grow = true,
 					gap = "none",
 					padding = "small",
-					root_row,
+					files_head,
 				}
 			else
 				add("", 0)
@@ -736,7 +756,7 @@ return mod {
 					grow = true,
 					gap = "none",
 					padding = "small",
-					root_row,
+					files_head,
 					ui.list {
 						id = "details-files",
 						grow = true,
