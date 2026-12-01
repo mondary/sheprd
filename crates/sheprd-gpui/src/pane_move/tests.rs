@@ -88,6 +88,40 @@ fn arguments_name_every_target_explicitly() {
             "pane", "move", "w1:p1", "--tab", "w2:t1", "--split", "right", "--focus"
         ]
     );
+    let split_right = Request::new(
+        "w1:p1".into(),
+        Destination::Split {
+            tab_id: "w1:t1".into(),
+            target_pane_id: "w1:p2".into(),
+            direction: SplitDirection::Right,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        split_right.args(),
+        [
+            "pane",
+            "move",
+            "w1:p1",
+            "--tab",
+            "w1:t1",
+            "--split",
+            "right",
+            "--target-pane",
+            "w1:p2",
+            "--focus",
+        ]
+    );
+    let split_down = Request::new(
+        "w1:p1".into(),
+        Destination::Split {
+            tab_id: "w1:t1".into(),
+            target_pane_id: "w1:p2".into(),
+            direction: SplitDirection::Down,
+        },
+    )
+    .unwrap();
+    assert_eq!(split_down.args()[6], "down");
     let new_tab = Request::new(
         "w1:p1".into(),
         Destination::NewTab {
@@ -123,6 +157,17 @@ fn ids_the_cli_would_misread_are_refused() {
         ));
         assert!(matches!(
             Request::new("w1:p1".into(), Destination::Tab { tab_id: id.into() }),
+            Err(Error::InvalidId(_))
+        ));
+        assert!(matches!(
+            Request::new(
+                "w1:p1".into(),
+                Destination::Split {
+                    tab_id: "w1:t1".into(),
+                    target_pane_id: id.into(),
+                    direction: SplitDirection::Right,
+                }
+            ),
             Err(Error::InvalidId(_))
         ));
         assert!(matches!(

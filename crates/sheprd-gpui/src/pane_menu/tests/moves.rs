@@ -16,7 +16,13 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
     let is_move = |action: &Action| {
         matches!(
             action,
-            Action::MoveToNewTab | Action::MoveToNewWorkspace | Action::MoveTo
+            Action::MoveToNewTab
+                | Action::MoveToNewWorkspace
+                | Action::MoveTo
+                | Action::MoveRight
+                | Action::MoveLeft
+                | Action::MoveUp
+                | Action::MoveDown
         )
     };
     cx.update(|window, cx| {
@@ -45,7 +51,7 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
             v.open_pane_menu("inactive", Point::default(), window, cx);
             // One tab in one workspace: only the new places.
             let actions = v.menu.pane.as_ref().unwrap().actions();
-            assert_eq!(actions.iter().filter(|a| is_move(a)).count(), 2);
+            assert_eq!(actions.iter().filter(|a| is_move(a)).count(), 6);
             v.dismiss_menu(window, cx);
 
             let mut snapshot = snapshot();
@@ -65,7 +71,7 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
                     .iter()
                     .filter(|a| is_move(a))
                     .count(),
-                3
+                7
             );
             v.activate_pane_menu(Action::MoveTo, window, cx);
             assert_eq!(v.menu.page, Some(Page::MovePane));

@@ -56,6 +56,34 @@ fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
         (Method::PaneZoom, json!({"pane_id":"inactive", "mode":"on"}))
     );
     assert_eq!(Action::Zoom.label(&target), "Zoom");
+    assert_eq!(Action::MoveRight.label(&target), "Move to Right");
+    assert_eq!(Action::MoveLeft.label(&target), "Move to Left");
+    assert_eq!(Action::MoveUp.label(&target), "Move Up");
+    assert_eq!(Action::MoveDown.label(&target), "Move Down");
+    let split_moves = [
+        (
+            Action::MoveRight,
+            "inactive",
+            "w1:p1",
+            SplitDirection::Right,
+        ),
+        (Action::MoveLeft, "w1:p1", "inactive", SplitDirection::Right),
+        (Action::MoveDown, "inactive", "w1:p1", SplitDirection::Down),
+        (Action::MoveUp, "w1:p1", "inactive", SplitDirection::Down),
+    ];
+    for (action, source, target_pane_id, direction) in split_moves {
+        assert_eq!(
+            action.split_destination(&target),
+            Some((
+                source.to_owned(),
+                Destination::Split {
+                    tab_id: "w1:t1".into(),
+                    target_pane_id: target_pane_id.into(),
+                    direction,
+                }
+            ))
+        );
+    }
     let mut zoomed = original.clone();
     zoomed.tabs[0].zoomed = true;
     let target_zoomed = Target::capture(&zoomed, "inactive").unwrap();

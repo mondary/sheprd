@@ -2,7 +2,10 @@
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::{
-    SheprdWindow, close_modal::CloseConfirmation, menu::Page, pane_move::Destination,
+    SheprdWindow,
+    close_modal::CloseConfirmation,
+    menu::Page,
+    pane_move::{Destination, SplitDirection},
     search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
@@ -115,6 +118,10 @@ enum Action {
     MoveToNewWorkspace,
     /// Opens the picker of every destination.
     MoveTo,
+    MoveRight,
+    MoveLeft,
+    MoveUp,
+    MoveDown,
     EditScrollback,
     RightClick,
     Processes,
@@ -122,6 +129,25 @@ enum Action {
 }
 
 impl Action {
+    fn split_destination(self, target: &Target) -> Option<(String, Destination)> {
+        let focused = target.focused.clone()?;
+        let (source, target_pane_id, direction) = match self {
+            Self::MoveRight => (target.pane.clone(), focused, SplitDirection::Right),
+            Self::MoveLeft => (focused, target.pane.clone(), SplitDirection::Right),
+            Self::MoveDown => (target.pane.clone(), focused, SplitDirection::Down),
+            Self::MoveUp => (focused, target.pane.clone(), SplitDirection::Down),
+            _ => return None,
+        };
+        Some((
+            source,
+            Destination::Split {
+                tab_id: target.tab.clone(),
+                target_pane_id,
+                direction,
+            },
+        ))
+    }
+
     fn request(self, target: &Target) -> Option<(Method, Value)> {
         Some(match self {
             Self::SplitRight | Self::SplitDown => (
@@ -156,6 +182,10 @@ impl Action {
             | Self::MoveToNewTab
             | Self::MoveToNewWorkspace
             | Self::MoveTo
+            | Self::MoveRight
+            | Self::MoveLeft
+            | Self::MoveUp
+            | Self::MoveDown
             | Self::EditScrollback
             | Self::Processes
             | Self::Close => return None,
@@ -175,6 +205,10 @@ impl Action {
             Self::MoveToNewTab => fl!("pane-menu-move-to-new-tab"),
             Self::MoveToNewWorkspace => fl!("pane-menu-move-to-new-workspace"),
             Self::MoveTo => fl!("pane-menu-move-to"),
+            Self::MoveRight => fl!("pane-menu-move-right"),
+            Self::MoveLeft => fl!("pane-menu-move-left"),
+            Self::MoveUp => fl!("pane-menu-move-up"),
+            Self::MoveDown => fl!("pane-menu-move-down"),
             Self::EditScrollback => fl!("pane-menu-edit-scrollback"),
             Self::RightClick if target.right_click_passthrough => {
                 fl!("pane-menu-right-click-menu")
@@ -196,6 +230,10 @@ const ACTIONS: &[Action] = &[
     Action::MoveToNewTab,
     Action::MoveToNewWorkspace,
     Action::MoveTo,
+    Action::MoveRight,
+    Action::MoveLeft,
+    Action::MoveUp,
+    Action::MoveDown,
     Action::EditScrollback,
     Action::RightClick,
     Action::Processes,
@@ -218,6 +256,9 @@ impl PaneMenu {
                 Action::MoveTo => {
                     self.movable
                         && !(self.target.choices.is_empty() && self.target.devices.is_empty())
+                }
+                Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
+                    self.movable && self.target.focused.is_some()
                 }
                 Action::Processes => self.daemon.is_some(),
                 _ => true,
@@ -428,6 +469,11 @@ impl SheprdWindow {
             ),
             Action::MoveToNewWorkspace => self.move_pane(Destination::NewWorkspace, window, cx),
             Action::MoveTo => self.open_move_picker(cx),
+            Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
+                if let Some((source, destination)) = action.split_destination(&target) {
+                    self.move_pane_from(source, destination, window, cx);
+                }
+            }
             Action::Rename => {
                 let input = cx.new(SearchInput::new);
                 input.update(cx, |input, cx| {
