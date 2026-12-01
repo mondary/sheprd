@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     path::{Component, Path, PathBuf},
+    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -51,6 +52,16 @@ impl Native for Details {
         if self.current.as_deref() != Some(scope) {
             return;
         }
+        if let Some(path) = message
+            .get("reveal")
+            .and_then(Data::as_str)
+            .filter(|path| path.len() <= 4096)
+        {
+            if let Some(path) = reveal_target(Path::new(scope), path) {
+                reveal(&path);
+            }
+            return;
+        }
         if let Some(repo) = message
             .get("repository")
             .and_then(Data::as_str)
@@ -68,6 +79,39 @@ impl Native for Details {
             return;
         }
         self.tick(host);
+    }
+}
+
+fn reveal_target(root: &Path, supplied: &str) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let supplied = Path::new(supplied);
+    let path = if supplied.is_absolute() {
+        supplied.to_owned()
+    } else {
+        root.join(supplied)
+    }
+    .canonicalize()
+    .ok()?;
+    path.starts_with(&root).then_some(path)
+}
+
+fn reveal(path: &Path) {
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let result = Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
+    #[cfg(target_os = "linux")]
+    let result = Command::new("xdg-open")
+        .arg(if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        })
+        .spawn();
+    if let Err(error) = result {
+        tracing::warn!(category = "details", %error, "could not reveal the Details path");
     }
 }
 

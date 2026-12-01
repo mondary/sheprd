@@ -1,42 +1,130 @@
 -- The right pane: the focused worktree and the agents in it. Open it from
 -- Details in the title bar.
-local function choice(text, message, to)
-	return ui.row { align = "center", msg = message, to = to, padding = "small", ui.text { text, truncate = true } }
+local MATERIAL_EXT = {
+	adoc = "asciidoc.png", asm = "assembly.png", astro = "astro.png", bash = "console.png",
+	c = "c.png", cc = "cpp.png", cjs = "javascript.png", cpp = "cpp.png", cs = "csharp.png",
+	css = "css.png", csv = "table.png", cxx = "cpp.png", dart = "dart.png", diff = "diff.png",
+	ex = "elixir.png", exs = "elixir.png", fish = "console.png", gif = "image.png", go = "go.png",
+	gql = "graphql.png", graphql = "graphql.png", h = "h.png", hpp = "hpp.png", html = "html.png",
+	java = "java.png", js = "javascript.png", json = "json.png", jsonc = "json.png", jsx = "react.png",
+	kt = "kotlin.png", lua = "lua.png", luau = "luau.png", md = "markdown.png", mdx = "mdx.png",
+	mjs = "javascript.png", mp3 = "audio.png", mp4 = "video.png", pdf = "pdf.png", php = "php.png",
+	plist = "xml.png", png = "image.png", ps1 = "powershell.png", py = "python.png", rb = "ruby.png",
+	rs = "rust.png", rst = "markdown.png", sass = "sass.png", scss = "sass.png", sh = "console.png",
+	sql = "database.png", svelte = "svelte.png", svg = "svg.png", swift = "swift.png", toml = "toml.png",
+	ts = "typescript.png", tsx = "react_ts.png", txt = "document.png", vue = "vue.png", wasm = "webassembly.png",
+	xml = "xml.png", yaml = "yaml.png", yml = "yaml.png", zig = "zig.png", zip = "zip.png", zsh = "console.png",
+}
+
+local MATERIAL_FILES = {
+	[".env"] = "tune.png", [".env.local"] = "tune.png", [".gitignore"] = "git.png",
+	[".gitmodules"] = "git.png", ["agents.md"] = "agent.png", ["changelog.md"] = "changelog.png",
+	["dockerfile"] = "docker.png", ["go.mod"] = "go-mod.png", ["go.sum"] = "go-mod.png",
+	["license"] = "license.png", ["license.md"] = "license.png", ["makefile"] = "makefile.png",
+	["package-lock.json"] = "nodejs.png", ["package.json"] = "nodejs.png", ["pnpm-lock.yaml"] = "pnpm.png",
+	["pyproject.toml"] = "python-misc.png", ["readme"] = "readme.png", ["readme.md"] = "readme.png",
+	["requirements.txt"] = "python-misc.png", ["tsconfig.json"] = "tsconfig.png", ["yarn.lock"] = "yarn.png",
+}
+
+local function material_icon(path: string, material: any): string?
+	if not material then return nil end
+	local lower = string.lower(path)
+	local base = string.match(lower, "([^/]+)$") or lower
+	local icon = MATERIAL_FILES[base] or MATERIAL_EXT[string.match(base, "%.([^.]+)$") or ""]
+	return if icon and material.icons[icon] then `{material.dir}/{icon}` else nil
 end
 
-local function local_pane(tab, focused, data)
+local function material_folder(name: string?, open: boolean, material: any): string?
+	local folders = material and material.folders
+	if not folders then return nil end
+	local index = if name then folders.names[string.lower(name)] else nil
+	local pair = if index then folders.styles[index] else folders.root
+	local icons = pair or folders.default or {}
+	local icon = icons[if open then 2 else 1]
+	return if icon then `{material.dir}/{icon}` else nil
+end
+
+local function material_image(src: string?)
+	return if src then ui.image { src = src, fit = "contain", width = 16, height = 16 } else false
+end
+
+local function choice(text, message, to, icon)
+	return ui.row {
+		align = "center", gap = "small", msg = message, to = to, padding = "small",
+		material_image(icon) or ui.icon { "folder", size = "small" },
+		ui.text { text, truncate = true },
+	}
+end
+
+local function reveal_button(scope, path)
+	return ui.row {
+		class = "details-reveal",
+		align = "center", gap = "small", padding = { x = 6 },
+		msg = { scope = scope, reveal = path }, to = "provider:sheprd_details",
+		tooltip = "Reveal in Finder",
+		ui.icon { "folder-open", size = "small" },
+		ui.text { "Reveal", size = "small", tone = "muted" },
+	}
+end
+
+local function changed_file(name, path, added, removed, material)
+	return ui.row {
+		align = "center", gap = "small",
+		material_image(material_icon(path, material)) or ui.icon { "file", size = "small" },
+		ui.text { name, truncate = true },
+		ui.spacer(),
+		if added and added ~= "0" and added ~= "-" then ui.text { `+{added}`, size = "small", tone = "muted" } else false,
+		if removed and removed ~= "0" and removed ~= "-" then ui.text { `-{removed}`, size = "small", tone = "muted" } else false,
+	}
+end
+
+local function local_pane(tab, focused, data, material)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
 	local rows = {}
 	local provider = "provider:sheprd_details"
 	if tab == "files" then
-		if data.parent then table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider)) end
+		table.insert(rows, ui.row {
+			align = "center",
+			ui.text { if data.directory == "" then (data.scope or "Files") else data.directory, weight = "semibold", truncate = true },
+			ui.spacer(),
+			reveal_button(data.scope, data.directory or ""),
+		})
+		if data.parent then
+			table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider, material_folder(nil, true, material)))
+		end
 		for _, file in data.files or {} do
-			table.insert(rows, if file.dir then choice(`▸ {file.name}`, { directory = file.relative, scope = data.scope }, provider)
-				else ui.row {
-					align = "center", gap = "small",
-					ui.icon { "file", size = "small" },
-					ui.text { file.name, truncate = true },
-					ui.spacer(),
-					if file.added and file.added ~= "0" and file.added ~= "-"
-						then ui.text { `+{file.added}`, size = "small", tone = "muted" } else false,
-					if file.removed and file.removed ~= "0" and file.removed ~= "-"
-						then ui.text { `-{file.removed}`, size = "small", tone = "muted" } else false,
-				})
+			if file.dir then
+				table.insert(rows, choice(`▸ {file.name}`, { directory = file.relative, scope = data.scope }, provider, material_folder(file.name, false, material)))
+			else
+				table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material))
+			end
 		end
 		if #rows == 0 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
 	else
 		local git = data.git
 		if not git then return ui.text { "No checkout found", tone = "muted" } end
 		if #data.repos > 1 then
-			for _, repo in data.repos do table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider)) end
+			for _, repo in data.repos do
+				table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
+			end
 		end
-		table.insert(rows, ui.text { git.path, weight = "bold", truncate = true })
+		table.insert(rows, ui.row {
+			align = "center", gap = "small",
+			ui.text { git.path, weight = "bold", truncate = true },
+			ui.spacer(),
+			reveal_button(data.scope, git.path),
+		})
 		table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted" })
 		table.insert(rows, ui.text { "Changes", weight = "semibold" })
 		for _, change in git.changes or {} do
-			table.insert(rows, ui.row { gap = "small", ui.text { change.status }, ui.row { grow = true, ui.text { change.path, truncate = true } },
-				if change.counts then ui.text { `+{change.counts[1]} −{change.counts[2]}` } else false })
+			table.insert(rows, ui.row {
+				align = "center", gap = "small",
+				material_image(material_icon(change.path, material)) or ui.icon { "file", size = "small" },
+				ui.text { change.status },
+				ui.row { grow = true, ui.text { change.path, truncate = true } },
+				if change.counts then ui.text { `+{change.counts[1]} −{change.counts[2]}` } else false,
+			})
 		end
 		if not git.changes or #git.changes == 0 then table.insert(rows, ui.text { if git.changes then "Clean" else "Status unavailable", tone = "muted" }) end
 		table.insert(rows, ui.text { "History", weight = "semibold" })
@@ -46,6 +134,7 @@ local function local_pane(tab, focused, data)
 end
 
 return mod {
+	subscribe = { "provider/sheprd_details", "provider/material" },
 	init = function(previous)
 		return previous or {}
 	end,
@@ -57,6 +146,7 @@ return mod {
 	view = function(state, app)
 		local sheprd = app.sheprd or { workspaces = {}, agents = {} }
 		local theme = app.sheprd_theme or {}
+		local material = app.material
 		local focused
 		for _, workspace in sheprd.workspaces do
 			if workspace.focused then
@@ -93,7 +183,7 @@ return mod {
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
 			if state.tab == "agents"
 				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
-				else local_pane(state.tab or "git", focused, app.sheprd_details),
+				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
 		}
 	end,
 }

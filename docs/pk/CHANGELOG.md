@@ -2,6 +2,13 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.25] - 2026-12-01
+
+### Changed
+
+- Use Material Icon Theme file and folder icons in the native Details panel when an icon pack is installed; keep generic icons as fallback. The PK profile no longer overrides native Details.
+- Add Reveal in Finder controls to the native Files and Git tabs.
+
 ## [2026.11.24] - 2026-12-01
 
 ### Changed

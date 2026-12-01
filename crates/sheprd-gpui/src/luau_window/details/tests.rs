@@ -59,3 +59,16 @@ fn files_show_numstat_for_a_repository_nested_in_the_focused_folder() -> anyhow:
     assert_eq!(file["removed"], "1", "{state}");
     Ok(())
 }
+
+#[test]
+fn reveal_paths_stay_inside_the_focused_folder() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("project");
+    fs::create_dir(&root)?;
+    fs::write(root.join("README.md"), "contents")?;
+    fs::write(tmp.path().join("outside.txt"), "outside")?;
+    let expected = root.canonicalize()?.join("README.md");
+    assert_eq!(reveal_target(&root, "README.md"), Some(expected));
+    assert_eq!(reveal_target(&root, "../outside.txt"), None);
+    Ok(())
+}
