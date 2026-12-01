@@ -172,7 +172,14 @@ fn project_group_action(message: &Data) -> Option<Action> {
     let field = |key| message.get(key).and_then(Data::as_str);
     let id = || uuid::Uuid::parse_str(field("id")?).ok();
     match field("project_group")? {
-        "create" => Some(Action::CreateProjectGroup(field("name")?.to_owned())),
+        "create" => Some(Action::CreateProjectGroup {
+            name: field("name")?.to_owned(),
+            folder: field("folder").map(str::to_owned),
+        }),
+        "rename" => Some(Action::RenameProjectGroup {
+            id: id()?,
+            name: field("name")?.to_owned(),
+        }),
         "remove" => Some(Action::RemoveProjectGroup(id()?)),
         "fold" => Some(Action::ToggleProjectGroup(id()?)),
         "open" => Some(Action::OpenProjectGroup(id()?)),

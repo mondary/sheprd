@@ -129,7 +129,10 @@ impl SheprdWindow {
                 let groups = super::group_actions::for_endpoint(endpoint, cx).map(|groups| groups.entries().iter().map(|group| {
                     let hue = f32::from((group.id.as_u128() >> 112) as u16) / 65_536.;
                     let rgb = gpui::Rgba::from(gpui::Hsla { h: hue, s: 0.65, l: 0.55, a: 1. });
-                    json!({"id":group.id, "name":group.name, "folded":group.folded,"color":hex(self.theme.ink(u32::from(rgb) >> 8))})
+                    let members = groups.members(group.id).into_iter().map(|(key, cwd, label)| {
+                        json!({"key": key, "cwd": cwd, "label": label})
+                    }).collect::<Vec<_>>();
+                    json!({"id":group.id, "name":group.name, "folded":group.folded,"color":hex(self.theme.ink(u32::from(rgb) >> 8)), "members": members})
                 }).collect::<Vec<_>>());
                 #[cfg(not(feature = "moonframe"))]
                 let groups: Option<Vec<Value>> = None;

@@ -43,12 +43,50 @@ pub(super) fn project_key(workspace: &Workspace) -> Option<&str> {
 }
 
 impl SheprdWindow {
-    pub(super) fn create_project_group(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn create_project_group(
+        &mut self,
+        name: &str,
+        folder: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         if cx.try_global::<Groups>().is_none() {
             return;
         }
-        if let Err(error) = cx.global_mut::<Groups>().create(name) {
-            self.show_flash(Flash::warning(error.to_string()), cx);
+        let id = match cx.global_mut::<Groups>().create(name) {
+            Ok(id) => id,
+            Err(error) => {
+                self.show_flash(Flash::warning(error.to_string()), cx);
+                return;
+            }
+        };
+        if let Some(folder) = folder.filter(|folder| Path::new(folder).is_absolute()) {
+            let root = Path::new(folder);
+            let members: Vec<_> = self
+                .sidebar_sessions(self.selected_endpoint, cx)
+                .each()
+                .flat_map(|session| &session.workspaces)
+                .filter(|workspace| Path::new(&workspace.cwd).starts_with(root))
+                .filter_map(|workspace| {
+                    Some((
+                        project_key(workspace)?.to_owned(),
+                        workspace.cwd.clone(),
+                        workspace.label.clone(),
+                    ))
+                })
+                .collect();
+            for (key, cwd, label) in members {
+                cx.global_mut::<Groups>()
+                    .assign(&key, &cwd, &label, Some(id));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn rename_project_group(&mut self, id: Uuid, name: &str, cx: &mut Context<Self>) {
+        if cx.try_global::<Groups>().is_some() {
+            if let Err(error) = cx.global_mut::<Groups>().rename(id, name) {
+                self.show_flash(Flash::warning(error.to_string()), cx);
+            }
         }
         cx.notify();
     }

@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.22] - 2026-12-01
+
+### Changed
+
+- Clarify Spaces and Groups as separate views, show saved group members when their workspaces are closed, and create groups from the focused folder with matching open projects attached.
+
 ## [2026.11.21] - 2026-12-01
 
 ### Added

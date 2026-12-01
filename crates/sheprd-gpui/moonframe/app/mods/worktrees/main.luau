@@ -9,11 +9,13 @@ local function button(text, message, to)
 	}
 end
 
-local function new_group_button()
+local function new_group_button(focused)
+	local folder = focused and focused.local_folder or ""
+	local name = if folder ~= "" then string.match(folder, "([^/]+)/?$") or "New group" else "New group"
 	return ui.row {
 		class = "spaces-new-group",
 		align = "center", gap = "small", padding = "small",
-		msg = "new", tooltip = "New group",
+		msg = { new_group = true, name = name, folder = folder }, tooltip = "New group from focused folder",
 		ui.icon { name = "folder-plus", size = "small" },
 		ui.text { "New Group", size = "small", truncate = true },
 	}
@@ -51,7 +53,7 @@ local function filtered_row(row)
 	}
 end
 
-local function section(group, members, rows, mains)
+local function section(group, members, rows, mains, opened)
 	local id = if group then group.id else true
 	table.insert(rows, ui.row {
 		align = "center", gap = "small", accept = { drop = id },
@@ -65,6 +67,21 @@ local function section(group, members, rows, mains)
 		if group then button("×", { remove = id }) else false,
 	})
 	if group and group.folded then return end
+	if group then
+		for _, member in group.members or {} do
+			if not opened[member.key] then
+				table.insert(rows, ui.row {
+					class = "spaces-closed-member",
+					align = "center", gap = "small", padding = "small",
+					ui.row { width = 24 },
+					ui.icon { "folder", size = "small", style = { color = "muted-foreground" } },
+					ui.text { member.label, truncate = true, tone = "muted" },
+					ui.spacer(),
+					ui.badge { "closed" },
+				})
+			end
+		end
+	end
 	for _, row in members do
 		table.insert(rows, ui.row {
 			align = "center", gap = "small", padding = "small", selected = row.focused,
@@ -87,25 +104,36 @@ return mod {
 	},
 	init = function(previous)
 		return {
-			grouped = previous and previous.grouped or false,
+			view = previous and previous.view or (previous and previous.grouped and "groups" or "spaces"),
 			filter = previous and previous.filter or false,
 		}
 	end,
 	update = function(state, msg)
-		if msg == "filter" then
+		if type(msg) == "table" and msg.view then
+			state.view = msg.view
+			state.name, state.remove = nil, nil
+		elseif msg == "filter" then
 			state.filter = not state.filter
 		elseif msg == "toggle" then
-			state.grouped = not state.grouped
+			state.view = if state.view == "groups" then "spaces" else "groups"
 			state.name, state.remove = nil, nil
+		elseif type(msg) == "table" and msg.new_group then
+			state.view = "groups"
+			state.name = msg.name or "New group"
+			state.group_folder = msg.folder or ""
 		elseif msg == "new" then
-			state.grouped = true
-			state.name = ""
-		elseif msg == "cancel" then state.name, state.remove = nil, nil
+			state.view = "groups"
+			state.name = "New group"
+		elseif msg == "cancel" then state.name, state.remove, state.group_folder = nil, nil, nil
 		elseif type(msg) == "table" and msg.edit then state.name = msg.value or ""
 		elseif type(msg) == "table" and msg.create and state.name then
 			local name = state.name
+			local folder = state.group_folder
 			state.name = nil
-			return state, { { to = SHEPRD, msg = { project_group = "create", name = name } } }
+			state.group_folder = nil
+			return state, { { to = SHEPRD, msg = {
+				project_group = "create", name = name, folder = folder,
+			} } }
 		elseif type(msg) == "table" and msg.remove then state.remove = msg.remove
 		elseif msg == "confirm" and state.remove then
 			local id = state.remove
@@ -118,24 +146,26 @@ return mod {
 	end,
 	view = function(state, app)
 		local sheprd = app.sheprd or {}
+		local view = state.view or "spaces"
 		local device
 		for _, item in sheprd.devices or {} do
 			if item.selected and item.project_groups then device = item end
 		end
-		local grouped = device and state.grouped
+		local grouped = device and view == "groups"
 		local rows = {}
 		if grouped then
 			local by_group = { ungrouped = {} }
-			local mains = {}
+			local mains, opened = {}, {}
 			for _, group in device.project_groups do by_group[group.id] = {} end
 			for _, row in sheprd.workspaces or {} do
 				if not row.group_session then
+					if row.project_key then opened[row.project_key] = true end
 					if row.project_key and not row.linked then mains[row.project_key] = true end
 					table.insert(by_group[row.project_group or "ungrouped"] or by_group.ungrouped, row)
 				end
 			end
-			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains) end
-			section(nil, by_group.ungrouped, rows, mains)
+			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains, opened) end
+			section(nil, by_group.ungrouped, rows, mains, opened)
 		end
 		local active_rows = {}
 		if state.filter and not grouped then
@@ -146,14 +176,19 @@ return mod {
 			end
 		end
 		local height = sheprd.sidebar_title_height or 0
+		local focused
+		for _, row in sheprd.workspaces or {} do
+			if row.focused then focused = row end
+		end
 		return ui.column {
 			grow = true, gap = "none",
 			if height > 0 then ui.row {
 				height = height, shrink = false, align = "center",
-				if grouped then ui.text { "Project groups", weight = "bold", truncate = true } else
+				if grouped then ui.text { "Groups", weight = "bold", truncate = true } else
 					ui.view { name = "sheprd", id = "sidebar_title", props = { region = "sidebar_title" } },
-				if device then button(if grouped then "Spaces" else "Groups", "toggle") else false,
-				if device then new_group_button() else false,
+				if device then button("Spaces", { view = "spaces" }) else false,
+				if device then button("Groups", { view = "groups" }) else false,
+				if device then new_group_button(focused) else false,
 				if not grouped then filter_button(state.filter) else false,
 			} else false,
 			if grouped and state.name ~= nil then ui.input { id = "new-project-group", focus = true,

@@ -15,7 +15,12 @@ pub enum Action {
     /// Runs a command by its name in the catalog, as a shortcut does.
     Command(String),
     #[cfg(feature = "moonframe")]
-    CreateProjectGroup(String),
+    CreateProjectGroup {
+        name: String,
+        folder: Option<String>,
+    },
+    #[cfg(feature = "moonframe")]
+    RenameProjectGroup { id: uuid::Uuid, name: String },
     #[cfg(feature = "moonframe")]
     RemoveProjectGroup(uuid::Uuid),
     #[cfg(feature = "moonframe")]
@@ -170,7 +175,11 @@ impl SheprdWindow {
             Action::DevicePickerKey(key) => self.hosted_picker_key(&key, window, cx),
             Action::DevicesOverview => self.open_devices_overview(window, cx),
             #[cfg(feature = "moonframe")]
-            Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
+            Action::CreateProjectGroup { name, folder } => {
+                self.create_project_group(&name, folder.as_deref(), cx)
+            }
+            #[cfg(feature = "moonframe")]
+            Action::RenameProjectGroup { id, name } => self.rename_project_group(id, &name, cx),
             #[cfg(feature = "moonframe")]
             Action::RemoveProjectGroup(id) => self.remove_project_group(id, cx),
             #[cfg(feature = "moonframe")]

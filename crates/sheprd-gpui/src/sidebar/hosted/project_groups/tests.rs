@@ -28,3 +28,33 @@ fn moving_and_removing_a_group_keeps_the_checkout_and_its_workspace() -> anyhow:
     assert!(dir.is_dir());
     Ok(())
 }
+
+#[test]
+fn groups_keep_closed_members_and_rename_in_place() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut groups = Groups {
+        dir: Some(tmp.path().join(DIRECTORY)),
+        ..Default::default()
+    };
+    let id = groups.create("Chrome")?;
+    groups.assign(
+        "/projects/chrome",
+        "/projects/chrome",
+        "Chrome project",
+        Some(id),
+    );
+    assert_eq!(
+        groups.members(id),
+        vec![(
+            "/projects/chrome".to_owned(),
+            "/projects/chrome".to_owned(),
+            "Chrome project".to_owned(),
+        )]
+    );
+    groups.rename(id, "Browser projects")?;
+    assert_eq!(
+        groups.get(id).map(|group| group.name.as_str()),
+        Some("Browser projects")
+    );
+    Ok(())
+}

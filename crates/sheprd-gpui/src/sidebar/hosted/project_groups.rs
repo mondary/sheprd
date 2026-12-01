@@ -107,6 +107,16 @@ impl Groups {
         &self.saved.groups
     }
 
+    /// Saved projects remain visible in Groups after their workspace closes.
+    pub(crate) fn members(&self, id: Uuid) -> Vec<(String, String, String)> {
+        self.saved
+            .projects
+            .iter()
+            .filter(|(_, member)| member.group == id)
+            .map(|(key, member)| (key.clone(), member.cwd.clone(), member.label.clone()))
+            .collect()
+    }
+
     pub(crate) fn get(&self, id: Uuid) -> Option<&Group> {
         self.entries().iter().find(|group| group.id == id)
     }
@@ -129,7 +139,7 @@ impl Groups {
         self.get(id).map(|_| id)
     }
 
-    pub(crate) fn create(&mut self, name: &str) -> io::Result<()> {
+    pub(crate) fn create(&mut self, name: &str) -> io::Result<Uuid> {
         let name = name.trim();
         if !valid_text(name, MAX_NAME_BYTES) {
             return Err(io::Error::new(
@@ -143,12 +153,31 @@ impl Groups {
                 fl!("project-group-limit", limit = MAX_GROUPS),
             ));
         }
+        let id = Uuid::new_v4();
         self.saved.groups.push(Group {
-            id: Uuid::new_v4(),
+            id,
             name: name.to_owned(),
             folded: false,
         });
         self.changed();
+        Ok(id)
+    }
+
+    pub(crate) fn rename(&mut self, id: Uuid, name: &str) -> io::Result<()> {
+        let name = name.trim();
+        if !valid_text(name, MAX_NAME_BYTES) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                fl!("project-group-name-invalid", limit = MAX_NAME_BYTES),
+            ));
+        }
+        let Some(group) = self.saved.groups.iter_mut().find(|group| group.id == id) else {
+            return Ok(());
+        };
+        if group.name != name {
+            name.clone_into(&mut group.name);
+            self.changed();
+        }
         Ok(())
     }
 
