@@ -135,6 +135,7 @@ impl SheprdWindow {
             .children(self.render_network_quality(cx))
             .children(self.machines_status(cx))
             .children(self.caffeine_button(items.keep_awake, cx))
+            .children(self.render_pk_version())
             .when(items.theme.shown(), |bar| {
                 bar.child(
                     self.status_button(
@@ -206,6 +207,40 @@ impl SheprdWindow {
                         this.open_app_update(false, window, cx);
                     })),
             )
+    }
+
+    /// The PK build's own version and PR list, separate from Sheprd's
+    /// release/update version at the right edge of the bar.
+    #[cfg(feature = "moonframe")]
+    fn render_pk_version(&self) -> Option<Stateful<Div>> {
+        const PULL_REQUESTS: &str =
+            "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
+        let version = crate::luau_window::pk_version();
+        let label = format!("PK {version}");
+        let accessible = format!("SheprdPK {version}; open upstream pull requests");
+        let foreground = self.theme.ink(self.theme.palette[3]);
+        Some(
+            div()
+                .id("status-pk-version")
+                .debug_selector(|| "status-pk-version".into())
+                .role(Role::Button)
+                .aria_label(accessible)
+                .flex_none()
+                .px(px(6.))
+                .rounded(px(crate::config::corners::SMALL))
+                .bg(rgb(self.theme.palette[3]))
+                .text_color(rgb(foreground))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(self.theme.primary())))
+                .tooltip(self.hint(format!("{label} · Open upstream PRs")))
+                .child(label)
+                .on_click(|_, _, cx| cx.open_url(PULL_REQUESTS)),
+        )
+    }
+
+    #[cfg(not(feature = "moonframe"))]
+    fn render_pk_version(&self) -> Option<Stateful<Div>> {
+        None
     }
 
     /// The focused agent's model, from the `model` and `effort` tokens its

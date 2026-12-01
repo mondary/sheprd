@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.24] - 2026-12-01
+
+### Changed
+
+- Keep the official Sheprd release version in its native updater chip and show the PK version in a separate yellow status item linking to upstream PRs.
+
 ## [2026.11.23] - 2026-12-01
 
 ### Added
