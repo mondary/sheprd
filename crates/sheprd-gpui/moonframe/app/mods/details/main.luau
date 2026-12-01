@@ -59,7 +59,7 @@ end
 local function reveal_button(scope, path)
 	return ui.row {
 		class = "details-reveal",
-		align = "center", gap = "small", padding = { x = 6 }, shrink = false,
+		align = "center", gap = "small", padding = "small", shrink = false,
 		msg = { scope = scope, reveal = path }, to = "provider:sheprd_details",
 		tooltip = "Reveal in Finder",
 		ui.icon { "folder", size = "small" },

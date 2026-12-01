@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.32] - 2026-12-01
+
+### Fixed
+
+- Use a valid padding value on the Details Reveal button: Moonframe accepts only named spacing there, and the table form made the whole button render as a warning marker.
+
 ## [2026.11.31] - 2026-12-01
 
 ### Fixed
