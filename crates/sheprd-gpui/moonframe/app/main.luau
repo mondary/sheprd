@@ -146,7 +146,7 @@ return mod {
 						if state.activity_bar > 0
 							then ui.column { width = state.activity_bar, shrink = false, gap = "none", style = { background = theme.sidebar }, ui.mount "activity" }
 							else false,
-						-- The left pane: the worktrees, new and menu, then the agents,
+						-- The left pane: new and menu, then Spaces and agents,
 						-- each a mod, and the device picker under them (`mods/devices`), as Sheprd's
 						-- sidebar has it. A page in the sidebar's place shows neither list.
 						if state.sidebar_region and not sheprd.section then region "sidebar" elseif lists then ui.column {
@@ -154,8 +154,8 @@ return mod {
 							grow = true,
 							gap = "none",
 							style = { background = theme.sidebar },
-							ui.column { grow = true, gap = "none", ui.mount "worktrees" },
 							ui.mount "actions",
+							ui.column { grow = true, gap = "none", ui.mount "worktrees" },
 							if sheprd.agents_list ~= false then ui.column {
 								class = "sheprd-lower",
 								shrink = false,

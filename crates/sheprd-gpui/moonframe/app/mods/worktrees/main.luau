@@ -9,6 +9,16 @@ local function button(text, message, to)
 	}
 end
 
+local function new_group_button()
+	return ui.row {
+		class = "spaces-new-group",
+		align = "center", gap = "small", padding = "small",
+		msg = "new", tooltip = "New group",
+		ui.icon { name = "folder-plus", size = "small" },
+		ui.text { "New Group", size = "small", truncate = true },
+	}
+end
+
 local function section(group, members, rows, mains)
 	local id = if group then group.id else true
 	table.insert(rows, ui.row {
@@ -43,7 +53,9 @@ return mod {
 		if msg == "toggle" then
 			state.grouped = not state.grouped
 			state.name, state.remove = nil, nil
-		elseif msg == "new" then state.name = ""
+		elseif msg == "new" then
+			state.grouped = true
+			state.name = ""
 		elseif msg == "cancel" then state.name, state.remove = nil, nil
 		elseif type(msg) == "table" and msg.edit then state.name = msg.value or ""
 		elseif type(msg) == "table" and msg.create and state.name then
@@ -89,7 +101,7 @@ return mod {
 				if grouped then ui.text { "Project groups", weight = "bold", truncate = true } else
 					ui.view { name = "sheprd", id = "sidebar_title", props = { region = "sidebar_title" } },
 				if device then button(if grouped then "Spaces" else "Groups", "toggle") else false,
-				if grouped then button("+", "new") else false,
+				if device then new_group_button() else false,
 			} else false,
 			if grouped and state.name ~= nil then ui.input { id = "new-project-group", focus = true,
 				value = state.name, placeholder = "Group name", change = { edit = true },
