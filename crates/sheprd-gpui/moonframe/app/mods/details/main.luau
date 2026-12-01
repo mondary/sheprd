@@ -59,10 +59,10 @@ end
 local function reveal_button(scope, path)
 	return ui.row {
 		class = "details-reveal",
-		align = "center", gap = "small", padding = { x = 6 },
+		align = "center", gap = "small", padding = { x = 6 }, shrink = false,
 		msg = { scope = scope, reveal = path }, to = "provider:sheprd_details",
 		tooltip = "Reveal in Finder",
-		ui.icon { "folder-open", size = "small" },
+		ui.icon { "folder", size = "small" },
 		ui.text { "Reveal", size = "small", tone = "muted" },
 	}
 end
@@ -86,9 +86,8 @@ local function local_pane(tab, focused, data, material)
 	local provider = "provider:sheprd_details"
 	if tab == "files" then
 		table.insert(rows, ui.row {
-			align = "center",
-			ui.text { if data.directory == "" then (data.scope or "Files") else data.directory, weight = "semibold", truncate = true },
-			ui.spacer(),
+			align = "center", gap = "small", shrink = false,
+			ui.row { grow = true, ui.text { if data.directory == "" then (data.scope or "Files") else data.directory, weight = "semibold", truncate = true } },
 			reveal_button(data.scope, data.directory or ""),
 		})
 		if data.parent then
@@ -111,9 +110,8 @@ local function local_pane(tab, focused, data, material)
 			end
 		end
 		table.insert(rows, ui.row {
-			align = "center", gap = "small",
-			ui.text { git.path, weight = "bold", truncate = true },
-			ui.spacer(),
+			align = "center", gap = "small", shrink = false,
+			ui.row { grow = true, ui.text { git.path, weight = "bold", truncate = true } },
 			reveal_button(data.scope, git.path),
 		})
 		table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted" })

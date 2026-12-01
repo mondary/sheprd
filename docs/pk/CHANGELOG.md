@@ -2,6 +2,18 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.31] - 2026-12-01
+
+### Fixed
+
+- Use a supported icon and reserve room for Reveal in both Details headers; clamp Details to the same 300 px width on either side.
+
+## [2026.11.30] - 2026-12-01
+
+### Fixed
+
+- Keep the Details pane at its 300 px width on either side of the main view; keep Reveal visible in the native Details headers.
+
 ## [2026.11.28] - 2026-12-01
 
 ### Fixed
