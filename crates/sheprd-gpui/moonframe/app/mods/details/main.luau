@@ -1,5 +1,7 @@
 -- The right pane: the focused worktree and the agents in it. Open it from
 -- Details in the title bar.
+local commit_graph = use "commit-graph"
+
 local MATERIAL_EXT = {
 	adoc = "asciidoc.png", asm = "assembly.png", astro = "astro.png", bash = "console.png",
 	c = "c.png", cc = "cpp.png", cjs = "javascript.png", cpp = "cpp.png", cs = "csharp.png",
@@ -26,6 +28,10 @@ local MATERIAL_FILES = {
 	["requirements.txt"] = "python-misc.png", ["tsconfig.json"] = "tsconfig.png", ["yarn.lock"] = "yarn.png",
 }
 
+-- One line per row, whether a folder, a file or a change, so the list keeps
+-- the same rhythm from top to bottom.
+local ROW = 22
+
 local function material_icon(path: string, material: any): string?
 	if not material then return nil end
 	local lower = string.lower(path)
@@ -48,12 +54,19 @@ local function material_image(src: string?)
 	return if src then ui.image { src = src, fit = "contain", width = 16, height = 16 } else false
 end
 
-local function choice(text, message, to, icon)
+local function list_row()
 	return ui.row {
-		align = "center", gap = "small", msg = message, to = to, padding = "small",
-		material_image(icon) or ui.icon { "folder", size = "small" },
-		ui.text { text, truncate = true },
+		align = "center", gap = "small", height = ROW, shrink = false,
+		style = { padding = { x = 8 } },
 	}
+end
+
+local function choice(text, message, to, icon)
+	local row = list_row()
+	row.msg, row.to = message, to
+	table.insert(row, material_image(icon) or ui.icon { "folder", size = "small" })
+	table.insert(row, ui.text { text, truncate = true })
+	return row
 end
 
 local function reveal_button(scope, path)
@@ -67,76 +80,125 @@ local function reveal_button(scope, path)
 	}
 end
 
-local function changed_file(name, path, added, removed, material)
+local function section_head(title, count)
 	return ui.row {
-		class = "details-change-row",
-		align = "center", gap = "small", height = 22, shrink = false,
-		material_image(material_icon(path, material)) or ui.icon { "file", size = "small" },
-		ui.text { name, truncate = true },
-		ui.spacer(),
-		if added and added ~= "0" and added ~= "-" then ui.text { `+{added}`, size = "small", tone = "muted" } else false,
-		if removed and removed ~= "0" and removed ~= "-" then ui.text { `-{removed}`, size = "small", tone = "muted" } else false,
+		align = "center", gap = "small", shrink = false,
+		style = { padding = { x = 8, y = 4 } },
+		ui.text { title, weight = "semibold" },
+		if count then ui.text { tostring(count), size = "small", tone = "muted" } else false,
+	}
+end
+
+local function changed_file(name, path, added, removed, material)
+	local row = list_row()
+	table.insert(row, material_image(material_icon(path, material)) or ui.icon { "file", size = "small" })
+	table.insert(row, ui.text { name, truncate = true })
+	table.insert(row, ui.spacer())
+	if added and added ~= "0" and added ~= "-" then
+		table.insert(row, ui.text { `+{added}`, size = "small", tone = "muted" })
+	end
+	if removed and removed ~= "0" and removed ~= "-" then
+		table.insert(row, ui.text { `-{removed}`, size = "small", tone = "muted" })
+	end
+	return row
+end
+
+local function files_pane(data, material)
+	local rows = {}
+	local provider = "provider:sheprd_details"
+	table.insert(rows, ui.row {
+		align = "center", gap = "small", shrink = false,
+		style = { padding = { x = 8, y = 4 } },
+		ui.row { grow = true, ui.text { if data.directory == "" then (data.scope or "Files") else data.directory, weight = "semibold", truncate = true } },
+		reveal_button(data.scope, data.directory or ""),
+	})
+	if data.parent then
+		table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider, material_folder(nil, true, material)))
+	end
+	for _, file in data.files or {} do
+		if file.dir then
+			table.insert(rows, choice(file.name, { directory = file.relative, scope = data.scope }, provider, material_folder(file.name, false, material)))
+		else
+			table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material))
+		end
+	end
+	if #rows <= 1 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
+	return ui.column { grow = true, gap = "none", scroll = true, table.unpack(rows) }
+end
+
+local function changes_pane(git, data, material)
+	local rows = {}
+	table.insert(rows, section_head("Changes", if git.changes then #git.changes else nil))
+	for _, change in git.changes or {} do
+		local row = list_row()
+		table.insert(row, material_image(material_icon(change.path, material)) or ui.icon { "file", size = "small" })
+		table.insert(row, ui.text { change.status, size = "small" })
+		table.insert(row, ui.row { grow = true, ui.text { change.path, size = "small", truncate = true } })
+		if change.counts then
+			table.insert(row, ui.text { `+{change.counts[1]} −{change.counts[2]}`, size = "small" })
+		end
+		table.insert(rows, row)
+	end
+	if not git.changes or #git.changes == 0 then
+		table.insert(rows, ui.text { if git.changes then "Clean" else "Status unavailable", tone = "muted", style = { padding = { x = 8 } } })
+	end
+	return ui.column { grow = true, gap = "none", scroll = true, table.unpack(rows) }
+end
+
+local function history_pane(git)
+	local commits = git.log or {}
+	if #commits == 0 then
+		return ui.column {
+			grow = true, gap = "none",
+			section_head("History", 0),
+			ui.text { if git.log then "No commits" else "History unavailable", tone = "muted", style = { padding = { x = 8 } } },
+		}
+	end
+	return ui.column {
+		grow = true, gap = "none",
+		section_head("History", #commits),
+		ui.column {
+			grow = true, scroll = true,
+			commit_graph { commits = commits, compact = true, row_height = ROW },
+		},
 	}
 end
 
 local function local_pane(tab, focused, data, material)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
+	if tab == "files" then
+		return files_pane(data, material)
+	end
+	local git = data.git
+	if not git then return ui.text { "No checkout found", tone = "muted" } end
 	local rows = {}
 	local provider = "provider:sheprd_details"
-	if tab == "files" then
-		table.insert(rows, ui.row {
-			align = "center", gap = "small", shrink = false,
-			ui.row { grow = true, ui.text { if data.directory == "" then (data.scope or "Files") else data.directory, weight = "semibold", truncate = true } },
-			reveal_button(data.scope, data.directory or ""),
-		})
-		if data.parent then
-			table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider, material_folder(nil, true, material)))
-		end
-		for _, file in data.files or {} do
-			if file.dir then
-				table.insert(rows, choice(`▸ {file.name}`, { directory = file.relative, scope = data.scope }, provider, material_folder(file.name, false, material)))
-			else
-				table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material))
-			end
-		end
-		if #rows == 0 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
-	else
-		local git = data.git
-		if not git then return ui.text { "No checkout found", tone = "muted" } end
-		if #data.repos > 1 then
-			for _, repo in data.repos do
-				table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
-			end
-		end
-		table.insert(rows, ui.row {
-			align = "center", gap = "small", shrink = false,
-			ui.row { grow = true, ui.text { git.path, weight = "bold", truncate = true } },
-			reveal_button(data.scope, git.path),
-		})
-		table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted" })
-		table.insert(rows, ui.text { "Changes", weight = "semibold" })
-		for _, change in git.changes or {} do
-			table.insert(rows, ui.row {
-				class = "details-change-row",
-				align = "center", gap = "small", height = 22, shrink = false,
-				material_image(material_icon(change.path, material)) or ui.icon { "file", size = "small" },
-				ui.text { change.status, size = "small" },
-				ui.row { grow = true, ui.text { change.path, size = "small", truncate = true } },
-				if change.counts then ui.text { `+{change.counts[1]} −{change.counts[2]}`, size = "small" } else false,
-			})
-		end
-		if not git.changes or #git.changes == 0 then table.insert(rows, ui.text { if git.changes then "Clean" else "Status unavailable", tone = "muted" }) end
-		table.insert(rows, ui.text { "History", weight = "semibold" })
-		for _, commit in git.commits or {} do
-			table.insert(rows, ui.row {
-				class = "details-history-row",
-				align = "center", height = 22, shrink = false,
-				ui.row { grow = true, ui.text { commit, size = "small", truncate = true } },
-			})
+	if #data.repos > 1 then
+		for _, repo in data.repos do
+			table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
 		end
 	end
-	return ui.column { grow = true, scroll = true, gap = "small", table.unpack(rows) }
+	table.insert(rows, ui.row {
+		align = "center", gap = "small", shrink = false,
+		style = { padding = { x = 8, y = 4 } },
+		ui.row { grow = true, ui.text { git.path, weight = "bold", truncate = true } },
+		reveal_button(data.scope, git.path),
+	})
+	table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted", style = { padding = { x = 8, y = 2 } } })
+	return ui.column {
+		grow = true, gap = "none",
+		table.unpack(rows),
+		ui.column {
+			grow = true,
+			ui.vsplit {
+				id = "details-git-sections",
+				divider = true,
+				ui.pane { size = 220, min = 96, changes_pane(git, data, material) },
+				ui.pane { size = 280, min = 120, history_pane(git) },
+			},
+		},
+	}
 end
 
 return mod {

@@ -57,6 +57,9 @@ fn files_show_numstat_for_a_repository_nested_in_the_focused_folder() -> anyhow:
     assert_eq!(file["name"], "README.md");
     assert_eq!(file["added"], "2", "{state}");
     assert_eq!(file["removed"], "1", "{state}");
+    assert_eq!(state["git"]["log"][0]["subject"], "initial", "{state}");
+    assert_eq!(state["git"]["log"][0]["parents"], json!([]), "{state}");
+    assert!(state["git"]["log"][0]["sha"].is_string(), "{state}");
     Ok(())
 }
 

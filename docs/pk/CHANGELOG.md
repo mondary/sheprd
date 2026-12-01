@@ -2,6 +2,17 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.33] - 2026-12-01
+
+### Added
+
+- Draw the commit graph in the native Details history again, with structured commits from the provider.
+- Split Changes and History into resizable panes.
+
+### Fixed
+
+- Give every Files row the same height and padding, so folders and files are spaced evenly.
+
 ## [2026.11.32] - 2026-12-01
 
 ### Fixed

@@ -201,11 +201,30 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
             Some(json!({ "path": path, "status": row.get(..2)?.trim(), "counts": counts.get(path) }))
         }).collect::<Vec<_>>()
     });
-    let commits = read(&["log", "-60", "--format=%h %s"])
-        .map(|log| log.lines().map(str::to_owned).collect::<Vec<_>>());
+    let log = read(&["log", "-60", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%s%x1e"]).map(|log| {
+        log.split('\x1e')
+            .map(|record| record.trim_start_matches('\n'))
+            .filter(|record| !record.is_empty())
+            .filter_map(|record| {
+                let mut fields = record.splitn(5, '\x1f');
+                let sha = fields.next()?.trim();
+                let short = fields.next()?.trim();
+                let parents = fields.next()?.trim();
+                let author = fields.next()?.trim();
+                let subject = fields.next().unwrap_or("").trim_end();
+                Some(json!({
+                    "sha": sha,
+                    "short": short,
+                    "parents": parents.split_whitespace().collect::<Vec<_>>(),
+                    "author": author,
+                    "subject": subject,
+                }))
+            })
+            .collect::<Vec<_>>()
+    });
     let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
         .or_else(|| read(&["rev-parse", "--short", "HEAD"]));
-    json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "commits": commits })
+    json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "log": log })
 }
 
 fn files(
