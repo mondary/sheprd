@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.26] - 2026-12-01
+
+### Changed
+
+- Make the pane context-menu directions swap with the actual adjacent pane, including when the clicked pane is focused.
+
 ## [2026.11.25] - 2026-12-01
 
 ### Changed

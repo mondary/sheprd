@@ -29,8 +29,6 @@ pub(crate) enum Destination {
     NewWorkspace,
 }
 
-/// Directions the Herdr CLI can create directly. Left and up are expressed
-/// by moving the other pane right or down of the pane being positioned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SplitDirection {
     Right,
@@ -278,16 +276,14 @@ impl Request {
                 tab_id,
                 target_pane_id,
                 direction,
-            } => {
-                args.extend([
-                    "--tab",
-                    tab_id.as_str(),
-                    "--split",
-                    direction.cli(),
-                    "--target-pane",
-                    target_pane_id.as_str(),
-                ]);
-            }
+            } => args.extend([
+                "--tab",
+                tab_id.as_str(),
+                "--split",
+                direction.cli(),
+                "--target-pane",
+                target_pane_id.as_str(),
+            ]),
             Destination::Tab { tab_id } => {
                 args.extend(["--tab", tab_id.as_str(), "--split", "right"]);
             }

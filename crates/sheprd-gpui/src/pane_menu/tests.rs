@@ -28,7 +28,13 @@ pub(super) fn snapshot() -> ClientShellSnapshot {
 #[test]
 fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
     let original = snapshot();
-    let target = Target::capture(&original, "inactive").unwrap();
+    let mut target = Target::capture(&original, "inactive").unwrap();
+    target.neighbors = Neighbors {
+        left: Some("left".into()),
+        right: Some("right".into()),
+        up: Some("up".into()),
+        down: Some("down".into()),
+    };
     let mut snapshot = original.clone();
     snapshot.focused_pane_id = None;
     snapshot.focused_tab_id = None;
@@ -60,7 +66,7 @@ fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
     assert_eq!(Action::MoveLeft.label(&target), "Move to Left");
     assert_eq!(Action::MoveUp.label(&target), "Move Up");
     assert_eq!(Action::MoveDown.label(&target), "Move Down");
-    let split_moves = [
+    let directional_moves = [
         (
             Action::MoveRight,
             "inactive",
@@ -68,19 +74,19 @@ fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
             SplitDirection::Right,
         ),
         (Action::MoveLeft, "w1:p1", "inactive", SplitDirection::Right),
-        (Action::MoveDown, "inactive", "w1:p1", SplitDirection::Down),
         (Action::MoveUp, "w1:p1", "inactive", SplitDirection::Down),
+        (Action::MoveDown, "inactive", "w1:p1", SplitDirection::Down),
     ];
-    for (action, source, target_pane_id, direction) in split_moves {
+    for (action, source, target_pane_id, direction) in directional_moves {
         assert_eq!(
             action.split_destination(&target),
             Some((
                 source.to_owned(),
                 Destination::Split {
                     tab_id: "w1:t1".into(),
-                    target_pane_id: target_pane_id.into(),
+                    target_pane_id: target_pane_id.to_owned(),
                     direction,
-                }
+                },
             ))
         );
     }

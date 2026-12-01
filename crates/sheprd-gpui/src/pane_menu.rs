@@ -14,8 +14,10 @@ use sheprd_client::{Method, protocol::ClientShellSnapshot};
 
 pub(crate) mod carry;
 mod moves;
+mod neighbors;
 mod processes;
 // The Ports section shows its processes' usage the same way.
+use neighbors::Neighbors;
 pub(crate) use processes::{PaneProcesses, cpu_text, memory_text};
 
 #[cfg(test)]
@@ -39,6 +41,8 @@ struct Target {
     right_click_passthrough: bool,
     /// Existing tabs, and new tabs in other workspaces, the pane can move to.
     choices: Vec<crate::pane_move::Choice>,
+    /// Adjacent panes in the captured surface, used for directional swaps.
+    neighbors: Neighbors,
     /// The repository holding the pane, which another device must have open.
     repository: Option<carry::PaneRepository>,
     /// Other devices the pane can move to, listed after `choices`.
@@ -73,6 +77,7 @@ impl Target {
             focused: focused.cloned(),
             right_click_passthrough: pane.right_click_passthrough,
             choices: crate::pane_move::choices(snapshot, &pane.tab_id),
+            neighbors: Neighbors::default(),
             repository: carry::PaneRepository::of(snapshot, &pane.workspace_id),
             devices: Vec::new(),
             favorite: None,
@@ -130,12 +135,18 @@ enum Action {
 
 impl Action {
     fn split_destination(self, target: &Target) -> Option<(String, Destination)> {
-        let focused = target.focused.clone()?;
+        let other = target
+            .focused
+            .clone()
+            .or_else(|| target.neighbors.up.clone())
+            .or_else(|| target.neighbors.down.clone())
+            .or_else(|| target.neighbors.left.clone())
+            .or_else(|| target.neighbors.right.clone())?;
         let (source, target_pane_id, direction) = match self {
-            Self::MoveRight => (target.pane.clone(), focused, SplitDirection::Right),
-            Self::MoveLeft => (focused, target.pane.clone(), SplitDirection::Right),
-            Self::MoveDown => (target.pane.clone(), focused, SplitDirection::Down),
-            Self::MoveUp => (focused, target.pane.clone(), SplitDirection::Down),
+            Self::MoveRight => (target.pane.clone(), other, SplitDirection::Right),
+            Self::MoveLeft => (other, target.pane.clone(), SplitDirection::Right),
+            Self::MoveDown => (target.pane.clone(), other, SplitDirection::Down),
+            Self::MoveUp => (other, target.pane.clone(), SplitDirection::Down),
             _ => return None,
         };
         Some((
@@ -258,7 +269,12 @@ impl PaneMenu {
                         && !(self.target.choices.is_empty() && self.target.devices.is_empty())
                 }
                 Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
-                    self.movable && self.target.focused.is_some()
+                    self.movable
+                        && (self.target.focused.is_some()
+                            || self.target.neighbors.up.is_some()
+                            || self.target.neighbors.down.is_some()
+                            || self.target.neighbors.left.is_some()
+                            || self.target.neighbors.right.is_some())
                 }
                 Action::Processes => self.daemon.is_some(),
                 _ => true,
@@ -328,6 +344,9 @@ impl SheprdWindow {
         else {
             return;
         };
+        if let Some(surface) = &self.live.surface {
+            target.neighbors = Neighbors::of(surface, &target.pane);
+        }
         target.devices = self.carry_devices(target.repository.as_ref());
         target.favorite = self.pane_favorite(&target.pane);
         if !self.open_menu(window, cx) {
