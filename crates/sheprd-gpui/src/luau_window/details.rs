@@ -164,12 +164,18 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
     json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "commits": commits })
 }
 
-fn files(root: &Path, directory: &str) -> Option<Vec<Value>> {
+fn files(
+    root: &Path,
+    directory: &str,
+    repository: Option<&Path>,
+    counts: &HashMap<String, (String, String)>,
+) -> Option<Vec<Value>> {
     let root = root.canonicalize().ok()?;
     let dir = root.join(directory).canonicalize().ok()?;
     if !dir.starts_with(&root) {
         return None;
     }
+    let repository = repository.and_then(|path| path.canonicalize().ok());
     let mut entries: Vec<_> = fs::read_dir(dir)
         .ok()?
         .take(256)
@@ -181,9 +187,29 @@ fn files(root: &Path, directory: &str) -> Option<Vec<Value>> {
         })
         .collect();
     entries.sort();
-    Some(entries.into_iter().map(|(file, name)| {
-        json!({ "name": name, "dir": !file, "relative": Path::new(directory).join(&name) })
-    }).collect())
+    Some(
+        entries
+            .into_iter()
+            .map(|(file, name)| {
+                let relative = Path::new(directory).join(&name);
+                let change = file
+                    .then(|| {
+                        let repository = repository.as_ref()?;
+                        let path = root.join(&relative).canonicalize().ok()?;
+                        let relative = path.strip_prefix(repository).ok()?;
+                        counts.get(&relative.to_string_lossy().replace('\\', "/"))
+                    })
+                    .flatten();
+                json!({
+                    "name": name,
+                    "dir": !file,
+                    "relative": relative,
+                    "added": change.map(|counts| counts.0.as_str()),
+                    "removed": change.map(|counts| counts.1.as_str()),
+                })
+            })
+            .collect(),
+    )
 }
 
 fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
@@ -195,7 +221,26 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         .find(|repo| repo.as_path() == Path::new(wanted))
         .or_else(|| repos.first());
     let git = selected.map(|repo| checkout_details(repo, deadline));
-    json!({ "scope": scope, "repos": repos, "git": git, "files": files(root, directory),
+    let counts: HashMap<String, (String, String)> = git
+        .as_ref()
+        .and_then(|git| git.get("changes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|change| {
+            let path = change.get("path")?.as_str()?.to_owned();
+            let counts = change.get("counts")?.as_array()?;
+            Some((
+                path,
+                (
+                    counts.first()?.as_str()?.to_owned(),
+                    counts.get(1)?.as_str()?.to_owned(),
+                ),
+            ))
+        })
+        .collect();
+    let files = files(root, directory, selected.map(PathBuf::as_path), &counts);
+    json!({ "scope": scope, "repos": repos, "git": git, "files": files,
         "directory": directory, "parent": Path::new(directory).parent() })
 }
 

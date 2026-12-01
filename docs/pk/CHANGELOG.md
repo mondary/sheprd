@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.23] - 2026-12-01
+
+### Added
+
+- Show added and removed line counts next to each changed file in the native Details Files tab.
+
 ## [2026.11.22] - 2026-12-01
 
 ### Changed

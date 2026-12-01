@@ -13,7 +13,16 @@ local function local_pane(tab, focused, data)
 		if data.parent then table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider)) end
 		for _, file in data.files or {} do
 			table.insert(rows, if file.dir then choice(`▸ {file.name}`, { directory = file.relative, scope = data.scope }, provider)
-				else ui.text { file.name, truncate = true })
+				else ui.row {
+					align = "center", gap = "small",
+					ui.icon { "file", size = "small" },
+					ui.text { file.name, truncate = true },
+					ui.spacer(),
+					if file.added and file.added ~= "0" and file.added ~= "-"
+						then ui.text { `+{file.added}`, size = "small", tone = "muted" } else false,
+					if file.removed and file.removed ~= "0" and file.removed ~= "-"
+						then ui.text { `-{file.removed}`, size = "small", tone = "muted" } else false,
+				})
 		end
 		if #rows == 0 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
 	else
