@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.20] - 2026-12-01
+
+### Added
+
+- Add a Settings option to turn Keep Awake on automatically when Sheprd launches.
+
 ## [2026.11.19] - 2026-12-01
 
 ### Fixed
