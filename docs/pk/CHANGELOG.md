@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.19] - 2026-12-01
+
+### Fixed
+
+- Restore the Material icons in the Files and Git tabs: the provider read the pack from the official app's config folder (removed by the PK separation); the pack's 175 PNGs now live in the `sheprd-moonframe` profile, which the provider reads.
+
 ## [2026.11.18] - 2026-12-01
 
 ### Fixed
