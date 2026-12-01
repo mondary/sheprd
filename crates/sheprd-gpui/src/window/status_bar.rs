@@ -216,9 +216,10 @@ impl SheprdWindow {
         const PULL_REQUESTS: &str =
             "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
         let version = crate::luau_window::pk_version();
-        let label = format!("PK {version}");
+        let label = version
+            .strip_prefix("20")
+            .map_or_else(|| format!("PK {version}"), |short| format!("PK {short}"));
         let accessible = format!("SheprdPK {version}; open upstream pull requests");
-        let foreground = self.theme.ink(self.theme.palette[3]);
         Some(
             div()
                 .id("status-pk-version")
@@ -226,10 +227,12 @@ impl SheprdWindow {
                 .role(Role::Button)
                 .aria_label(accessible)
                 .flex_none()
-                .px(px(6.))
+                .px(px(8.))
                 .rounded(px(crate::config::corners::SMALL))
                 .bg(rgb(self.theme.palette[3]))
-                .text_color(rgb(foreground))
+                .text_color(rgb(0x191919))
+                .text_size(px(12.))
+                .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(self.theme.primary())))
                 .tooltip(self.hint(format!("{label} · Open upstream PRs")))

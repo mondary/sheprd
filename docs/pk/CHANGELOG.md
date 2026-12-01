@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.27] - 2026-12-01
+
+### Fixed
+
+- Keep Details change and commit rows to one readable line so large histories cannot overlap; shorten and darken the PK version badge.
+
 ## [2026.11.26] - 2026-12-01
 
 ### Changed
