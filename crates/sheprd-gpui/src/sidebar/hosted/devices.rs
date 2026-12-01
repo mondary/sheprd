@@ -270,6 +270,19 @@ impl SheprdWindow {
 
     /// One row: what the window's row shows, its device, and its fold.
     fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+        let live = if place.index == self.selected_endpoint {
+            &self.live
+        } else {
+            &place.endpoint.live
+        };
+        let recent_activity = live.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.agents.iter().any(|agent| {
+                agent.workspace_id == workspace.id
+                    && live
+                        .agent_recency
+                        .recent(&agent.pane_id, std::time::Duration::from_secs(60 * 60))
+            })
+        });
         let origin = self
             .workspace_origin(place.index, workspace, cx)
             .map(|origin| {
@@ -361,6 +374,7 @@ impl SheprdWindow {
             "pr_color": pr.map(|pr| hex(pr.color)),
             "retained": retained,
             "removed": counts.map(|counts| counts.deletions.clone()),
+            "recent_activity": recent_activity,
             "repo": tree.map(|tree| tree.label.clone()),
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),

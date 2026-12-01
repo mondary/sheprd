@@ -7,6 +7,7 @@ use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 /// Shared by every connection's reader thread, so changes on different hosts
@@ -15,7 +16,13 @@ static CLOCK: AtomicU64 = AtomicU64::new(0);
 
 /// Each listed agent's latest observed change, by pane; larger is newer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AgentRecency(HashMap<String, u64>);
+pub(crate) struct AgentRecency(HashMap<String, Stamp>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    order: u64,
+    changed_at: Option<Instant>,
+}
 
 impl AgentRecency {
     /// Stamps the agents whose state changed since `previous`, the last
@@ -29,21 +36,28 @@ impl AgentRecency {
         let mut changed: Vec<_> = next
             .agents
             .iter()
-            .filter(|agent| {
-                previous
-                    .and_then(|previous| {
-                        previous
-                            .agents
-                            .iter()
-                            .find(|old| old.pane_id == agent.pane_id)
-                    })
-                    .is_none_or(|old| old.state_change_seq != agent.state_change_seq)
+            .filter_map(|agent| {
+                let old = previous.and_then(|previous| {
+                    previous
+                        .agents
+                        .iter()
+                        .find(|old| old.pane_id == agent.pane_id)
+                });
+                old.is_none_or(|old| old.state_change_seq != agent.state_change_seq)
+                    .then_some((agent, old.is_some()))
             })
             .collect();
-        changed.sort_by_key(|agent| agent.state_change_seq);
-        for agent in changed {
+        changed.sort_by_key(|(agent, _)| agent.state_change_seq);
+        let now = Instant::now();
+        for (agent, changed_after_initial_snapshot) in changed {
             let stamp = CLOCK.fetch_add(1, Ordering::Relaxed) + 1;
-            self.0.insert(agent.pane_id.clone(), stamp);
+            self.0.insert(
+                agent.pane_id.clone(),
+                Stamp {
+                    order: stamp,
+                    changed_at: changed_after_initial_snapshot.then_some(now),
+                },
+            );
         }
         self.0
             .retain(|pane_id, _| next.agents.iter().any(|agent| agent.pane_id == *pane_id));
@@ -51,7 +65,16 @@ impl AgentRecency {
 
     /// The pane's latest observed change, or 0 when none was.
     pub(crate) fn of(&self, pane_id: &str) -> u64 {
-        self.0.get(pane_id).copied().unwrap_or_default()
+        self.0.get(pane_id).map_or(0, |stamp| stamp.order)
+    }
+
+    /// True only when this app observed a real state transition within the
+    /// requested window. Initial snapshots are not mistaken for recent work.
+    pub(crate) fn recent(&self, pane_id: &str, within: Duration) -> bool {
+        self.0
+            .get(pane_id)
+            .and_then(|stamp| stamp.changed_at)
+            .is_some_and(|changed| changed.elapsed() <= within)
     }
 }
 
