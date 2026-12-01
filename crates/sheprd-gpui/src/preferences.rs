@@ -115,8 +115,8 @@ impl AgentSort {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DetailsPosition {
-    #[default]
     Initial,
+    #[default]
     Right,
     Hidden,
     Left,

@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.17] - 2026-11-30
+
+### Fixed
+
+- Restore the Details column on the upstream-main base: Moonframe tools and the Details pane are visible by default, the profile follows the shell's `local_folder`, and the multi-repository provider is back.
+
 ## [2026.11.16] - 2026-11-30
 
 ### Changed
