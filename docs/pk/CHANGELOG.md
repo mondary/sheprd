@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.21] - 2026-12-01
+
+### Added
+
+- Add pane context-menu moves to the right, left, up, or down relative to the other focused pane in the tab.
+
 ## [2026.11.20] - 2026-12-01
 
 ### Added
