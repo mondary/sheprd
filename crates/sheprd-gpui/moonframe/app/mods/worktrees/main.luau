@@ -16,7 +16,7 @@ local function new_group_button(focused)
 		class = "spaces-new-group",
 		align = "center", gap = "small", padding = "small",
 		msg = { new_group = true, name = name, folder = folder }, tooltip = "New group from focused folder",
-		ui.icon { name = "folder-plus", size = "small" },
+		ui.icon { name = "folder", size = "small" },
 		ui.text { "New Group", size = "small", truncate = true },
 	}
 end

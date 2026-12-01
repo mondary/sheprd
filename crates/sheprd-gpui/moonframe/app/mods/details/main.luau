@@ -124,7 +124,7 @@ local function local_pane(tab, focused, data, material)
 				align = "center", gap = "small", height = 22, shrink = false,
 				material_image(material_icon(change.path, material)) or ui.icon { "file", size = "small" },
 				ui.text { change.status, size = "small" },
-				ui.row { grow = true, min_w = 0, ui.text { change.path, size = "small", truncate = true } },
+				ui.row { grow = true, ui.text { change.path, size = "small", truncate = true } },
 				if change.counts then ui.text { `+{change.counts[1]} −{change.counts[2]}`, size = "small" } else false,
 			})
 		end
@@ -133,8 +133,8 @@ local function local_pane(tab, focused, data, material)
 		for _, commit in git.commits or {} do
 			table.insert(rows, ui.row {
 				class = "details-history-row",
-				align = "center", height = 22, shrink = false, min_w = 0,
-				ui.text { commit, size = "small", truncate = true },
+				align = "center", height = 22, shrink = false,
+				ui.row { grow = true, ui.text { commit, size = "small", truncate = true } },
 			})
 		end
 	end

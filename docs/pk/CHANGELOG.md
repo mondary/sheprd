@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.28] - 2026-12-01
+
+### Fixed
+
+- Remove unsupported Moonframe layout fields and icon names that rendered warning triangles in the Details history and New Group control.
+
 ## [2026.11.27] - 2026-12-01
 
 ### Fixed
