@@ -2,6 +2,13 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.18] - 2026-12-01
+
+### Fixed
+
+- Use the native status bar on the upstream-main base: Details lives in the title bar, and the system load, GPU, Keep Awake cup and PK version/update controls work again.
+- Show per-file added and removed lines (`+N` / `−M`) in the Files tab, as the Git tab already does.
+
 ## [2026.11.17] - 2026-11-30
 
 ### Fixed
