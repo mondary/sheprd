@@ -1,9 +1,8 @@
-//! The details pane's toggle, at the bar's end over the pane it opens. Only
-//! a window another app hosts has the pane: Moonframe lays it out beside
-//! the main view and reads [`SheprdWindow::details_position`].
+//! The details pane's fixed trailing titlebar toggle. Its slot stays at the
+//! upper-right as the pane moves between hidden, right and left.
 
 use super::SIDEBAR_TOGGLE_SIZE;
-use crate::{direction::Logical, i18n::fl, window::SheprdWindow};
+use crate::{direction::Logical, i18n::fl, preferences::DetailsPosition, window::SheprdWindow};
 use gpui::{prelude::*, *};
 
 /// The glyph's size, as the icons before it on the bar draw theirs.
@@ -39,15 +38,16 @@ impl SheprdWindow {
                 this.save_chrome();
                 cx.notify();
             }))
-            .child(details_glyph(self.details_position.visible(), &self.theme))
+            .child(details_glyph(self.details_position, &self.theme))
             .into_any_element()
     }
 }
 
-/// The sidebar toggle's glyph mirrored: the panel on the trailing side,
-/// filled while the pane shows. Muted like the bar's other icons until then.
-fn details_glyph(expanded: bool, theme: &crate::config::Theme) -> Div {
-    let ink = rgb(if expanded {
+/// A constant-size outline: the panel's position changes inside the glyph,
+/// never the button's titlebar slot.
+fn details_glyph(position: DetailsPosition, theme: &crate::config::Theme) -> Div {
+    let visible = position.visible();
+    let ink = rgb(if visible {
         theme.foreground
     } else {
         theme.muted
@@ -61,13 +61,21 @@ fn details_glyph(expanded: bool, theme: &crate::config::Theme) -> Div {
         .border_color(ink)
         .rounded(px(2.))
         .row()
-        .justify_end()
-        .child(
-            div()
-                .w(px(5.))
-                .h_full()
-                .border_s(px(1.))
-                .border_color(ink)
-                .when(expanded, |bar| bar.bg(ink)),
-        )
+        .when(position == DetailsPosition::Left, |frame| {
+            frame.justify_start()
+        })
+        .when(position != DetailsPosition::Left, |frame| {
+            frame.justify_end()
+        })
+        .when(visible, |frame| {
+            frame.child(
+                div()
+                    .debug_selector(|| "toggle-details-glyph-panel".into())
+                    .w(px(5.))
+                    .h_full()
+                    .border_s(px(1.))
+                    .border_color(ink)
+                    .bg(ink),
+            )
+        })
 }

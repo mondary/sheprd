@@ -122,6 +122,8 @@ return mod {
 		-- their place.
 		local details = not state.zen and sheprd.moonframe_tools == true and sheprd.details_visible == true
 		local lists = not sheprd.section and not state.sidebar_region and sheprd.sidebar_visible ~= false
+		local rail = not sheprd.section and sheprd.sidebar_visible == false
+			and state.left > state.activity_bar
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -146,10 +148,20 @@ return mod {
 						if state.activity_bar > 0
 							then ui.column { width = state.activity_bar, shrink = false, gap = "none", style = { background = theme.sidebar }, ui.mount "activity" }
 							else false,
-						-- The left pane: new and menu, then Spaces and agents,
-						-- each a mod, and the device picker under them (`mods/devices`), as Sheprd's
-						-- sidebar has it. A page in the sidebar's place shows neither list.
-						if state.sidebar_region and not sheprd.section then region "sidebar" elseif lists then ui.column {
+						-- The left pane: Spaces and agents, each a mod, and the
+						-- device picker under them (`mods/devices`), as Sheprd's
+						-- sidebar has it. A page in the sidebar's place shows
+						-- neither list. Collapsed to its rail, the worktrees mod
+						-- draws a compact rail of its own: each workspace's
+						-- project tile and its agent state.
+						if rail then ui.column {
+							class = "sheprd-rail",
+							width = state.left - state.activity_bar,
+							shrink = false,
+							gap = "none",
+							style = { background = theme.sidebar },
+							ui.mount "worktrees",
+						} elseif state.sidebar_region and not sheprd.section then region "sidebar" elseif lists then ui.column {
 							class = "sheprd-left",
 							grow = true,
 							gap = "none",

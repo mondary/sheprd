@@ -45,6 +45,7 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
         assert_eq!(cx.debug_bounds("toggle-details").is_some(), enabled);
     }
     let toggle = cx.debug_bounds("toggle-details").unwrap();
+    let toggle_slot = toggle.clone();
     // The glyph clears the bar's end, and the window's rounded corner, as
     // far as the account avatar before it clears its own slot's end, and is
     // no taller than the bar's other icons.
@@ -54,8 +55,10 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
     let end = cx.update(|window, _| window.viewport_size().width);
     assert!(end - glyph.right() >= slot.right() - avatar.right());
     assert!(glyph.size.height <= px(14.));
-    for expected in [(true, false), (false, false), (true, true), (true, false)] {
+    for expected in [(false, false), (true, true), (true, false), (false, false)] {
         cx.simulate_click(toggle.center(), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("toggle-details"), Some(toggle_slot));
         let shown = view.update(cx, |view, cx| {
             let state = view.hosted_state(cx).main;
             (
@@ -64,5 +67,18 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
             )
         });
         assert_eq!(shown, expected);
+        let panel = cx.debug_bounds("toggle-details-glyph-panel");
+        match expected {
+            (false, false) => assert!(panel.is_none(), "hidden pane has no panel mark"),
+            (true, true) => {
+                let panel = panel.expect("left pane icon");
+                assert!(panel.left() <= glyph.left() + px(1.));
+            }
+            (true, false) => {
+                let panel = panel.expect("right pane icon");
+                assert!(panel.left() > glyph.left());
+            }
+            (false, true) => unreachable!("no hidden-left state"),
+        }
     }
 }

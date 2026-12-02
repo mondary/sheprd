@@ -35,6 +35,46 @@ fn the_state_lists_each_workspace_with_what_its_row_shows(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_native_spaces_filter_keeps_any_selected_workspace_or_agent_state(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, cx| {
+        let mut snapshot = crate::sidebar::layout_tests::snapshot(3);
+        snapshot.workspaces[0].agent_status = AgentStatus::Working;
+        snapshot.workspaces[1].agent_status = AgentStatus::Idle;
+        snapshot.workspaces[2].agent_status = AgentStatus::Idle;
+        snapshot.agents[1].agent_status = AgentStatus::Blocked;
+        view.live.snapshot = Some(Arc::new(snapshot));
+        view.workspace_status_filter = vec![AgentStatus::Working, AgentStatus::Blocked];
+
+        let rows = view.hosted_state(cx).main["devices"][0]["workspaces"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "w0");
+        assert_eq!(rows[1]["id"], "w1");
+
+        view.workspace_status_filter = vec![AgentStatus::Done];
+        assert!(
+            view.hosted_state(cx).main["devices"][0]["workspaces"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        view.workspace_status_filter.clear();
+        assert_eq!(
+            view.hosted_state(cx).main["devices"][0]["workspaces"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3,
+            "All restores every native row"
+        );
+    });
+}
+
+#[gpui::test]
 fn an_unknown_command_or_panel_changes_nothing(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update_in(cx, |view, window, cx| {

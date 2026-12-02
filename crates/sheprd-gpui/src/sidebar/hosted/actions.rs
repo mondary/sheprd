@@ -32,6 +32,10 @@ pub enum Action {
         workspace: String,
         group: Option<uuid::Uuid>,
     },
+    /// Filters the native Spaces list by the selected agent states. An empty
+    /// list means all workspaces.
+    #[cfg(feature = "moonframe")]
+    WorkspaceStatusFilter(Vec<sheprd_client::protocol::AgentStatus>),
 
     /// Acts on a line of the device picker: its place among the lines the
     /// keys reach, and the key that says it is still the same line.
@@ -189,6 +193,11 @@ impl SheprdWindow {
             #[cfg(feature = "moonframe")]
             Action::AssignProjectGroup { workspace, group } => {
                 self.assign_project_group(&workspace, group, cx);
+            }
+            #[cfg(feature = "moonframe")]
+            Action::WorkspaceStatusFilter(statuses) => {
+                self.workspace_status_filter = statuses;
+                cx.notify();
             }
             Action::EditNote {
                 endpoint,

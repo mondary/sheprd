@@ -14,6 +14,8 @@ use std::{
 
 pub(super) type Scope = Arc<Mutex<Option<String>>>;
 
+mod sessions;
+
 #[derive(Clone, Default)]
 pub(super) struct Details {
     pub(super) scope: Scope,
@@ -21,6 +23,7 @@ pub(super) struct Details {
     repository: String,
     directory: String,
     last: Option<Value>,
+    sessions: sessions::Reader,
 }
 
 impl Native for Details {
@@ -37,7 +40,9 @@ impl Native for Details {
             self.directory.clear();
         }
         let value = scope.as_deref().map_or(Value::Null, |root| {
-            snapshot(root, &self.repository, &self.directory)
+            let mut value = snapshot(root, &self.repository, &self.directory);
+            value["sessions"] = self.sessions.read(root);
+            value
         });
         if self.last.as_ref() != Some(&value) {
             host.publish_json(&value);
@@ -201,16 +206,34 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
             Some(json!({ "path": path, "status": row.get(..2)?.trim(), "counts": counts.get(path) }))
         }).collect::<Vec<_>>()
     });
-    let log = read(&["log", "-60", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%s%x1e"]).map(|log| {
+    let log = read(&[
+        "log",
+        "-60",
+        "--decorate=short",
+        "--format=%H%x1f%h%x1f%P%x1f%an%x1f%D%x1f%s%x1e",
+    ])
+    .map(|log| {
         log.split('\x1e')
             .map(|record| record.trim_start_matches('\n'))
             .filter(|record| !record.is_empty())
             .filter_map(|record| {
-                let mut fields = record.splitn(5, '\x1f');
+                let mut fields = record.splitn(6, '\x1f');
                 let sha = fields.next()?.trim();
                 let short = fields.next()?.trim();
                 let parents = fields.next()?.trim();
                 let author = fields.next()?.trim();
+                let decoration = fields.next()?.trim();
+                let mut refs: Vec<_> = decoration
+                    .split(", ")
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                // Narrow History rows show a bounded number of refs. Keep
+                // release tags ahead of branch decorations in those slots.
+                refs.sort_by_key(|name| !name.starts_with("tag: "));
+                let tags: Vec<_> = refs
+                    .iter()
+                    .filter_map(|name| name.strip_prefix("tag: "))
+                    .collect();
                 let subject = fields.next().unwrap_or("").trim_end();
                 Some(json!({
                     "sha": sha,
@@ -218,13 +241,19 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
                     "parents": parents.split_whitespace().collect::<Vec<_>>(),
                     "author": author,
                     "subject": subject,
+                    "refs": refs,
+                    "tags": tags,
                 }))
             })
             .collect::<Vec<_>>()
     });
     let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
         .or_else(|| read(&["rev-parse", "--short", "HEAD"]));
-    json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "log": log })
+    let github = read(&["config", "--get", "remote.origin.url"])
+        .and_then(|remote| sheprd_github::github_repo(remote.trim()))
+        .filter(|repo| !repo.server.is_enterprise())
+        .map(|repo| format!("{}/{}/{}", repo.server.web_url(), repo.owner, repo.name));
+    json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "log": log, "github": github })
 }
 
 fn files(

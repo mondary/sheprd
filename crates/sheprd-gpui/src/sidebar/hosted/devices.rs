@@ -20,7 +20,7 @@ use gpui::App;
 use serde_json::{Value, json};
 use sheprd_session::{Keeper, Session, Workspace};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -228,6 +228,17 @@ impl SheprdWindow {
         let silenced = self.silenced(endpoint, cx);
         let selected = index == self.selected_endpoint;
         let kept_front = self.kept_in_front();
+        let live = if selected { &self.live } else { &endpoint.live };
+        let mut agent_statuses =
+            HashMap::<String, Vec<sheprd_client::protocol::AgentStatus>>::new();
+        if let Some(snapshot) = &live.snapshot {
+            for agent in &snapshot.agents {
+                agent_statuses
+                    .entry(agent.workspace_id.clone())
+                    .or_default()
+                    .push(agent.agent_status);
+            }
+        }
         let mut number = 0;
         let mut rows = Vec::new();
         for (keeper, session) in sessions.keyed() {
@@ -265,7 +276,16 @@ impl SheprdWindow {
                         workspace.status
                     },
                 };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
+                let matches_filter = self.workspace_status_filter.is_empty()
+                    || self.workspace_status_filter.contains(&place.status)
+                    || agent_statuses.get(&workspace.id).is_some_and(|statuses| {
+                        statuses
+                            .iter()
+                            .any(|status| self.workspace_status_filter.contains(status))
+                    });
+                if matches_filter {
+                    rows.push(self.hosted_row(workspace, child, &place, cx));
+                }
             }
         }
         rows

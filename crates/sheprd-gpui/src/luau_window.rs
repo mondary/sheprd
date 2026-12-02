@@ -195,6 +195,28 @@ fn project_group_action(message: &Data) -> Option<Action> {
     }
 }
 
+/// A selection of native Spaces row states. An empty list means no filter.
+fn workspace_status_filter(message: &Data) -> Option<Action> {
+    let Data::List(values) = message.get("workspace_filter")? else {
+        return None;
+    };
+    let mut statuses = Vec::new();
+    for value in values {
+        let status = match value.as_str()? {
+            "working" => sheprd_client::protocol::AgentStatus::Working,
+            "blocked" => sheprd_client::protocol::AgentStatus::Blocked,
+            "done" => sheprd_client::protocol::AgentStatus::Done,
+            "idle" => sheprd_client::protocol::AgentStatus::Idle,
+            "unknown" => sheprd_client::protocol::AgentStatus::Unknown,
+            _ => return None,
+        };
+        if !statuses.contains(&status) {
+            statuses.push(status);
+        }
+    }
+    Some(Action::WorkspaceStatusFilter(statuses))
+}
+
 fn action(message: &Data) -> Option<Action> {
     let text = |key: &str| message.get(key).and_then(Data::as_str).map(str::to_owned);
     let flag = |key: &str| message.get(key).and_then(Data::as_bool);
@@ -257,6 +279,7 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| text("toggle_device").map(Action::ToggleDevice))
         .or_else(|| text("select_device").map(Action::SelectDevice))
         .or_else(|| project_group_action(message))
+        .or_else(|| workspace_status_filter(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))

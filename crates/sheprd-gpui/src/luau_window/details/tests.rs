@@ -46,6 +46,30 @@ fn files_show_numstat_for_a_repository_nested_in_the_focused_folder() -> anyhow:
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    for args in [
+        vec!["tag", "v1.0"],
+        vec![
+            "-c",
+            "user.name=Sheprd test",
+            "-c",
+            "user.email=test@example.com",
+            "tag",
+            "-a",
+            "v1.1",
+            "-m",
+            "Release",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()?
+                .status
+                .success()
+        );
+    }
     fs::write(repo.join("README.md"), "after\nnew line\n")?;
 
     let state = snapshot(
@@ -60,6 +84,15 @@ fn files_show_numstat_for_a_repository_nested_in_the_focused_folder() -> anyhow:
     assert_eq!(state["git"]["log"][0]["subject"], "initial", "{state}");
     assert_eq!(state["git"]["log"][0]["parents"], json!([]), "{state}");
     assert!(state["git"]["log"][0]["sha"].is_string(), "{state}");
+    let tags = state["git"]["log"][0]["tags"].as_array().unwrap();
+    assert!(tags.contains(&json!("v1.0")), "{state}");
+    assert!(tags.contains(&json!("v1.1")), "{state}");
+    assert!(
+        state["git"]["log"][0]["refs"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("tag: ")
+    );
     Ok(())
 }
 
@@ -73,5 +106,58 @@ fn reveal_paths_stay_inside_the_focused_folder() -> anyhow::Result<()> {
     let expected = root.canonicalize()?.join("README.md");
     assert_eq!(reveal_target(&root, "README.md"), Some(expected));
     assert_eq!(reveal_target(&root, "../outside.txt"), None);
+    Ok(())
+}
+
+#[test]
+fn history_github_link_follows_the_selected_repository_remote() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let repo = tmp.path();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg(repo)
+            .output()?
+            .status
+            .success()
+    );
+    for (remote, expected) in [
+        (
+            "git@github.com:mondary/SheprdPK.git",
+            json!("https://github.com/mondary/SheprdPK"),
+        ),
+        (
+            "https://user:token@github.com/team/client.git",
+            json!("https://github.com/team/client"),
+        ),
+        (
+            "ssh://git@github.com/team/other.git",
+            json!("https://github.com/team/other"),
+        ),
+        ("https://gitlab.com/team/client.git", Value::Null),
+        ("/tmp/local-repo", Value::Null),
+    ] {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["config", "remote.origin.url", remote])
+                .output()?
+                .status
+                .success()
+        );
+        let state = snapshot(&repo.to_string_lossy(), "", "");
+        assert_eq!(state["git"]["github"], expected, "remote: {remote}");
+    }
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["config", "--unset", "remote.origin.url"])
+            .output()?
+            .status
+            .success()
+    );
+    assert!(snapshot(&repo.to_string_lossy(), "", "")["git"]["github"].is_null());
     Ok(())
 }

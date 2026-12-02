@@ -86,6 +86,8 @@ pub struct Stamp {
     device_picker: Value,
     /// Every device's snapshot and folds; see `hosted_devices_stamp`.
     devices: u64,
+    /// The Moonframe Spaces filter, which changes the rows the sidebar paints.
+    workspace_status_filter: Vec<AgentStatus>,
     /// How many merged worktrees the sidebar's broom would remove.
     merged: usize,
     metrics: SidebarMetrics,
@@ -121,6 +123,7 @@ impl PartialEq for Stamp {
             && self.details_position == other.details_position
             && self.device_picker == other.device_picker
             && self.devices == other.devices
+            && self.workspace_status_filter == other.workspace_status_filter
             && self.merged == other.merged
             && self.metrics == other.metrics
             && self.moonframe_tools == other.moonframe_tools
@@ -292,6 +295,7 @@ impl SheprdWindow {
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
+            workspace_status_filter: self.workspace_status_filter.clone(),
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             section: self.activity_section().is_some() || self.mod_app().is_some(),
@@ -428,9 +432,14 @@ impl SheprdWindow {
                 },
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
-            "workspaces": self.hosted_workspaces(cx),
+                "workspaces": self.hosted_workspaces(cx),
                 "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
+                "workspace_filter": self
+                    .workspace_status_filter
+                    .iter()
+                    .map(|status| status_name(*status))
+                    .collect::<Vec<_>>(),
                 "multi": self.endpoints.len() > 1,
                 "build": build_state(),
             }),

@@ -31,6 +31,25 @@ local MATERIAL_FILES = {
 -- One line per row, whether a folder, a file or a change, so the list keeps
 -- the same rhythm from top to bottom.
 local ROW = 22
+local TAG_COLORS = { "#6366f1", "#0d9488", "#c026d3", "#d97706", "#2563eb", "#db2777" }
+
+-- Preserve the existing graph and colour its ref labels as rounded pills.
+local function history_graph(commits)
+	local graph = commit_graph { commits = commits, compact = true, row_height = ROW }
+	local function decorate(node)
+		if type(node) ~= "table" then return end
+		if node.class and string.find(node.class, "commit-graph-ref", 1, true) then
+			local label = node.text or node[1] or ""
+			local hash = 0
+			for index = 1, #label do hash = (hash * 31 + string.byte(label, index)) % 65521 end
+			local color = TAG_COLORS[(hash % #TAG_COLORS) + 1]
+			node.style = { color = color, background = `{color}22`, radius = 999, padding = { x = 6, y = 1 } }
+		end
+		for _, child in ipairs(node) do decorate(child) end
+	end
+	decorate(graph)
+	return graph
+end
 
 local function material_icon(path: string, material: any): string?
 	if not material then return nil end
@@ -147,21 +166,70 @@ end
 
 local function history_pane(git)
 	local commits = git.log or {}
+	local header = section_head("History", #commits)
+	table.insert(header, ui.spacer())
+	if type(git.github) == "string" and git.github ~= "" then
+		table.insert(header, ui.row {
+			class = "details-github", align = "center", gap = "small", shrink = false,
+			msg = git.github, to = "app:open", tooltip = "View on GitHub",
+			ui.icon { name = "brand-github", size = "small" },
+			ui.text { "GitHub", size = "small", tone = "muted" },
+		})
+	end
 	if #commits == 0 then
 		return ui.column {
 			grow = true, gap = "none",
-			section_head("History", 0),
+			header,
 			ui.text { if git.log then "No commits" else "History unavailable", tone = "muted", style = { padding = { x = 8 } } },
 		}
 	end
 	return ui.column {
 		grow = true, gap = "none",
-		section_head("History", #commits),
+		header,
 		ui.column {
 			grow = true, scroll = true,
-			commit_graph { commits = commits, compact = true, row_height = ROW },
+			history_graph(commits),
 		},
 	}
+end
+
+local function sessions_pane(focused, data)
+	if not focused.local_folder then return ui.text { "No local folder", tone = "muted" } end
+	if not data or data.scope ~= focused.local_folder or not data.sessions then
+		return ui.text { "Loading sessions…", tone = "muted" }
+	end
+	local sessions = data.sessions
+	local rows = { section_head("Sessions", #sessions.rows) }
+	table.insert(rows, ui.row { padding = "small", ui.text { "Most recent activity first", size = "small", tone = "muted" } })
+	for _, session in sessions.rows do
+		table.insert(rows, ui.column {
+			class = "details-session", shrink = false, gap = "small",
+			style = { padding = { x = 8, y = 6 }, border = "bottom", border_color = "border" },
+			tooltip = `{session.folder}\n{session.id}`,
+			ui.row {
+				align = "center", gap = "small",
+				ui.icon { "terminal", size = "small" },
+				ui.row { grow = true, ui.text { session.title or session.id, truncate = true, weight = "semibold" } },
+			},
+			ui.row {
+				align = "center", gap = "small",
+				ui.badge { session.agent },
+				ui.spacer(),
+				ui.text { session.date or "Date unavailable", size = "small", tone = "muted",
+					tooltip = if session.created_date then `Created: {session.created_date}\nLast activity: {session.date or "—"}` else "Recorded session date" },
+			},
+		})
+	end
+	if #sessions.rows == 0 then
+		table.insert(rows, ui.row { padding = "small", ui.text { "No recorded sessions in this folder", tone = "muted" } })
+	end
+	if sessions.total > #sessions.rows then
+		table.insert(rows, ui.row { padding = "small", ui.text { "Showing the 100 most recent sessions", size = "small", tone = "muted" } })
+	end
+	for _, source in sessions.unavailable or {} do
+		table.insert(rows, ui.row { padding = "small", ui.text { `{source}: session history unavailable`, size = "small", tone = "muted" } })
+	end
+	return ui.column { grow = true, scroll = true, gap = "none", ui.column { shrink = false, gap = "none", table.unpack(rows) } }
 end
 
 local function local_pane(tab, focused, data, material)
@@ -188,7 +256,7 @@ local function local_pane(tab, focused, data, material)
 	table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted", style = { padding = { x = 8, y = 2 } } })
 	return ui.column {
 		grow = true, gap = "none",
-		table.unpack(rows),
+		ui.column { shrink = false, gap = "none", table.unpack(rows) },
 		ui.column {
 			grow = true,
 			ui.vsplit {
@@ -204,7 +272,9 @@ end
 return mod {
 	subscribe = { "provider/sheprd_details", "provider/material" },
 	init = function(previous)
-		return previous or {}
+		local state = previous or {}
+		if state.tab == "agents" then state.tab = "sessions" end
+		return state
 	end,
 
 	update = function(state, msg)
@@ -224,33 +294,16 @@ return mod {
 		if not focused then
 			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
 		end
-		local rows = {}
-		for _, agent in sheprd.agents do
-			-- Agents come from every listed device; the focused worktree is the
-			-- selected device's, and another may use the same workspace id.
-			if agent.workspace == focused.id and agent.endpoint == focused.endpoint then
-				table.insert(rows, ui.row {
-					class = "details-agent",
-					align = "center",
-					gap = "small",
-					msg = { focus_pane = agent.pane, endpoint = agent.endpoint },
-					to = "provider:sheprd",
-					ui.text { agent.name or "agent", truncate = true },
-					ui.spacer(),
-					ui.badge { agent.status },
-				})
-			end
-		end
 		return ui.column {
 			class = "sheprd-right",
 			grow = true,
 			gap = "normal",
 			padding = "normal",
 			style = { background = theme.sidebar },
-			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Agents", { tab = "agents" }) },
+			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Sessions", { tab = "sessions" }) },
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
-			if state.tab == "agents"
-				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
+			if state.tab == "sessions"
+				then sessions_pane(focused, app.sheprd_details)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
 		}
 	end,

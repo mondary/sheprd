@@ -2,6 +2,113 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.45] - 2026-12-02
+
+### Fixed
+
+- Keep the clicked session visible with its group while a filter is active, even when focusing settles its status; the open session is preserved and the rest stay filtered.
+
+## [2026.11.44] - 2026-12-02
+
+### Added
+
+- Group Spaces sessions automatically by parent folder.
+- Pin any session as its group's **lead**: it heads the group with a lead badge and counts in the group status.
+- Draw Git tags as coloured pills in Git → History.
+- Replace the Agents tab with **Sessions**: the folder's recorded sessions and dates, including local OpenCode metadata.
+
+### Changed
+
+- State filters hide groups without a matching session, with a "N groups hidden — Show all" footer.
+- A/B/C Spaces prototypes live in `patch/mockups/spaces/`; variant C is the chosen direction.
+
+### Fixed
+
+- Filters no longer leave empty groups visible; sessions without a folder stay in a "Sans dossier" group.
+
+## [2026.11.43] - 2026-12-02
+
+### Fixed
+
+- Restore History's GitHub button using the selected repository's `origin` remote, including when there are no commits.
+- Preserve the full Git header (repository, Reveal and branch) above the Changes/History sections.
+
+## [2026.11.42] - 2026-12-02
+
+### Fixed
+
+- Keep all Spaces rows in the scroll area: a non-final `table.unpack` retained only the first device or group header while the counter remained correct.
+- Assert that all 46 local session labels and a remote session are present in the rendered tree, including grouped and ungrouped rows.
+
+## [2026.11.41] - 2026-12-02
+
+### Changed
+
+- Draw a compact rail when the sidebar is collapsed: each workspace's project tile with its agent state, and a button to expand the sidebar again.
+
+## [2026.11.40] - 2026-12-02
+
+### Changed
+
+- Show project groups inline with Spaces sessions; creating a group no longer switches to a separate view.
+- Put New Session, New Group, the command menu, search, collapse and cumulative state filters on one toolbar, with icon-only creation controls.
+- Filter the same workspace rows so their rotating status indicators and change badges remain visible.
+
+## [2026.11.39] - 2026-12-02
+
+### Changed
+
+- Show project groups inline with sessions, using the same workspace rows and their native status indicators.
+- Put New Session, New Group, the command menu, search, collapse and cumulative agent-state filters in one toolbar; Filter clears all selected states when clicked again.
+
+### Fixed
+
+- Replace unavailable Moonframe icons on New Group and Collapse with valid glyphs; the old warning marker also prevented New Group clicks.
+
+## [2026.11.38] - 2026-12-02
+
+### Changed
+
+- Make agent-state filters cumulative on the native Spaces list, preserving its original rows and indicators; clicking Filter again clears all selected states.
+
+## [2026.11.37] - 2026-12-02
+
+### Changed
+
+- Use icon-only toolbar controls for New Session (+) and New Group (folder plus).
+
+## [2026.11.36] - 2026-12-02
+
+### Fixed
+
+- Draw the empty state of an agent-state filter as text again: `ui.text` takes no `padding`, so the "No … spaces" message rendered as a warning marker. Padded row added, with regression tests over the worktrees mod's filtered views.
+
+## [2026.11.35] - 2026-12-02
+
+### Changed
+
+- Keep the native Spaces workspace list as the default; Spaces and Groups remain accessible from one toolbar.
+- Put New Session, New Group, and status filters in the Spaces toolbar. All restores the complete native list.
+
+### Fixed
+
+- Do not hide workspaces on mod startup; apply an agent-state filter only after the user selects one.
+
+## [2026.11.34] - 2026-12-01
+
+### Added
+
+- Bring Spaces and Groups together with search, new-session and new-group actions, and global folding.
+- Filter by each agent state, matching both workspace summaries and agents assigned to a workspace.
+
+### Changed
+
+- Keep Details in a fixed upper-right titlebar slot; its icon shows hidden, right and left pane states.
+
+### Fixed
+
+- Replace the active-only Spaces filter with direct filtering for every agent state.
+
 ## [2026.11.33] - 2026-12-01
 
 ### Added

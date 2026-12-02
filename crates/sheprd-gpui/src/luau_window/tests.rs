@@ -63,6 +63,26 @@ fn a_row_on_another_device_names_it() {
 }
 
 #[test]
+fn workspace_filters_accept_multiple_states_and_all_clears_them() {
+    let selected = action(&Data::map([(
+        "workspace_filter",
+        Data::List(vec!["working".into(), "blocked".into(), "done".into()]),
+    )]));
+    assert_eq!(
+        selected,
+        Some(Action::WorkspaceStatusFilter(vec![
+            sheprd_client::protocol::AgentStatus::Working,
+            sheprd_client::protocol::AgentStatus::Blocked,
+            sheprd_client::protocol::AgentStatus::Done,
+        ]))
+    );
+    assert_eq!(
+        action(&Data::map([("workspace_filter", Data::List(Vec::new()))])),
+        Some(Action::WorkspaceStatusFilter(Vec::new()))
+    );
+}
+
+#[test]
 fn a_message_asking_for_nothing_known_is_no_action() {
     assert_eq!(action(&Data::map([("other", "x".into())])), None);
     assert_eq!(action(&Data::map([("command", 3.into())])), None);
@@ -171,8 +191,10 @@ fn option_at_launch_opens_the_other_window() {
     assert!(super::choose(false, true));
 }
 
+mod details;
 mod devices;
 mod keys;
 mod pages;
 mod stock_chrome;
 mod turns;
+mod worktrees;
