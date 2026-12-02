@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.46] - 2026-12-02
+
+### Changed
+
+- Compact the Spaces column: 20 px group headers, tighter session rows with the branch shown only on the focused session, smaller toolbar and filter chips.
+
 ## [2026.11.45] - 2026-12-02
 
 ### Fixed

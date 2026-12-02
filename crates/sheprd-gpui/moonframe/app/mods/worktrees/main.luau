@@ -17,8 +17,8 @@ end
 
 local function new_session_button()
 	return ui.row {
-		class = "spaces-tool",
-		align = "center", justify = "center", shrink = false,
+		class = "spaces-tool", align = "center", justify = "center",
+		shrink = false, width = 22, height = 22,
 		msg = { command = "new_workspace" }, to = SHEPRD, tooltip = "New session",
 		ui.icon { name = "plus", size = "small" },
 	}
@@ -26,7 +26,7 @@ end
 
 local function command_button()
 	return ui.row {
-		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 26, height = 26,
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
 		msg = { command = "command_palette" }, to = SHEPRD, tooltip = "Command palette",
 		ui.icon { name = "command", size = "small" },
 	}
@@ -34,7 +34,7 @@ end
 
 local function sidebar_toggle_button()
 	return ui.row {
-		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 26, height = 26,
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
 		msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = "Toggle sidebar",
 		ui.icon { name = "panel-left", size = "small" },
 	}
@@ -51,7 +51,7 @@ end
 
 local function collapse_button(collapsed)
 	return ui.row {
-		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 26, height = 26,
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
 		msg = { collapse_all = not collapsed }, tooltip = if collapsed then "Expand all groups" else "Collapse all groups",
 		ui.icon { name = if collapsed then "chevron-down" else "chevron-up", size = "small" },
 	}
@@ -134,7 +134,7 @@ local function lead_star(row, group, lead, theme)
 	local is_lead = lead == row.id
 	return ui.row {
 		class = if is_lead then "spaces-lead-star spaces-lead-star-on" else "spaces-lead-star",
-		align = "center", justify = "center", shrink = false,
+		align = "center", justify = "center", shrink = false, width = 16, height = 16,
 		msg = { set_lead = { group = group, session = if is_lead then nil else row.id } },
 		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
 		ui.icon { name = "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
@@ -142,7 +142,7 @@ local function lead_star(row, group, lead, theme)
 end
 
 local function session_row(row, group, lead, filtered, layout, theme, mains)
-	local secondary = if row.branch and row.branch ~= row.label then row.branch else row.note
+	local secondary = if row.focused and row.branch and row.branch ~= row.label then row.branch else (if row.focused then row.note else nil)
 	return worktree_row {
 		class = if row.child then "worktree-row worktree-child" else "worktree-row",
 		selected = row.focused,
@@ -243,13 +243,15 @@ end
 
 return mod {
 	styles = {
-		[".spaces-tool"] = { padding = { 5, 6 }, radius = 5, color = "muted-foreground" },
+		[".spaces-tool"] = { padding = { 2, 3 }, radius = 4, color = "muted-foreground" },
 		[".spaces-tool:hover"] = { background = "list-hover", color = "foreground" },
 		[".spaces-tool-active"] = { background = "accent/15", color = "foreground" },
-		[".spaces-group"] = { radius = 6 },
+		[".spaces-group"] = { radius = 5 },
 		[".spaces-group:hover"] = { background = "list-hover" },
-		[".spaces-lead-star"] = { width = 20, height = 20, radius = 4 },
+		[".spaces-lead-star"] = { radius = 3 },
 		[".spaces-lead-star:hover"] = { background = "list-hover" },
+		[".spaces-fold"] = { width = 18, height = 18, radius = 3, color = "muted-foreground" },
+		[".spaces-fold:hover"] = { background = "list-hover", color = "foreground" },
 	},
 	init = function(previous)
 		return {
@@ -350,6 +352,12 @@ return mod {
 			return string.lower(groups[left].name) < string.lower(groups[right].name)
 		end)
 
+		-- Dense rows whatever the configured layout: the Spaces column reads
+		-- at a glance, so each line stays close to the text it carries.
+		local compact = {
+			padding = 4, inset = 0, row_padding = 1, spacing = 0, style_padding = 0,
+			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
+		}
 		local filtering = #state.status_filters > 0 or state.query ~= ""
 		local all_count, status_counts = 0, {}
 		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
@@ -390,14 +398,15 @@ return mod {
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
 				table.insert(rows, ui.row {
 					class = "spaces-group",
-					align = "center", gap = "small", shrink = false,
-					button(if folded then "▸" else "▾", { fold_group = key }),
+					align = "center", shrink = false, height = 20, style = { gap = 4 },
+					msg = { fold_group = key }, tooltip = if folded then "Show sessions" else "Hide sessions",
 					ui.row {
-						align = "center", gap = "small", grow = true, padding = "small",
-						ui.icon { "folder", size = "small", style = { color = theme.muted } },
-						ui.text { group.name, weight = "semibold", truncate = true },
-						ui.text { count, size = "small", tone = "muted" },
+						class = "spaces-fold", align = "center", justify = "center", shrink = false,
+						ui.icon { if folded then "chevron-right" else "chevron-down", size = "small" },
 					},
+					ui.icon { "folder", size = "small", style = { color = theme.muted } },
+					ui.text { group.name, weight = "semibold", size = "small", truncate = true },
+					ui.text { count, size = "small", tone = "muted" },
 					ui.spacer(),
 					status_dot { status = worst_status(group.sessions), theme = theme },
 				})
@@ -406,19 +415,19 @@ return mod {
 						local lead_matches = (kept_by_focus(lead_row, state.status_filters)
 							or status_matches(lead_row, state.status_filters, agents_by_workspace))
 							and search_matches(lead_row, state.query)
-						table.insert(rows, session_row(lead_row, key, lead, filtering and not lead_matches, layout, theme, mains))
+						table.insert(rows, session_row(lead_row, key, lead, filtering and not lead_matches, compact, theme, mains))
 					end
 					for _, row in group.sessions do
 						local status_match = kept_by_focus(row, state.status_filters)
 							or status_matches(row, state.status_filters, agents_by_workspace)
 						if row.id ~= lead and (name_match or (status_match and search_matches(row, state.query))) then
-							table.insert(rows, session_row(row, key, lead, false, layout, theme, mains))
+							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
 						end
 					end
 					if #matching == 0 then
 						table.insert(rows, ui.row {
-							class = "spaces-empty-group",
-							padding = "small",
+							class = "spaces-empty-group", align = "center", height = 18,
+							style = { padding = { x = 6 } },
 							ui.text { "No matching session", size = "small", tone = "muted" },
 						})
 					end
@@ -439,13 +448,13 @@ return mod {
 						class = if status_selected(state.status_filters, status)
 							or (status == "all" and #state.status_filters == 0)
 							then "spaces-tool spaces-tool-active" else "spaces-tool",
-						align = "center", gap = "small", padding = "small",
+						align = "center", style = { gap = 4, padding = { 2, 6 } },
 						msg = { status_filter = status },
 						ui.text { if status == "all" then "All" else status, size = "small" },
 						ui.text { tostring(count), size = "small", tone = "muted" },
 					})
 				end
-				table.insert(status_rows, ui.row { align = "center", gap = "small", table.unpack(chips) })
+				table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
 			end
 		end
 
@@ -460,7 +469,7 @@ return mod {
 			ui.column {
 				gap = "none", shrink = false,
 				ui.row {
-					class = "spaces-toolbar", height = 32, shrink = false, align = "center",
+					class = "spaces-toolbar", height = 26, shrink = false, align = "center", style = { gap = 2 },
 					ui.text { "Spaces", weight = "bold", truncate = true, size = "small" },
 					ui.spacer(),
 					new_session_button(), command_button(),
@@ -469,7 +478,7 @@ return mod {
 					sidebar_toggle_button(),
 				},
 				ui.row {
-					align = "center", gap = "small", padding = "small",
+					align = "center", style = { gap = 4, padding = { x = 6, y = 3 } },
 					ui.input {
 						id = "spaces-search", grow = true, value = state.query,
 						placeholder = "Search sessions and groups", change = { query = true },
@@ -478,24 +487,24 @@ return mod {
 					if state.query ~= "" then button("×", "clear-query") else false,
 				},
 				if state.status_open then ui.column {
-					class = "spaces-status-filters", gap = "small", padding = "small",
+					class = "spaces-status-filters", style = { gap = 3, padding = { x = 6, y = 3 } },
 					table.unpack(status_rows),
 				} else false,
 			},
 			ui.column {
 				grow = true, scroll = true, scrollbar = false,
 				ui.column { shrink = false, gap = "none", table.unpack(rows) },
-				if #rows == 0 then ui.row { padding = "small", ui.text { "No matching sessions", tone = "muted" } } else false,
+				if #rows == 0 then ui.row { style = { padding = { x = 6 } }, ui.text { "No matching sessions", tone = "muted" } } else false,
 			},
 			if hidden > 0 and not state.show_hidden then ui.row {
-				class = "spaces-hidden-groups", align = "center", gap = "small", shrink = false,
-				padding = "small",
+				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
+				style = { gap = 4, padding = { x = 6 } },
 				ui.text { `{hidden} {if hidden == 1 then "group" else "groups"} hidden by the filter`, size = "small", tone = "muted" },
 				ui.spacer(),
 				button("Show all", "show-hidden"),
 			} elseif state.show_hidden then ui.row {
-				class = "spaces-hidden-groups", align = "center", gap = "small", shrink = false,
-				padding = "small",
+				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
+				style = { gap = 4, padding = { x = 6 } },
 				ui.text { "Showing empty groups", size = "small", tone = "muted" },
 				ui.spacer(),
 				button("Hide", "hide-hidden"),
