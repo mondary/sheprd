@@ -22,6 +22,7 @@ use sheprd_session::{Keeper, Session, Workspace};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
 };
 
 /// One row's place: its device, the repository it folds when it heads a
@@ -306,6 +307,23 @@ impl SheprdWindow {
                         .recent(&agent.pane_id, std::time::Duration::from_secs(60 * 60))
             })
         });
+        // Work seen since local midnight, or an agent busy on it right now:
+        // what "worked today" means for the Spaces filter. Recency only knows
+        // what this app saw, so a workspace busy before the app opened still
+        // counts through its agent's current state.
+        let since_midnight = std::time::Duration::from_secs(u64::from(
+            chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()),
+        ));
+        let worked_today = live.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.agents.iter().any(|agent| {
+                agent.workspace_id == workspace.id
+                    && (matches!(
+                        agent.agent_status,
+                        sheprd_client::protocol::AgentStatus::Working
+                            | sheprd_client::protocol::AgentStatus::Blocked,
+                    ) || live.agent_recency.recent(&agent.pane_id, since_midnight))
+            })
+        });
         let origin = self
             .workspace_origin(place.index, workspace, cx)
             .map(|origin| {
@@ -316,6 +334,37 @@ impl SheprdWindow {
                 })
             });
         let retained = self.is_closed_project_row(&place.endpoint.id, &workspace.id, cx);
+        let local_folder = (place.endpoint.id == crate::endpoint::LOCAL
+            && !place.endpoint.connection.target.is_remote()
+            && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
+            && !retained)
+            .then_some(&workspace.cwd);
+        // Only the focused checkout is measured: its size is what the Details
+        // pane shows. The scan runs off the UI thread and answers later.
+        let project_size = if place.focused {
+            local_folder
+                .as_deref()
+                .and_then(|folder| crate::project_size::of(Path::new(folder)))
+        } else {
+            None
+        };
+        // A session left alone for a week, with nothing running in it and no
+        // work today, recedes in Spaces; the user still sees it is there.
+        let dormant = {
+            let busy = matches!(
+                place.status,
+                sheprd_client::protocol::AgentStatus::Working
+                    | sheprd_client::protocol::AgentStatus::Blocked,
+            );
+            let touched = local_folder
+                .as_deref()
+                .and_then(|folder| crate::project_activity::touched(Path::new(folder)));
+            crate::project_activity::is_dormant(
+                touched,
+                crate::project_activity::now(),
+                place.focused || busy || recent_activity || worked_today,
+            )
+        };
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
@@ -360,7 +409,7 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let (membership, session) = (
             group.and_then(|g| g.group_of(project_key?)),
-            group.and_then(|g| g.workspace_group(std::path::Path::new(&workspace.cwd))),
+            group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd))),
         );
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
@@ -368,7 +417,8 @@ impl SheprdWindow {
         let project_key: Option<&str> = None;
         json!({
             "project_key": project_key,
-            "local_folder": (place.endpoint.id == crate::endpoint::LOCAL && !place.endpoint.connection.target.is_remote() && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index)) && !retained).then_some(&workspace.cwd),
+            "local_folder": local_folder,
+            "project_size": project_size,
             "project_group": membership, "group_session": session,
             "added": counts.map(|counts| counts.additions.clone()),
             "agent_status": status_name(place.status),
@@ -379,6 +429,7 @@ impl SheprdWindow {
             "collapsed": collapsed,
             "fold_glyph": place.group.as_ref().map(|_| Fold::glyph(collapsed)),
             "dirty": badge.as_ref().is_some_and(|badge| badge.dirty),
+            "dormant": dormant,
             "endpoint": place.endpoint.id,
             "focused": place.focused,
             "group": place.group,
@@ -398,6 +449,7 @@ impl SheprdWindow {
             "retained": retained,
             "removed": counts.map(|counts| counts.deletions.clone()),
             "recent_activity": recent_activity,
+            "worked_today": worked_today,
             "repo": tree.map(|tree| tree.label.clone()),
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),

@@ -65,6 +65,14 @@ fn session(id: &str, label: &str, folder: Option<&str>, status: &str) -> Data {
     Data::map(fields)
 }
 
+fn today_session(id: &str, label: &str, folder: Option<&str>, status: &str) -> Data {
+    let Data::Map(mut fields) = session(id, label, folder, status) else {
+        unreachable!()
+    };
+    fields.insert("worked_today".into(), true.into());
+    Data::Map(fields)
+}
+
 fn focused_session(id: &str, label: &str, folder: Option<&str>, status: &str) -> Data {
     let Data::Map(mut fields) = session(id, label, folder, status) else {
         unreachable!()
@@ -226,6 +234,56 @@ fn a_focused_session_stays_visible_under_a_filter() {
         strings.iter().any(|text| *text == "SheprdPK"),
         "{strings:?}"
     );
+}
+
+#[test]
+fn a_work_today_filter_keeps_only_groups_with_activity() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap();
+    let mods = fixture.path().join("mods/worktrees");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mut source = std::fs::read_to_string(app.join("mods/worktrees/main.luau")).unwrap();
+    source = source.replace("today = false,", "today = true,");
+    std::fs::write(mods.join("main.luau"), source).unwrap();
+    let mut workspace = Workspace::open(Roots::new([app, fixture.path().to_path_buf()]), true);
+    let rows = Data::List(vec![
+        today_session(
+            "ext-a",
+            "Ext A",
+            Some("/Users/me/PROJECTS/Chrome/ext-a"),
+            "idle",
+        ),
+        session(
+            "sheprd",
+            "SheprdPK",
+            Some("/Users/me/PROJECTS/Macos/Macos_SheprdPK"),
+            "working",
+        ),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("agents", Data::List(Vec::new())),
+            (
+                "devices",
+                Data::List(vec![Data::map([
+                    ("id", "local".into()),
+                    ("label", "Local".into()),
+                    ("selected", true.into()),
+                    ("workspaces", rows.clone()),
+                ])]),
+            ),
+            ("workspaces", rows),
+        ]),
+    );
+    workspace.flush();
+    let slot = workspace.slot("worktrees").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let mut strings = Vec::new();
+    texts(slot.view().unwrap(), &mut strings);
+    assert!(strings.iter().any(|text| *text == "Chrome"), "{strings:?}");
+    assert!(strings.iter().any(|text| *text == "Ext A"), "{strings:?}");
+    assert!(!strings.iter().any(|text| *text == "Macos"), "{strings:?}");
 }
 
 #[test]

@@ -2,6 +2,26 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.49] - 2026-12-02
+
+### Added
+
+- Dim dormant Spaces sessions: no commit or activity for seven days, unless focused or with a busy agent.
+- Give each Spaces group header a stable colour per folder.
+- Colour the project-size pill against configurable bands (gray/green/yellow/orange/red, 100/500/1000/2000 MB by default).
+
+## [2026.11.48] - 2026-12-02
+
+### Added
+
+- Show the project size as a pill beside the name in the Details pane, measured in the background and cached for two minutes.
+
+## [2026.11.47] - 2026-12-02
+
+### Added
+
+- A cumulative "Work today" Spaces filter: sessions with work since local midnight (seen activity or a busy agent), with a count.
+
 ## [2026.11.46] - 2026-12-02
 
 ### Changed

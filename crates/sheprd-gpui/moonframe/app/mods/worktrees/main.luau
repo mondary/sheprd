@@ -74,6 +74,11 @@ local function status_matches(row, filters, agents_by_workspace)
 	return false
 end
 
+local function today_matches(row, wanted)
+	if not wanted then return true end
+	return row.worked_today == true
+end
+
 -- The row the user has open stays in its group while a filter is active:
 -- focusing it may settle its status, and losing the clicked row feels broken.
 local function kept_by_focus(row, filters)
@@ -121,6 +126,17 @@ local function group_name(key)
 	return string.match(key, "([^/\\]+)$") or key
 end
 
+-- One hue per group folder, stable across launches so the eye can learn
+-- where a project lives without reading its name.
+local GROUP_COLORS = { "#e06c75", "#98c379", "#61afef", "#c678dd", "#e5c07b", "#56b6c2", "#d19a66", "#7f9cf5" }
+
+local function group_color(key)
+	if key == UNGROUPED then return nil end
+	local hash = 0
+	for index = 1, #key do hash = (hash * 31 + string.byte(key, index)) % 65521 end
+	return GROUP_COLORS[(hash % #GROUP_COLORS) + 1]
+end
+
 local function worst_status(sessions)
 	local worst = "unknown"
 	for _, row in sessions do
@@ -143,6 +159,8 @@ end
 
 local function session_row(row, group, lead, filtered, layout, theme, mains)
 	local secondary = if row.focused and row.branch and row.branch ~= row.label then row.branch else (if row.focused then row.note else nil)
+	local label = ui.text { row.label, truncate = true, weight = if row.focused then "bold" else "normal" }
+	if row.dormant and not row.focused then label.style = { color = theme.muted } end
 	return worktree_row {
 		class = if row.child then "worktree-row worktree-child" else "worktree-row",
 		selected = row.focused,
@@ -161,7 +179,7 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 				grow = true, gap = "none",
 				ui.row {
 					align = "center", gap = "small",
-					ui.text { row.label, truncate = true, weight = if row.focused then "bold" else "normal" },
+					label,
 					if lead == row.id then ui.badge { "lead" } else false,
 				},
 				if secondary then ui.text { secondary, truncate = true, size = "small", style = { color = theme.muted } } else false,
@@ -257,6 +275,7 @@ return mod {
 		return {
 			status_filters = {},
 			status_open = false,
+			today = false,
 			query = "",
 			collapsed = {},
 			leads = previous and previous.leads or {},
@@ -358,7 +377,11 @@ return mod {
 			padding = 4, inset = 0, row_padding = 1, spacing = 0, style_padding = 0,
 			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
 		}
-		local filtering = #state.status_filters > 0 or state.query ~= ""
+		local today_count = 0
+		for _, row in all_workspaces do
+			if not row.group_session and row.worked_today == true then today_count += 1 end
+		end
+		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
 		local all_count, status_counts = 0, {}
 		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
 		for _, key in order do
@@ -380,7 +403,10 @@ return mod {
 			for _, row in group.sessions do
 				local status_match = kept_by_focus(row, state.status_filters)
 					or status_matches(row, state.status_filters, agents_by_workspace)
-				if name_match or (status_match and search_matches(row, state.query)) then
+				local row_match = status_match
+					and today_matches(row, state.today)
+					and search_matches(row, state.query)
+				if name_match or row_match then
 					table.insert(matching, row)
 				end
 			end
@@ -414,13 +440,17 @@ return mod {
 					if lead_row then
 						local lead_matches = (kept_by_focus(lead_row, state.status_filters)
 							or status_matches(lead_row, state.status_filters, agents_by_workspace))
+							and today_matches(lead_row, state.today)
 							and search_matches(lead_row, state.query)
 						table.insert(rows, session_row(lead_row, key, lead, filtering and not lead_matches, compact, theme, mains))
 					end
 					for _, row in group.sessions do
 						local status_match = kept_by_focus(row, state.status_filters)
 							or status_matches(row, state.status_filters, agents_by_workspace)
-						if row.id ~= lead and (name_match or (status_match and search_matches(row, state.query))) then
+						if row.id ~= lead
+							and (name_match or (status_match
+								and today_matches(row, state.today)
+								and search_matches(row, state.query))) then
 							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
 						end
 					end
@@ -456,6 +486,16 @@ return mod {
 				end
 				table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
 			end
+			table.insert(status_rows, ui.row {
+				align = "center",
+				ui.row {
+					class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+					align = "center", style = { gap = 4, padding = { 2, 6 } },
+					msg = { today = not state.today },
+					ui.text { "Work today", size = "small" },
+					ui.text { tostring(today_count), size = "small", tone = "muted" },
+				},
+			})
 		end
 
 		local any_collapsed = #visible_keys > 0

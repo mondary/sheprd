@@ -108,6 +108,38 @@ local function section_head(title, count)
 	}
 end
 
+-- The focused checkout's weight, as a pill beside the pane's title. It
+-- appears once the background measurement answers; its colour follows the
+-- [project_size] bands, in megabytes.
+local SIZE_COLORS = { green = "#3fb950", yellow = "#d29922", orange = "#db6d28", red = "#f85149" }
+
+local function size_color(megabytes, scale)
+	scale = scale or {}
+	if megabytes >= (scale.red or 2000) then return SIZE_COLORS.red end
+	if megabytes >= (scale.orange or 1000) then return SIZE_COLORS.orange end
+	if megabytes >= (scale.yellow or 500) then return SIZE_COLORS.yellow end
+	if megabytes >= (scale.green or 100) then return SIZE_COLORS.green end
+	return nil
+end
+
+local function size_pill(bytes, scale)
+	if type(bytes) ~= "number" or bytes <= 0 then return false end
+	local value, unit
+	if bytes >= 1073741824 then
+		value, unit = bytes / 1073741824, "GB"
+	elseif bytes >= 1048576 then
+		value, unit = bytes / 1048576, "MB"
+	else
+		value, unit = bytes / 1024, "KB"
+	end
+	local text = if value >= 100
+		then string.format("%.0f %s", value, unit)
+		else string.format("%.1f %s", value, unit)
+	local color = size_color(bytes / 1048576, scale)
+	local style = if color then { color = color, background = `{color}1f` } else {}
+	return ui.text { text, class = "details-size", style = style }
+end
+
 local function changed_file(name, path, added, removed, material)
 	local row = list_row()
 	table.insert(row, material_image(material_icon(path, material)) or ui.icon { "file", size = "small" })
@@ -301,7 +333,11 @@ return mod {
 			padding = "normal",
 			style = { background = theme.sidebar },
 			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Sessions", { tab = "sessions" }) },
-			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
+			ui.row {
+				align = "center", gap = "small", shrink = false,
+				ui.row { grow = true, ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true } },
+				size_pill(focused.project_size, sheprd.project_size),
+			},
 			if state.tab == "sessions"
 				then sessions_pane(focused, app.sheprd_details)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
