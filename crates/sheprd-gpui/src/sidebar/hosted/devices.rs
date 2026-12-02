@@ -23,6 +23,7 @@ use sheprd_session::{Keeper, Workspace};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
 };
 
 /// One row's place: its device, the repository it folds when it heads a
@@ -285,6 +286,20 @@ impl SheprdWindow {
             });
         let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
         let retained = closed.is_some();
+        let local_folder = (place.endpoint.id == crate::endpoint::LOCAL
+            && !place.endpoint.connection.target.is_remote()
+            && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
+            && !retained)
+            .then_some(&workspace.cwd);
+        // Only the focused checkout is measured: its size is what the Details
+        // pane shows. The scan runs off the UI thread and answers later.
+        let project_size = if place.focused {
+            local_folder
+                .as_deref()
+                .and_then(|folder| crate::project_size::of(Path::new(folder)))
+        } else {
+            None
+        };
         let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
@@ -331,7 +346,7 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let (membership, session) = (
             group.and_then(|g| g.group_of(project_key?)),
-            group.and_then(|g| g.workspace_group(std::path::Path::new(&workspace.cwd))),
+            group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd))),
         );
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
@@ -339,7 +354,8 @@ impl SheprdWindow {
         let project_key: Option<&str> = None;
         json!({
             "project_key": project_key,
-            "local_folder": (place.endpoint.id == crate::endpoint::LOCAL && !place.endpoint.connection.target.is_remote() && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index)) && !retained).then_some(&workspace.cwd),
+            "local_folder": local_folder,
+            "project_size": project_size,
             "project_group": membership, "group_session": session,
             "added": counts.map(|counts| counts.additions.clone()),
             "agent_status": status_name(place.status),

@@ -53,6 +53,7 @@ pub(super) struct Settings {
     pub(super) option_as_alt: OptionAsAlt,
     pub(super) palette: crate::palette::PaletteConfig,
     pub(super) pane_keys: PaneKeys,
+    pub(super) project_size: ProjectSizeScale,
     pub(super) px0: crate::px0::Config,
     pub(super) remote: RemoteConfig,
     pub(super) remove_merged_worktrees: Option<bool>,

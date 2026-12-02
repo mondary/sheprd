@@ -26,7 +26,7 @@ pub(super) use fonts::size_control;
 use gpui::{prelude::*, *};
 pub(super) use language::language_choices;
 pub(super) use notifications::quiet_hours_choices;
-pub(super) use sidebar::Spacing;
+pub(super) use sidebar::{SizeBand, Spacing};
 pub(super) use window::padding_ids;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

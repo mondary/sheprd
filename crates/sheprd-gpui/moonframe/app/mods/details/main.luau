@@ -4,6 +4,38 @@ local function choice(text, message, to)
 	return ui.row { align = "center", msg = message, to = to, padding = "small", ui.text { text, truncate = true } }
 end
 
+-- The focused checkout's weight, as a pill beside the pane's title. It
+-- appears once the background measurement answers; its colour follows the
+-- [project_size] bands, in megabytes.
+local SIZE_COLORS = { green = "#3fb950", yellow = "#d29922", orange = "#db6d28", red = "#f85149" }
+
+local function size_color(megabytes, scale)
+	scale = scale or {}
+	if megabytes >= (scale.red or 2000) then return SIZE_COLORS.red end
+	if megabytes >= (scale.orange or 1000) then return SIZE_COLORS.orange end
+	if megabytes >= (scale.yellow or 500) then return SIZE_COLORS.yellow end
+	if megabytes >= (scale.green or 100) then return SIZE_COLORS.green end
+	return nil
+end
+
+local function size_pill(bytes, scale)
+	if type(bytes) ~= "number" or bytes <= 0 then return false end
+	local value, unit
+	if bytes >= 1073741824 then
+		value, unit = bytes / 1073741824, "GB"
+	elseif bytes >= 1048576 then
+		value, unit = bytes / 1048576, "MB"
+	else
+		value, unit = bytes / 1024, "KB"
+	end
+	local text = if value >= 100
+		then string.format("%.0f %s", value, unit)
+		else string.format("%.1f %s", value, unit)
+	local color = size_color(bytes / 1048576, scale)
+	local style = if color then { color = color, background = `{color}1f` } else {}
+	return ui.text { text, class = "details-size", style = style }
+end
+
 -- A workspace on a main checkout another one shares: not a linked worktree,
 -- so both see the same files and branch. The way out is a worktree of its own.
 local function shared_notice(focused)
@@ -97,7 +129,11 @@ return mod {
 			padding = "normal",
 			style = { background = theme.sidebar },
 			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Agents", { tab = "agents" }) },
-			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
+			ui.row {
+				align = "center", gap = "small", shrink = false,
+				ui.row { grow = true, ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true } },
+				size_pill(focused.project_size, sheprd.project_size),
+			},
 			shared_notice(focused),
 			if state.tab == "agents"
 				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
