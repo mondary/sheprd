@@ -51,12 +51,12 @@ pub(crate) fn of(path: &Path) -> Option<u64> {
         .name("sheprd-project-size".into())
         .spawn(move || {
             let bytes = scan(&scanned);
-            if let Ok(mut cache) = sizes().lock() {
-                if let Some(entry) = cache.get_mut(&scanned) {
-                    entry.bytes = bytes;
-                    entry.checked = Some(Instant::now());
-                    entry.scanning = false;
-                }
+            if let Ok(mut cache) = sizes().lock()
+                && let Some(entry) = cache.get_mut(&scanned)
+            {
+                entry.bytes = bytes;
+                entry.checked = Some(Instant::now());
+                entry.scanning = false;
             }
         })
         .is_ok();

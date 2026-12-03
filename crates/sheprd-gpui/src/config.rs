@@ -829,6 +829,7 @@ impl Config {
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);
         config.focus_follows_mouse = settings.focus_follows_mouse.unwrap_or(true);
+        config.project_size = settings.project_size.normalized();
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
@@ -846,7 +847,6 @@ impl Config {
             .show_window_controls
             .unwrap_or(cfg!(target_os = "linux"));
         config.sidebar_load = settings.sidebar_load.unwrap_or(status_bar::Detail::Compact);
-        config.project_size = settings.project_size.normalized();
         config.smooth_scroll = settings.smooth_scroll.unwrap_or(true);
         // keep-sorted end
         settings.mods.validate()?;

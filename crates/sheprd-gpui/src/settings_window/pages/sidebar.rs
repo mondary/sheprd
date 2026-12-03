@@ -591,7 +591,7 @@ impl SettingsWindow {
         }
         let mut size_card = ui::card(theme);
         for (index, band) in SizeBand::ALL.into_iter().enumerate() {
-            let mut row = self.size_row(band, ready, cx);
+            let mut row = self.size_row(band, ready && !self.busy(), cx);
             if index + 1 == SizeBand::ALL.len() {
                 row = row.last();
             }

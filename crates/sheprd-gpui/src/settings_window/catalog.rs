@@ -278,6 +278,30 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-sidebar-host-colours-description",
     ),
     entry(
+        Section::Sidebar,
+        "project-size-green",
+        "settings-sidebar-size-green-label",
+        "settings-sidebar-size-green-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "project-size-yellow",
+        "settings-sidebar-size-yellow-label",
+        "settings-sidebar-size-yellow-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "project-size-orange",
+        "settings-sidebar-size-orange-label",
+        "settings-sidebar-size-orange-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "project-size-red",
+        "settings-sidebar-size-red-label",
+        "settings-sidebar-size-red-description",
+    ),
+    entry(
         Section::Indicators,
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
