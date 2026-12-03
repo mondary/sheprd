@@ -290,15 +290,21 @@ fn a_work_today_filter_keeps_only_groups_with_activity() {
 }
 
 #[test]
-fn a_pinned_lead_renders_without_warning_markers() {
+fn a_pinned_lead_moves_first_without_warning_markers() {
     let (shown, marked) = shown(
         &[(
             "leads = previous and previous.leads or {},",
-            "leads = { [\"/Users/me/PROJECTS/Chrome\"] = \"webstore\" },",
+            "leads = { [\"/Users/me/PROJECTS/Chrome\"] = \"ext-b\" },",
         )],
         true,
     );
-    assert!(shown.iter().any(|text| text == "lead"), "{shown:?}");
+    let position = |label: &str| {
+        shown
+            .iter()
+            .position(|text| text == label)
+            .unwrap_or_else(|| panic!("missing {label}: {shown:?}"))
+    };
+    assert!(position("Ext B") < position("Ext A"), "{shown:?}");
     assert!(marked.is_empty(), "{marked:?}");
 }
 

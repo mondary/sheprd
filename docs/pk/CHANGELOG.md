@@ -2,6 +2,14 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.54] - 2026-12-03
+
+### Changed
+
+- Drop the textual "lead" badge so session names are no longer truncated; the pinned row and its accent star say enough.
+- Give devices real headers: a band with a laptop/server icon, the name and a count, separated from the next section.
+- Use a calendar for "Work today"; the star is reserved for the lead.
+
 ## [2026.11.53] - 2026-12-03
 
 ### Fixed

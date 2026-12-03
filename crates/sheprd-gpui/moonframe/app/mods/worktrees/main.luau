@@ -193,11 +193,7 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 			status_dot { status = row.agent_status, theme = theme, height = layout.line or 16 },
 			ui.column {
 				grow = true, gap = "none",
-				ui.row {
-					align = "center", gap = "small",
-					label,
-					if lead == row.id then ui.badge { "lead" } else false,
-				},
+				ui.row { align = "center", gap = "small", label },
 				if secondary then ui.text { secondary, truncate = true, size = "small", style = { color = theme.muted } } else false,
 			},
 			ui.spacer(),
@@ -446,11 +442,14 @@ return mod {
 		local function device_header(section)
 			local count = 0
 			for _, key in section.order do count += #section.groups[key].sessions end
-			local label = section.device and section.device.label or "Device"
+			local device = section.device
+			local label = device and device.label or "Device"
+			local icon = if device and device.id ~= "local" then "server" else "laptop"
 			return ui.row {
 				class = "spaces-device",
-				align = "center", gap = "small", shrink = false, height = 22,
-				style = { padding = { x = 8, y = 2 } },
+				align = "center", gap = "small", shrink = false, height = 30,
+				style = { padding = { x = 8, y = 4 }, background = "muted", radius = 5 },
+				ui.icon { icon, size = "small", style = { color = "muted-foreground" } },
 				ui.text { (string.gsub(label, "^%l", string.upper)), weight = "bold", size = "small", truncate = true },
 				ui.spacer(),
 				ui.text { tostring(count), size = "small", tone = "muted" },
@@ -458,7 +457,10 @@ return mod {
 		end
 		for _, section in sections do
 			local section_start = #rows
-			if multi_device and section.device then table.insert(rows, device_header(section)) end
+			if multi_device and section.device then
+				if #rows > 0 then table.insert(rows, ui.row { height = 6, shrink = false }) end
+				table.insert(rows, device_header(section))
+			end
 			for _, key in section.order do
 			local group = section.groups[key]
 			local name_match = state.query ~= "" and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
@@ -563,7 +565,7 @@ return mod {
 				align = "center", justify = "center", shrink = false, width = 22, height = 20,
 				msg = { today = not state.today },
 				tooltip = "Work today — " .. tostring(today_count),
-				ui.icon { "star", size = "small" },
+				ui.icon { "calendar-days", size = "small" },
 			})
 			table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
 		end
