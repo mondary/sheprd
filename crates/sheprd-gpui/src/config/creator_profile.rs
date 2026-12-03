@@ -227,8 +227,14 @@ impl Config {
             }
             let text = doc.to_string();
             Self::parse_over(&text, &Daemon::default())?;
+            // The first application while no snapshot exists owns the
+            // "previous" state. Re-applying an active profile must not
+            // replace it with the profile's own values.
             let backup = backup_path(path);
-            if !backup.exists() {
+            let valid = fs::read(&backup)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<BeforeProfile>(&bytes).ok());
+            if valid.is_none() {
                 write_config(&backup, &serde_json::to_string(&before)?)?;
             }
             write_config(path, &text)
@@ -251,6 +257,8 @@ impl Config {
         let text = doc.to_string();
         Self::parse_over(&text, &Daemon::default())?;
         write_config(path, &text)?;
+        // The snapshot ends with the profile: the next Apply records the
+        // then-current settings as the new "previous" state.
         fs::remove_file(backup)?;
         Ok(saved.details)
     }
@@ -286,12 +294,40 @@ mod tests {
             Config::restore_pk_profile_path(&path)?,
             crate::preferences::DetailsPosition::Hidden
         );
-        let restored = fs::read_to_string(path)?;
+        let restored = fs::read_to_string(&path)?;
         assert_eq!(
             Config::parse_over(&restored, &Daemon::default())?.theme,
             "Nord"
         );
         assert!(restored.contains("qa_menu = false"));
+        // After a restore, the next Apply snapshots the then-current state.
+        let mut doc = restored.parse::<toml_edit::DocumentMut>()?;
+        doc["theme"] = toml_edit::value("monocode");
+        fs::write(&path, doc.to_string())?;
+        Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Left)?;
+        Config::restore_pk_profile_path(&path)?;
+        assert_eq!(
+            Config::parse_over(&fs::read_to_string(&path)?, &Daemon::default())?.theme,
+            "monocode"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_apply_keeps_the_original_snapshot() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "theme = 'monocode'\n")?;
+        Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)?;
+        // The user switches to a light theme while PK stays applied, then
+        // presses Apply again: the snapshot must still hold monocode.
+        fs::write(&path, "theme = 'Catppuccin Latte'\n")?;
+        Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)?;
+        Config::restore_pk_profile_path(&path)?;
+        assert_eq!(
+            Config::parse_over(&fs::read_to_string(&path)?, &Daemon::default())?.theme,
+            "monocode"
+        );
         Ok(())
     }
 

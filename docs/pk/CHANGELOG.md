@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.59] - 2026-12-03
+
+### Fixed
+
+- Restore previous returns to the pre-profile settings: a second Apply no longer replaces the snapshot, and the snapshot is removed only after a successful restore.
+
 ## [2026.11.58] - 2026-12-03
 
 ### Fixed
