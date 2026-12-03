@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.58] - 2026-12-03
+
+### Fixed
+
+- Applying the PK profile opens Details immediately; Restore previous restores the changed settings and the previous Details position.
+
 ## [2026.11.57] - 2026-12-03
 
 ### Added

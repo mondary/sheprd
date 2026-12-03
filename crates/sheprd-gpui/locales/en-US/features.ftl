@@ -36,5 +36,6 @@ features-sidebar-hover-menu = Open space menus on hover
 features-sidebar-hover-menu-description = Open a space's menu when the pointer rests on its sidebar row, without a right click. Moving the pointer anywhere but into that menu closes it again.
 features-creator-profiles = Creator profiles
 features-pk-profile = PK interface
-features-pk-profile-description = Apply PK colors, compact layout, Orca indicators and Spaces/Details. Restart Sheprd to open the Moonframe window. Existing devices and credentials are kept.
+features-pk-profile-description = Apply PK colors, compact layout, Orca indicators and open Details. Restore returns to the previous settings and Details position. Restart if needed to open the Moonframe window.
 features-pk-profile-apply = Apply PK
+features-pk-profile-restore = Restore previous
