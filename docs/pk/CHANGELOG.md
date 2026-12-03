@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.56] - 2026-12-03
+
+### Added
+
+- Add the bundled **PK** theme (MonoCode dark palette: #171717, #ebebeb ink, #4da3f5 accent), selectable in Settings > Theme. The rest of the PK look: compact-rounded layout, Orca status icons, 11 pt text.
+
 ## [2026.11.55] - 2026-12-03
 
 ### Fixed
