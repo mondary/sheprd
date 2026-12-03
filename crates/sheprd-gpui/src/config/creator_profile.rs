@@ -1,16 +1,159 @@
 //! Portable appearance settings for the experimental PK creator profile.
 use super::{Config, Daemon, Error, LOCAL_CONFIG, files::write_config};
 use crate::Result;
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+const ROOT_KEYS: &[&str] = &[
+    "theme",
+    "accent",
+    "status_icons",
+    "edge_rail",
+    "show_agents",
+    "show_agents_header",
+    "show_sidebar_search",
+    "show_repository_icons",
+    "show_device_icons",
+    "show_system_load",
+    "show_sidebar_gpu_load",
+    "show_gpu_load",
+    "show_network_quality",
+];
+const TABLE_KEYS: &[(&str, &[&str])] = &[
+    ("ui", &["size"]),
+    (
+        "sidebar",
+        &["size", "activity_bar", "automations", "ports_count"],
+    ),
+    ("tabs", &["size"]),
+    ("terminal", &["size"]),
+    ("features", &["moonframe_window", "moonframe_tools"]),
+    (
+        "status_bar",
+        &[
+            "usage",
+            "system_load",
+            "gpu_detail",
+            "theme",
+            "shortcuts",
+            "report_issue",
+        ],
+    ),
+];
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BeforeProfile {
+    fields: BTreeMap<String, Option<String>>,
+    details: crate::preferences::DetailsPosition,
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension("pk-profile-backup.json")
+}
+
+fn field(doc: &toml_edit::DocumentMut, section: Option<&str>, key: &str) -> Option<String> {
+    let item = match section {
+        Some(section) => doc.get(section)?.as_table_like()?.get(key)?,
+        None => doc.get(key)?,
+    };
+    item.as_value().map(ToString::to_string)
+}
+
+fn before_profile(
+    doc: &toml_edit::DocumentMut,
+    details: crate::preferences::DetailsPosition,
+) -> BeforeProfile {
+    let mut fields = BTreeMap::new();
+    for &key in ROOT_KEYS {
+        fields.insert(key.into(), field(doc, None, key));
+    }
+    let layout_table = doc
+        .get("layout")
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some();
+    fields.insert(
+        "layout".into(),
+        if layout_table {
+            field(doc, Some("layout"), "mode")
+        } else {
+            field(doc, None, "layout")
+        },
+    );
+    for &(section, keys) in TABLE_KEYS {
+        for &key in keys {
+            fields.insert(format!("{section}.{key}"), field(doc, Some(section), key));
+        }
+    }
+    BeforeProfile { fields, details }
+}
+
+fn restore_field(
+    doc: &mut toml_edit::DocumentMut,
+    path: &str,
+    value: &Option<String>,
+) -> Result<()> {
+    let parsed = if let Some(value) = value {
+        let mut document = format!("value = {value}").parse::<toml_edit::DocumentMut>()?;
+        document.remove("value")
+    } else {
+        None
+    };
+    let (section, key) = path
+        .split_once('.')
+        .map_or((None, path), |(section, key)| (Some(section), key));
+    if let Some(section) = section {
+        if parsed.is_some() && doc.get(section).is_none() {
+            doc[section] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if let Some(item) = doc.get_mut(section) {
+            let table = item.as_table_like_mut().ok_or_else(|| Error::KeyNotTable {
+                key: section.into(),
+            })?;
+            if let Some(parsed) = parsed {
+                table.insert(key, parsed);
+            } else {
+                table.remove(key);
+            }
+        }
+    } else if path == "layout"
+        && doc
+            .get("layout")
+            .and_then(toml_edit::Item::as_table_like)
+            .is_some()
+    {
+        if let Some(table) = doc
+            .get_mut("layout")
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            if let Some(parsed) = parsed {
+                table.insert("mode", parsed);
+            } else {
+                table.remove("mode");
+            }
+        }
+    } else if let Some(parsed) = parsed {
+        doc[path] = parsed;
+    } else {
+        doc.remove(path);
+    }
+    Ok(())
+}
 
 impl Config {
     /// Apply the PK appearance in a single locked write, keeping unrelated settings.
-    pub(crate) fn apply_pk_profile() -> Result<()> {
+    pub(crate) fn apply_pk_profile(details: crate::preferences::DetailsPosition) -> Result<()> {
         let (_lock, local) = Self::prepare_files(&Self::path()?)?;
-        Self::apply_pk_profile_path(&local)
+        Self::apply_pk_profile_path(&local, details)
     }
 
-    pub(super) fn apply_pk_profile_path(path: &Path) -> Result<()> {
+    pub(super) fn apply_pk_profile_path(
+        path: &Path,
+        details: crate::preferences::DetailsPosition,
+    ) -> Result<()> {
         let result = (|| -> Result<()> {
             let text = match fs::read_to_string(path) {
                 Ok(text) => text,
@@ -18,6 +161,7 @@ impl Config {
                 Err(error) => return Err(error.into()),
             };
             let mut doc = text.parse::<toml_edit::DocumentMut>()?;
+            let before = before_profile(&doc, details);
             doc["theme"] = toml_edit::value("PK");
             doc["accent"] = toml_edit::value("theme");
             if let Some(layout) = doc
@@ -83,9 +227,32 @@ impl Config {
             }
             let text = doc.to_string();
             Self::parse_over(&text, &Daemon::default())?;
+            let backup = backup_path(path);
+            if !backup.exists() {
+                write_config(&backup, &serde_json::to_string(&before)?)?;
+            }
             write_config(path, &text)
         })();
         result.map_err(|error| error.at_path(path))
+    }
+
+    pub(crate) fn restore_pk_profile() -> Result<crate::preferences::DetailsPosition> {
+        let (_lock, local) = Self::prepare_files(&Self::path()?)?;
+        Self::restore_pk_profile_path(&local)
+    }
+
+    fn restore_pk_profile_path(path: &Path) -> Result<crate::preferences::DetailsPosition> {
+        let backup = backup_path(path);
+        let saved: BeforeProfile = serde_json::from_slice(&fs::read(&backup)?)?;
+        let mut doc = fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?;
+        for (key, value) in &saved.fields {
+            restore_field(&mut doc, key, value)?;
+        }
+        let text = doc.to_string();
+        Self::parse_over(&text, &Daemon::default())?;
+        write_config(path, &text)?;
+        fs::remove_file(backup)?;
+        Ok(saved.details)
     }
 }
 
@@ -101,8 +268,8 @@ mod tests {
             &path,
             "theme = 'Nord'\n[terminal]\nfamily = 'Monaco'\n[features]\nqa_menu = true\n",
         )?;
-        Config::apply_pk_profile_path(&path)?;
-        let saved = fs::read_to_string(path)?;
+        Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Hidden)?;
+        let saved = fs::read_to_string(&path)?;
         let config = Config::parse_over(&saved, &Daemon::default())?;
         assert_eq!(config.theme, "PK");
         assert_eq!(config.status_icons, crate::config::StatusIcons::Orca);
@@ -110,6 +277,21 @@ mod tests {
         assert_eq!(config.terminal.family, "Monaco");
         assert!(config.features.moonframe_window);
         assert!(config.features.qa_menu);
+        // Applying twice must keep the original snapshot; unrelated edits made
+        // while PK is active must survive restoration.
+        Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)?;
+        let edited = fs::read_to_string(&path)?.replace("qa_menu = true", "qa_menu = false");
+        fs::write(&path, edited)?;
+        assert_eq!(
+            Config::restore_pk_profile_path(&path)?,
+            crate::preferences::DetailsPosition::Hidden
+        );
+        let restored = fs::read_to_string(path)?;
+        assert_eq!(
+            Config::parse_over(&restored, &Daemon::default())?.theme,
+            "Nord"
+        );
+        assert!(restored.contains("qa_menu = false"));
         Ok(())
     }
 
@@ -119,7 +301,10 @@ mod tests {
         let path = dir.path().join("config.toml");
         let original = "theme = 'Nord'\nfeatures = false\n";
         fs::write(&path, original)?;
-        assert!(Config::apply_pk_profile_path(&path).is_err());
+        assert!(
+            Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)
+                .is_err()
+        );
         assert_eq!(fs::read_to_string(path)?, original);
         Ok(())
     }

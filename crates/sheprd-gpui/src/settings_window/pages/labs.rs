@@ -6,7 +6,18 @@ use crate::{
     config::{Config, Feature, preferences::Preference},
     i18n::{self, fl},
 };
+use crate::{preferences::DetailsPosition, window::main_window::MainWindow};
 use gpui::{prelude::*, *};
+
+fn show_details(position: DetailsPosition, cx: &mut App) {
+    for window in MainWindow::all(cx) {
+        let _ = window.update(cx, |view, _, cx| {
+            view.details_position = position;
+            view.save_chrome();
+            cx.notify();
+        });
+    }
+}
 
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_labs(&self, cx: &mut Context<Self>) -> Div {
@@ -38,15 +49,70 @@ impl SettingsWindow {
                     ui::row(theme, "labs-pk-profile", fl!("features-pk-profile"))
                         .description(fl!("features-pk-profile-description"))
                         .control(
-                            ui::button(
-                                theme,
-                                "labs-pk-profile-apply",
-                                fl!("features-pk-profile-apply"),
-                                !self.busy(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.save_native(Config::apply_pk_profile, cx)
-                            })),
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    ui::button(
+                                        theme,
+                                        "labs-pk-profile-apply",
+                                        fl!("features-pk-profile-apply"),
+                                        !self.busy(),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            let before = MainWindow::all(cx)
+                                                .first()
+                                                .and_then(|window| window.read(cx).ok())
+                                                .map_or(DetailsPosition::Right, |view| {
+                                                    view.details_position
+                                                });
+                                            let loader = this.loader(cx);
+                                            this.save_with_completion(
+                                                move || Config::apply_pk_profile(before),
+                                                loader,
+                                                false,
+                                                |cx| show_details(DetailsPosition::Right, cx),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    ui::button(
+                                        theme,
+                                        "labs-pk-profile-restore",
+                                        fl!("features-pk-profile-restore"),
+                                        !self.busy(),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            let restored =
+                                                std::sync::Arc::new(std::sync::Mutex::new(None));
+                                            let result = restored.clone();
+                                            let loader = this.loader(cx);
+                                            this.save_with_completion(
+                                                move || {
+                                                    let position = Config::restore_pk_profile()?;
+                                                    if let Ok(mut saved) = result.lock() {
+                                                        *saved = Some(position);
+                                                    }
+                                                    Ok(())
+                                                },
+                                                loader,
+                                                false,
+                                                move |cx| {
+                                                    if let Ok(saved) = restored.lock()
+                                                        && let Some(position) = *saved
+                                                    {
+                                                        show_details(position, cx);
+                                                    }
+                                                },
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                ),
                         )
                         .last(),
                 ),
