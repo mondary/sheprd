@@ -34,3 +34,7 @@ features-qa-menu = QA menu
 features-qa-menu-description = Add a QA menu for checking the app by hand: sample toasts and dialogs, update progress, sounds, a test notification, the badge, and slowed animations.
 features-sidebar-hover-menu = Open space menus on hover
 features-sidebar-hover-menu-description = Open a space's menu when the pointer rests on its sidebar row, without a right click. Moving the pointer anywhere but into that menu closes it again.
+features-creator-profiles = Creator profiles
+features-pk-profile = PK interface
+features-pk-profile-description = Apply PK colors, compact layout, Orca indicators and Spaces/Details. Restart Sheprd to open the Moonframe window. Existing devices and credentials are kept.
+features-pk-profile-apply = Apply PK
