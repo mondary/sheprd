@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.57] - 2026-12-03
+
+### Added
+
+- Add an experimental PK creator profile action in Labs that saves the PK appearance and enables the Moonframe Spaces and Details window on the next launch.
+
 ## [2026.11.56] - 2026-12-03
 
 ### Added

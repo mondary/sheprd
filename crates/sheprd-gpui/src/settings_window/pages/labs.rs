@@ -3,7 +3,7 @@
 // i18n: migrated
 use super::{SettingsWindow, ui};
 use crate::{
-    config::{Feature, preferences::Preference},
+    config::{Config, Feature, preferences::Preference},
     i18n::{self, fl},
 };
 use gpui::{prelude::*, *};
@@ -32,6 +32,25 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
+            .child(ui::section(theme, &fl!("features-creator-profiles"), None))
+            .child(
+                ui::card(theme).child(
+                    ui::row(theme, "labs-pk-profile", fl!("features-pk-profile"))
+                        .description(fl!("features-pk-profile-description"))
+                        .control(
+                            ui::button(
+                                theme,
+                                "labs-pk-profile-apply",
+                                fl!("features-pk-profile-apply"),
+                                !self.busy(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_native(Config::apply_pk_profile, cx)
+                            })),
+                        )
+                        .last(),
+                ),
+            )
             .child(ui::section(
                 theme,
                 &fl!("settings-general-section-features"),
