@@ -123,7 +123,7 @@ impl SheprdWindow {
                 let rows = if folded {
                     Vec::new()
                 } else {
-                    self.hosted_rows(index, endpoint, &sessions, cx)
+                    self.hosted_rows(index, endpoint, &sessions, false, cx)
                 };
                 let mark = host_mark(endpoint, selected);
                 #[cfg(feature = "moonframe")]
@@ -153,6 +153,7 @@ impl SheprdWindow {
                     "project_groups": groups,
                     "selected": selected,
                     "workspaces": rows,
+                    "all_workspaces": self.hosted_rows(index, endpoint, &sessions, true, cx),
                 })
             })
             .collect()
@@ -219,9 +220,13 @@ impl SheprdWindow {
         index: usize,
         endpoint: &Endpoint,
         sessions: &Sessions,
+        include_folded: bool,
         cx: &App,
     ) -> Vec<Value> {
-        let collapsed = if index == 0 {
+        let none = HashSet::new();
+        let collapsed = if include_folded {
+            &none
+        } else if index == 0 {
             &self.collapsed_repos
         } else {
             &endpoint.collapsed_repos

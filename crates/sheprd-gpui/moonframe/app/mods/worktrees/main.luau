@@ -401,14 +401,16 @@ return mod {
 			end)
 			return groups, order
 		end
+		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
 		local sections = {}
 		for _, device in devices do
-			if not device.collapsed then
-				local groups, order = build(device.workspaces or {}, device.id or "")
+			if not device.collapsed or filtering then
+				local source = if filtering then device.all_workspaces or device.workspaces else device.workspaces
+				local groups, order = build(source or {}, device.id or "")
 				if #order > 0 then table.insert(sections, { device = device, groups = groups, order = order }) end
 			end
 		end
-		if #sections == 0 then
+		if #devices == 0 then
 			local groups, order = build(all_workspaces, "")
 			if #order > 0 then table.insert(sections, { device = nil, groups = groups, order = order }) end
 		end
@@ -421,7 +423,6 @@ return mod {
 			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
 		}
 		local today_count = 0
-		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
 		local all_count, status_counts = 0, {}
 		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
 		for _, section in sections do

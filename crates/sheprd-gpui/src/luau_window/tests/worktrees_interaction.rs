@@ -72,6 +72,33 @@ fn fixture() -> Workspace {
 }
 
 #[test]
+fn search_finds_a_session_in_a_folded_device() {
+    let mut workspace = open(vec![Data::map([
+        ("id", "remote".into()),
+        ("label", "Remote".into()),
+        ("collapsed", true.into()),
+        ("workspaces", Data::List(Vec::new())),
+        (
+            "all_workspaces",
+            Data::List(vec![session(
+                "w",
+                "Needle",
+                Some("/projects/code/w"),
+                "idle",
+            )]),
+        ),
+    ])]);
+    assert!(!shown(&workspace).iter().any(|text| text == "Needle"));
+    workspace.send(
+        "worktrees",
+        "worktrees",
+        Data::map([("query", true.into()), ("value", "Needle".into())]),
+    );
+    workspace.flush();
+    assert!(shown(&workspace).iter().any(|text| text == "Needle"));
+}
+
+#[test]
 fn filter_button_restores_the_last_combination_and_today_click_filters() {
     let mut workspace = fixture();
     click(&mut workspace, "filter".into());
