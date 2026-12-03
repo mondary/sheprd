@@ -293,10 +293,11 @@ impl SheprdWindow {
             .then_some(&workspace.cwd);
         // Only the focused checkout is measured: its size is what the Details
         // pane shows. The scan runs off the UI thread and answers later.
-        let project_size = if place.focused {
-            local_folder
-                .as_deref()
-                .and_then(|folder| crate::project_size::of(Path::new(folder)))
+        let project_size = if place.focused
+            && self.details_position.visible()
+            && self.config.features.moonframe_tools
+        {
+            local_folder.and_then(|folder| crate::project_size::of(Path::new(folder)))
         } else {
             None
         };

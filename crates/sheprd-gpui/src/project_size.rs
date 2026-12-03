@@ -9,7 +9,10 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -24,6 +27,7 @@ struct Entry {
 }
 
 static SIZES: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
+static SCAN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn sizes() -> &'static Mutex<HashMap<PathBuf, Entry>> {
     SIZES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -42,7 +46,7 @@ pub(crate) fn of(path: &Path) -> Option<u64> {
         return entry.bytes;
     }
     let bytes = entry.bytes;
-    if entry.scanning {
+    if entry.scanning || SCAN_ACTIVE.swap(true, Ordering::AcqRel) {
         return bytes;
     }
     entry.scanning = true;
@@ -58,10 +62,12 @@ pub(crate) fn of(path: &Path) -> Option<u64> {
                 entry.checked = Some(Instant::now());
                 entry.scanning = false;
             }
+            SCAN_ACTIVE.store(false, Ordering::Release);
         })
         .is_ok();
     if !spawned {
         entry.scanning = false;
+        SCAN_ACTIVE.store(false, Ordering::Release);
     }
     bytes
 }
@@ -101,21 +107,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sums_nested_files_without_following_symlinks() {
-        let root = tempfile::tempdir().expect("a temp directory");
+    fn sums_nested_files_without_following_symlinks() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
         let nested = root.path().join("nested");
-        fs::create_dir(&nested).expect("a nested directory");
-        fs::write(root.path().join("a"), b"12345").expect("a file");
-        fs::write(nested.join("b"), b"1234567").expect("a nested file");
+        fs::create_dir(&nested)?;
+        fs::write(root.path().join("a"), b"12345")?;
+        fs::write(nested.join("b"), b"1234567")?;
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&nested, root.path().join("link"))
-            .expect("a symlink to a directory");
+        std::os::unix::fs::symlink(&nested, root.path().join("link"))?;
         assert_eq!(scan(root.path()), Some(12));
+        Ok(())
     }
 
     #[test]
-    fn a_missing_root_has_no_size() {
-        let root = tempfile::tempdir().expect("a temp directory");
+    fn a_missing_root_has_no_size() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
         assert_eq!(scan(&root.path().join("absent")), None);
+        Ok(())
     }
 }
