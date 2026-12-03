@@ -177,3 +177,4 @@ mod keys;
 mod pages;
 mod stock_chrome;
 mod turns;
+mod worktrees;

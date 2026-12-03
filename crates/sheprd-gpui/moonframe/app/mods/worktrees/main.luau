@@ -1,102 +1,628 @@
--- The shared Spaces list and a local project-group view. Switching back to
--- Spaces restores its native search, keyboard stops and device layout.
+-- Spaces: sessions grouped by their parent folder, with one session pinned
+-- as the group's lead. The groups form themselves from the sessions' folders;
+-- a lead is a real session, never a separate kind of agent.
 local SHEPRD = "provider:sheprd"
+local STATUS_FILTERS = { "all", "working", "blocked", "done", "idle", "unknown" }
+local STATUS_ORDER = { blocked = 0, working = 1, done = 2, idle = 3, unknown = 4 }
+local UNGROUPED = "__ungrouped"
+local worktree_row = use "sheprd-row"
+local status_dot = use "sheprd-status-dot"
 
-local function button(text, message, to)
+local function button(text, message, to, tooltip)
 	return ui.row {
-		align = "center", padding = "small", msg = message, to = to,
+		class = "spaces-tool", align = "center", padding = "small", msg = message, to = to, tooltip = tooltip,
 		ui.text { text, size = "small", truncate = true },
 	}
 end
 
-local function section(group, members, rows, mains)
-	local id = if group then group.id else true
-	table.insert(rows, ui.row {
-		align = "center", gap = "small", accept = { drop = id },
-		if group then button(if group.folded then "▸" else "▾", { project_group = "fold", id = id }, SHEPRD) else false,
-		ui.row {
-			align = "center", gap = "small", grow = true, padding = "small",
-			msg = if group then { project_group = "open", id = id } else nil, to = if group then SHEPRD else nil,
-			ui.icon { "folder", size = "small", style = { color = if group then group.color else nil } },
-			ui.text { if group then group.name else "Ungrouped", weight = "semibold", truncate = true },
-		},
-		if group then button("×", { remove = id }) else false,
-	})
-	if group and group.folded then return end
-	for _, row in members do
-		table.insert(rows, ui.row {
-			align = "center", gap = "small", padding = "small", selected = row.focused,
-			carry = if row.linked and mains[row.project_key] then nil else { workspace = row.id },
-			msg = { focus_workspace = row.id, endpoint = row.endpoint }, to = SHEPRD,
-			context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
-			ui.icon { if row.linked then "git-branch" else "folder", size = "small" },
-			ui.text { row.label, weight = if row.focused then "bold" else nil, truncate = true },
-		})
+local function new_session_button()
+	return ui.row {
+		class = "spaces-tool", align = "center", justify = "center",
+		shrink = false, width = 22, height = 22,
+		msg = { command = "new_workspace" }, to = SHEPRD, tooltip = "New session",
+		ui.icon { name = "plus", size = "small" },
+	}
+end
+
+local function command_button()
+	return ui.row {
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
+		msg = { command = "command_palette" }, to = SHEPRD, tooltip = "Command palette",
+		ui.icon { name = "command", size = "small" },
+	}
+end
+
+local function sidebar_toggle_button()
+	return ui.row {
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
+		msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = "Toggle sidebar",
+		ui.icon { name = "panel-left", size = "small" },
+	}
+end
+
+local function filter_button(active)
+	return ui.row {
+		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
+		align = "center", justify = "center", shrink = false,
+		msg = "filter", tooltip = "Toggle the last filter selection",
+		ui.icon { name = "filter", size = "small" },
+	}
+end
+
+local function collapse_button(collapsed)
+	return ui.row {
+		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
+		msg = { collapse_all = not collapsed }, tooltip = if collapsed then "Expand all groups" else "Collapse all groups",
+		ui.icon { name = if collapsed then "chevron-down" else "chevron-up", size = "small" },
+	}
+end
+
+local function row_has_status(row, status, agents_by_workspace)
+	if row.agent_status == status then return true end
+	local key = `{row.endpoint or ""}\0{row.id or ""}`
+	for _, agent in agents_by_workspace[key] or {} do
+		if agent.status == status then return true end
 	end
+	return false
+end
+
+local function status_matches(row, filters, agents_by_workspace)
+	if #filters == 0 then return true end
+	for _, status in filters do
+		if row_has_status(row, status, agents_by_workspace) then return true end
+	end
+	return false
+end
+
+local function today_matches(row, wanted)
+	if not wanted then return true end
+	return row.worked_today == true
+end
+
+-- The row the user has open stays in its group while a filter is active:
+-- focusing it may settle its status, and losing the clicked row feels broken.
+local function kept_by_focus(row, filters)
+	return row.focused == true and #filters > 0
+end
+
+local function search_matches(row, query)
+	if query == "" then return true end
+	local words = string.lower(table.concat({
+		tostring(row.label or ""), tostring(row.branch or ""), tostring(row.note or ""),
+		tostring(row.agent_status or ""),
+	}, " "))
+	return string.find(words, string.lower(query), 1, true) ~= nil
+end
+
+local function status_selected(statuses, status)
+	for _, selected in statuses do
+		if selected == status then return true end
+	end
+	return false
+end
+
+local function toggle_status(statuses, status)
+	if status == "all" then return {} end
+	local result, found = {}, false
+	for _, selected in statuses do
+		if selected == status then found = true else table.insert(result, selected) end
+	end
+	if not found then table.insert(result, status) end
+	return result
+end
+
+-- The folder a session belongs to: the parent of its checkout. A linked
+-- worktree counts as its main checkout, so its group is the repository's.
+local function group_of(row)
+	local folder = row.project_key or row.local_folder or row.folder
+	if type(folder) ~= "string" or folder == "" then return nil end
+	if folder == "/" then return "/" end
+	if string.match(folder, "^%a:[/\\]$") then return folder end
+	local parent = string.match(folder, "^(.*)[/\\][^/\\]+$")
+	if parent == "" and string.sub(folder, 1, 1) == "/" then return "/" end
+	if not parent or parent == "" then return nil end
+	return parent
+end
+
+local function group_name(key)
+	if key == UNGROUPED then return "Sans dossier" end
+	return string.match(key, "([^/\\]+)$") or key
+end
+
+-- One hue per group folder, stable across launches so the eye can learn
+-- where a project lives without reading its name.
+local GROUP_COLORS = { "#e06c75", "#98c379", "#61afef", "#c678dd", "#e5c07b", "#56b6c2", "#d19a66", "#7f9cf5" }
+
+local function group_color(key)
+	if key == UNGROUPED then return nil end
+	local hash = 0
+	for index = 1, #key do hash = (hash * 31 + string.byte(key, index)) % 65521 end
+	return GROUP_COLORS[(hash % #GROUP_COLORS) + 1]
+end
+
+-- The sidebar badge's counts arrive already signed ("+414", "-151"), so a
+-- row shows them as they are; a plain number takes the sign it is given.
+local function count_text(text: any, sign: string): string?
+	if type(text) ~= "string" or text == "" then return nil end
+	local digits = string.gsub(text, "[+%-−]", "")
+	local value = tonumber(digits)
+	if not value or value <= 0 then return nil end
+	if string.find(text, "+", 1, true) or string.find(text, "-", 1, true) or string.find(text, "−", 1, true) then
+		return text
+	end
+	return `{sign}{text}`
+end
+
+local function worst_status(sessions)
+	local worst = "unknown"
+	for _, row in sessions do
+		local status = row.agent_status or "unknown"
+		if (STATUS_ORDER[status] or 4) < (STATUS_ORDER[worst] or 4) then worst = status end
+	end
+	return worst
+end
+
+local function lead_star(row, group, lead, theme)
+	local is_lead = lead == row.id
+	return ui.row {
+		class = if is_lead then "spaces-lead-star spaces-lead-star-on" else "spaces-lead-star",
+		align = "center", justify = "center", shrink = false, width = 16, height = 16,
+		msg = { set_lead = { group = group, session = if is_lead then nil else row.id } },
+		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
+		ui.icon { name = if is_lead then "star-fill" else "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
+	}
+end
+
+local function session_row(row, group, lead, filtered, layout, theme, mains)
+	local secondary = if row.focused and row.branch and row.branch ~= row.label then row.branch else (if row.focused then row.note else nil)
+	local label = ui.text { row.label, truncate = true, weight = if row.focused then "bold" else "normal" }
+	if row.dormant and not row.focused then label.style = { color = theme.muted } end
+	return worktree_row {
+		class = if row.child then "worktree-row worktree-child" else "worktree-row",
+		selected = row.focused,
+		layout = layout,
+		theme = theme,
+		indent = if row.child then layout.child_indent or 16 else 0,
+		nest = layout.nest or 0,
+		msg = { focus_workspace = row.id, endpoint = row.endpoint },
+		context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
+		carry = if row.linked and mains[`{row.endpoint or ""}\0{row.project_key or ""}`] then nil else { workspace = row.id },
+		to = SHEPRD,
+		ui.row {
+			align = "center", style = { gap = layout.gap or 6 },
+			status_dot { status = row.agent_status, theme = theme, height = layout.line or 16 },
+			ui.column {
+				grow = true, gap = "none",
+				ui.row { align = "center", gap = "small", label },
+				if secondary then ui.text { secondary, truncate = true, size = "small", style = { color = theme.muted } } else false,
+			},
+			ui.spacer(),
+			if row.muted then ui.icon { "bell-off", size = "small", style = { color = theme.muted }, tooltip = "Notifications muted" } else false,
+			if row.teleported then ui.icon { "send", size = "small", style = { color = theme.accent }, tooltip = "Uncommitted work teleported" } else false,
+			if row.dirty then ui.icon { "pencil", size = "small", style = { color = theme.warning } } else false,
+			if row.ahead and row.ahead > 0 then ui.text { `↑{row.ahead}`, size = "small", style = { color = theme.accent } } else false,
+			if row.behind and row.behind > 0 then ui.text { `↓{row.behind}`, size = "small", style = { color = theme.muted } } else false,
+			if row.pr then ui.text { row.pr, size = "small", style = { color = row.pr_color or theme.muted } } else false,
+			if count_text(row.added, "+") then ui.text { count_text(row.added, "+"), size = "small", style = { color = theme.added or theme.success } } else false,
+			if count_text(row.removed, "−") then ui.text { count_text(row.removed, "−"), size = "small", style = { color = theme.removed or theme.danger } } else false,
+			if row.group then ui.row {
+				msg = { toggle_repository = row.group, endpoint = row.endpoint }, to = SHEPRD,
+				tooltip = if row.collapsed then "Show worktrees" else "Hide worktrees",
+				ui.icon { if row.collapsed then "chevron-right" else "chevron-down", size = "small", style = { color = theme.muted } },
+			} else false,
+			-- The badge sits at the row's end, so it never eats the name.
+			if lead == row.id then ui.badge { "lead" } else false,
+			lead_star(row, group, lead, theme),
+		},
+	}
+end
+
+-- The collapsed sidebar's tile: the project's own letters and colour, with
+-- its agent's state on the corner.
+local function rail_tile(row, theme)
+	local tile = row.repo_tile
+	return ui.row {
+		class = "worktree-tile",
+		selected = row.focused,
+		align = "center", justify = "center",
+		width = 46, height = 46, shrink = false,
+		msg = { focus_workspace = row.id, endpoint = row.endpoint }, to = SHEPRD,
+		context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
+		tooltip = row.label,
+		style = { radius = 9, background = if tile then tile.background else nil },
+		if tile
+			then ui.text { tile.letters, weight = "semibold", size = "small", style = { color = tile.foreground } }
+			else ui.icon { "folder", size = "small", style = { color = theme.subtext } },
+		ui.row {
+			float = { at = "bottom-right", inset = -2 },
+			status_dot { status = row.agent_status, theme = theme, height = 14 },
+		},
+	}
+end
+
+local function rail_view(devices, workspaces, theme)
+	local tiles = {
+		ui.row {
+			class = "spaces-tool",
+			align = "center", justify = "center", width = 46, height = 32, shrink = false,
+			msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = "Expand the sidebar",
+			ui.icon { name = "panel-left", size = "small" },
+		},
+	}
+	for _, device in devices do
+		if not device.collapsed then
+			for _, row in device.workspaces or {} do
+				if not row.group_session then table.insert(tiles, rail_tile(row, theme)) end
+			end
+		end
+	end
+	if #tiles == 1 and #devices == 0 then
+		for _, row in workspaces do
+			if not row.group_session then table.insert(tiles, rail_tile(row, theme)) end
+		end
+	end
+	return ui.column {
+		class = "sheprd-rail-list",
+		grow = true, gap = "none",
+		style = { background = theme.sidebar, padding = { x = 9, y = 6 } },
+		ui.column {
+			grow = true, scroll = true, scrollbar = false,
+			gap = "small", align = "center",
+			table.unpack(tiles),
+		},
+	}
 end
 
 return mod {
+	styles = {
+		[".spaces-tool"] = { padding = { 2, 3 }, radius = 4, color = "muted-foreground" },
+		[".spaces-tool:hover"] = { background = "list-hover", color = "foreground" },
+		[".spaces-tool-active"] = { background = "accent/15", color = "foreground" },
+		[".spaces-group"] = { radius = 5 },
+		[".spaces-group:hover"] = { background = "list-hover" },
+		-- A device's name above its groups, while several devices are listed.
+		[".spaces-device"] = { color = "muted-foreground" },
+		[".spaces-lead-star"] = { radius = 3 },
+		[".spaces-lead-star:hover"] = { background = "list-hover" },
+		[".spaces-fold"] = { width = 18, height = 18, radius = 3, color = "muted-foreground" },
+		[".spaces-fold:hover"] = { background = "list-hover", color = "foreground" },
+	},
 	init = function(previous)
-		return { grouped = previous and previous.grouped or false }
+		return {
+			status_filters = {},
+			status_open = false,
+			today = false,
+			query = "",
+			collapsed = {},
+			leads = previous and previous.leads or {},
+			show_hidden = false,
+			last_filters = previous and previous.last_filters or { "working", "blocked" },
+			last_today = previous and previous.last_today or false,
+		}
 	end,
 	update = function(state, msg)
-		if msg == "toggle" then
-			state.grouped = not state.grouped
-			state.name, state.remove = nil, nil
-		elseif msg == "new" then state.name = ""
-		elseif msg == "cancel" then state.name, state.remove = nil, nil
-		elseif type(msg) == "table" and msg.edit then state.name = msg.value or ""
-		elseif type(msg) == "table" and msg.create and state.name then
-			local name = state.name
-			state.name = nil
-			return state, { { to = SHEPRD, msg = { project_group = "create", name = name } } }
-		elseif type(msg) == "table" and msg.remove then state.remove = msg.remove
-		elseif msg == "confirm" and state.remove then
-			local id = state.remove
-			state.remove = nil
-			return state, { { to = SHEPRD, msg = { project_group = "remove", id = id } } }
-		elseif type(msg) == "table" and msg.drop and msg.phase == "drop" and msg.carry then
-			return state, { { to = SHEPRD, msg = { project_group = "move", workspace = msg.carry.workspace,
-				id = if msg.drop == true then nil else msg.drop } } }
+		if msg == "filter" then
+			if #state.status_filters > 0 or state.today then
+				-- Defilter, but remember what was selected so the next click
+				-- restores it instead of starting over.
+				state.last_filters = state.status_filters
+				state.last_today = state.today
+				state.status_filters = {}
+				state.today = false
+				state.status_open = false
+				state.show_hidden = false
+			elseif state.status_open then
+				state.status_open = false
+			else
+				state.status_open = true
+				if state.last_filters then
+					state.status_filters = state.last_filters
+					state.today = state.last_today or false
+				end
+			end
+		elseif type(msg) == "table" and msg.today ~= nil then
+			state.today = msg.today
+			state.show_hidden = false
+		elseif type(msg) == "table" and msg.status_filter then
+			if msg.status_filter == "all" then state.today = false end
+			state.status_filters = toggle_status(state.status_filters, msg.status_filter)
+			state.status_open = true
+			state.show_hidden = false
+		elseif type(msg) == "table" and msg.query ~= nil then
+			state.query = msg.value or ""
+			state.show_hidden = false
+		elseif msg == "clear-query" then
+			state.query = ""
+			state.show_hidden = false
+		elseif type(msg) == "table" and msg.set_lead then
+			local group = msg.set_lead.group
+			if group then
+				if msg.set_lead.session then
+					state.leads[group] = msg.set_lead.session
+				else
+					state.leads[group] = nil
+				end
+			end
+		elseif type(msg) == "table" and msg.fold_group then
+			local key = msg.fold_group
+			state.collapsed[key] = not (state.collapsed[key] == true)
+		elseif type(msg) == "table" and msg.collapse_all ~= nil then
+			if msg.collapse_all then
+				state.collapsed = {}
+				for _, key in state.groups or {} do state.collapsed[key] = true end
+			else
+				state.collapsed = {}
+			end
+		elseif msg == "show-hidden" then
+			state.show_hidden = true
+		elseif msg == "hide-hidden" then
+			state.show_hidden = false
 		end
 	end,
 	view = function(state, app)
 		local sheprd = app.sheprd or {}
-		local device
-		for _, item in sheprd.devices or {} do
-			if item.selected and item.project_groups then device = item end
+		local devices = sheprd.devices or {}
+		local theme = app.sheprd_theme or {}
+		local layout = sheprd.layout or {}
+		local all_workspaces = sheprd.workspaces or {}
+		if sheprd.sidebar_visible == false and not sheprd.section then
+			return rail_view(devices, all_workspaces, theme)
 		end
-		local grouped = device and state.grouped
-		local rows = {}
-		if grouped then
-			local by_group = { ungrouped = {} }
-			local mains = {}
-			for _, group in device.project_groups do by_group[group.id] = {} end
-			for _, row in sheprd.workspaces or {} do
-				if not row.group_session then
-					if row.project_key and not row.linked then mains[row.project_key] = true end
-					table.insert(by_group[row.project_group or "ungrouped"] or by_group.ungrouped, row)
+		local agents_by_workspace = {}
+		for _, agent in sheprd.agents or {} do
+			if agent.workspace then
+				local key = `{agent.endpoint or ""}\0{agent.workspace}`
+				agents_by_workspace[key] = agents_by_workspace[key] or {}
+				table.insert(agents_by_workspace[key], agent)
+			end
+		end
+
+		-- One section per listed device, its folder groups inside it: All
+		-- devices names each device above its groups, a single device keeps
+		-- the plain folder list. A remote session groups by the parent of
+		-- its own folder, as a local one does.
+		local mains = {}
+		local function build(rows, endpoint)
+			local groups, order = {}, {}
+			local function add(row)
+				if row.group_session then return end
+				if row.project_key and not row.linked then mains[`{row.endpoint or endpoint}\0{row.project_key}`] = true end
+				local folder = group_of(row) or UNGROUPED
+				local key = `{row.endpoint or endpoint}\0{folder}`
+				if not groups[key] then
+					groups[key] = { key = key, folder = folder, name = group_name(folder), sessions = {} }
+					table.insert(order, key)
+				end
+				table.insert(groups[key].sessions, row)
+			end
+			for _, row in rows do add(row) end
+			table.sort(order, function(left, right)
+				if groups[left].folder == UNGROUPED then return false end
+				if groups[right].folder == UNGROUPED then return true end
+				return string.lower(groups[left].name) < string.lower(groups[right].name)
+			end)
+			return groups, order
+		end
+		local sections = {}
+		for _, device in devices do
+			if not device.collapsed then
+				local groups, order = build(device.workspaces or {}, device.id or "")
+				if #order > 0 then table.insert(sections, { device = device, groups = groups, order = order }) end
+			end
+		end
+		if #sections == 0 then
+			local groups, order = build(all_workspaces, "")
+			if #order > 0 then table.insert(sections, { device = nil, groups = groups, order = order }) end
+		end
+		local multi_device = #devices > 1
+
+		-- Dense rows whatever the configured layout: the Spaces column reads
+		-- at a glance, so each line stays close to the text it carries.
+		local compact = {
+			padding = 4, inset = 0, row_padding = 1, spacing = 0, style_padding = 0,
+			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
+		}
+		local today_count = 0
+		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
+		local all_count, status_counts = 0, {}
+		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
+		for _, section in sections do
+			for _, key in section.order do
+				for _, row in section.groups[key].sessions do
+					all_count += 1
+					if row.worked_today == true then today_count += 1 end
+					for _, status in STATUS_FILTERS do
+						if status ~= "all" and row_has_status(row, status, agents_by_workspace) then
+							status_counts[status] += 1
+						end
+					end
 				end
 			end
-			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains) end
-			section(nil, by_group.ungrouped, rows, mains)
 		end
-		local height = sheprd.sidebar_title_height or 0
+
+		local rows, visible_keys, hidden = {}, {}, 0
+		local function device_header(section)
+			local count = 0
+			for _, key in section.order do count += #section.groups[key].sessions end
+			local device = section.device
+			local label = device and device.label or "Device"
+			local icon = if device and device.id ~= "local" then "server" else "laptop"
+			return ui.row {
+				class = "spaces-device",
+				align = "center", gap = "small", shrink = false, height = 30,
+				style = { padding = { x = 8, y = 4 }, background = "muted", radius = 5 },
+				ui.icon { icon, size = "small", style = { color = "muted-foreground" } },
+				ui.text { (string.gsub(label, "^%l", string.upper)), weight = "bold", size = "small", truncate = true },
+				ui.spacer(),
+				ui.text { tostring(count), size = "small", tone = "muted" },
+			}
+		end
+		for _, section in sections do
+			local section_start = #rows
+			if multi_device and section.device then
+				if #rows > 0 then table.insert(rows, ui.row { height = 6, shrink = false }) end
+				table.insert(rows, device_header(section))
+			end
+			for _, key in section.order do
+			local group = section.groups[key]
+			local name_match = state.query ~= "" and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
+			local matching = {}
+			for _, row in group.sessions do
+				local status_match = kept_by_focus(row, state.status_filters)
+					or status_matches(row, state.status_filters, agents_by_workspace)
+				local row_match = status_match
+					and today_matches(row, state.today)
+					and search_matches(row, state.query)
+				if status_match and today_matches(row, state.today) and (name_match or row_match) then
+					table.insert(matching, row)
+				end
+			end
+			local visible = #matching > 0
+			if visible or state.show_hidden then
+				table.insert(visible_keys, key)
+				local folded = state.collapsed[key] == true
+				local lead = state.leads[key] or (section.device and section.device.id == "local" and state.leads[group.folder])
+				local lead_row
+				if lead then
+					for _, row in group.sessions do
+						if row.id == lead then lead_row = row end
+					end
+				end
+				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
+				-- One hue per folder, as the manual project groups colour theirs.
+				local color = group_color(group.folder)
+				local group_style = { gap = 4 }
+				if color then group_style.background = `{color}14` end
+				table.insert(rows, ui.row {
+					class = "spaces-group",
+					align = "center", shrink = false, height = 20, style = group_style,
+					msg = { fold_group = key }, tooltip = if folded then "Show sessions" else "Hide sessions",
+					ui.row {
+						class = "spaces-fold", align = "center", justify = "center", shrink = false,
+						ui.icon { if folded then "chevron-right" else "chevron-down", size = "small" },
+					},
+					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
+					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
+					ui.text { count, size = "small", tone = "muted" },
+					ui.spacer(),
+					status_dot { status = worst_status(group.sessions), theme = theme },
+				})
+				if not folded then
+					if lead_row then
+						local lead_matches = (kept_by_focus(lead_row, state.status_filters)
+							or status_matches(lead_row, state.status_filters, agents_by_workspace))
+							and today_matches(lead_row, state.today)
+							and search_matches(lead_row, state.query)
+						if lead_matches or (name_match and status_matches(lead_row, state.status_filters, agents_by_workspace) and today_matches(lead_row, state.today)) then
+							table.insert(rows, session_row(lead_row, key, lead, false, compact, theme, mains))
+						end
+					end
+					for _, row in group.sessions do
+						local status_match = kept_by_focus(row, state.status_filters)
+							or status_matches(row, state.status_filters, agents_by_workspace)
+						if row.id ~= lead
+							and status_match and today_matches(row, state.today)
+							and (name_match or search_matches(row, state.query)) then
+							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
+						end
+					end
+					if #matching == 0 then
+						table.insert(rows, ui.row {
+							class = "spaces-empty-group", align = "center", height = 18,
+							style = { padding = { x = 6 } },
+							ui.text { "No matching session", size = "small", tone = "muted" },
+						})
+					end
+				end
+			else
+				hidden += 1
+			end
+			end
+			if multi_device and section.device and #rows == section_start + 1 then table.remove(rows) end
+		end
+
+		local status_rows = {}
+		if state.status_open then
+			-- One row of chips: a status dot per state and a star for Work
+			-- today, each named by its tooltip. The button itself clears.
+			local chips = {}
+			table.insert(chips, ui.row {
+				class = if #state.status_filters == 0 and not state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+				align = "center", justify = "center", shrink = false, width = 22, height = 20,
+				msg = { status_filter = "all" }, tooltip = `All sessions — {all_count}`,
+				ui.icon { "filter", size = "small" },
+			})
+			for _, status in { "working", "blocked", "done", "idle", "unknown" } do
+				table.insert(chips, ui.row {
+					class = if status_selected(state.status_filters, status)
+						then "spaces-tool spaces-tool-active" else "spaces-tool",
+					align = "center", justify = "center", shrink = false, width = 22, height = 20,
+					msg = { status_filter = status },
+					tooltip = (string.gsub(status, "^%l", string.upper)) .. " — " .. tostring(status_counts[status]),
+					status_dot { status = status, theme = theme, height = 10 },
+				})
+			end
+			table.insert(chips, ui.row {
+				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+				align = "center", justify = "center", shrink = false, width = 22, height = 20,
+				msg = { today = not state.today },
+				tooltip = "Work today — " .. tostring(today_count),
+				ui.icon { "calendar-days", size = "small" },
+			})
+			table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
+		end
+
+		local any_collapsed = #visible_keys > 0
+		for _, key in visible_keys do
+			if state.collapsed[key] ~= true then any_collapsed = false end
+		end
+		state.groups = visible_keys
+
 		return ui.column {
 			grow = true, gap = "none",
-			if height > 0 then ui.row {
-				height = height, shrink = false, align = "center",
-				if grouped then ui.text { "Project groups", weight = "bold", truncate = true } else
-					ui.view { name = "sheprd", id = "sidebar_title", props = { region = "sidebar_title" } },
-				if device then button(if grouped then "Spaces" else "Groups", "toggle") else false,
-				if grouped then button("+", "new") else false,
+			ui.column {
+				gap = "none", shrink = false,
+				ui.row {
+					class = "spaces-toolbar", height = 26, shrink = false, align = "center", style = { gap = 2 },
+					ui.text { "Spaces", weight = "bold", truncate = true, size = "small" },
+					ui.spacer(),
+					new_session_button(), command_button(),
+					collapse_button(any_collapsed),
+					filter_button(state.status_open or #state.status_filters > 0 or state.today),
+					sidebar_toggle_button(),
+				},
+				ui.row {
+					align = "center", style = { gap = 4, padding = { x = 6, y = 3 } },
+					ui.input {
+						id = "spaces-search", grow = true, value = state.query,
+						placeholder = "Search sessions and groups", change = { query = true },
+						keys = { escape = "clear-query" },
+					},
+					if state.query ~= "" then button("×", "clear-query") else false,
+				},
+				if state.status_open then ui.column {
+					class = "spaces-status-filters", style = { gap = 3, padding = { x = 6, y = 3 } },
+					table.unpack(status_rows),
+				} else false,
+			},
+			ui.column {
+				grow = true, scroll = true, scrollbar = false,
+				ui.column { shrink = false, gap = "none", table.unpack(rows) },
+				if #rows == 0 then ui.row { style = { padding = { x = 6 } }, ui.text { "No matching sessions", tone = "muted" } } else false,
+			},
+			if hidden > 0 and not state.show_hidden then ui.row {
+				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
+				style = { gap = 4, padding = { x = 6 } },
+				ui.text { `{hidden} {if hidden == 1 then "group" else "groups"} hidden by the filter`, size = "small", tone = "muted" },
+				ui.spacer(),
+				button("Show all", "show-hidden"),
+			} elseif state.show_hidden then ui.row {
+				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
+				style = { gap = 4, padding = { x = 6 } },
+				ui.text { "Showing empty groups", size = "small", tone = "muted" },
+				ui.spacer(),
+				button("Hide", "hide-hidden"),
 			} else false,
-			if grouped and state.name ~= nil then ui.input { id = "new-project-group", focus = true,
-				value = state.name, placeholder = "Group name", change = { edit = true },
-				submit = { create = true }, keys = { escape = "cancel" } } else false,
-			if grouped and state.remove then ui.row { button("Remove group", "confirm"), button("Cancel", "cancel") } else false,
-			if grouped then ui.column { grow = true, scroll = true, table.unpack(rows) } else
-				ui.view { name = "sheprd", id = "worktrees", props = { region = "worktrees" } },
 		}
 	end,
 }
