@@ -2,6 +2,9 @@
 use super::Data;
 use moonframe::moonframe_core::{Node, Roots, Workspace};
 
+#[path = "worktrees_interaction.rs"]
+mod interaction;
+
 fn problems(node: &Node, found: &mut Vec<String>) {
     match node {
         Node::Problem(message) => found.push(message.clone()),

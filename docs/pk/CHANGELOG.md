@@ -2,6 +2,23 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.53] - 2026-12-03
+
+### Fixed
+
+- Restore the last filter combination with the toolbar button; initially suggest Working + Blocked, then suspend and restore the selection without forgetting it.
+- Exercise actual filter actions: Work today works, Orca filter chips share one row with labelled tooltips, and a pinned lead cannot bypass today's filter.
+- Keep host sections, remote paths and `/` roots in Spaces; identical paths on different devices have independent folds and leads.
+- Include Working/Blocked workspaces in Work today without a separate agent record. Today's history still covers only activity observed by the app.
+
+## [2026.11.52] - 2026-12-02
+
+### Fixed
+
+- Remember the last filter selection: one click on the button defilters, the next restores the previous selection.
+- Wire the "Work today" filter (clicking did nothing) and show every filter on a single row of icon chips with tooltips.
+- Group sessions per device in the All-devices view (a header per device); a remote session groups by its own folder's parent instead of "Sans dossier".
+
 ## [2026.11.51] - 2026-12-02
 
 ### Fixed

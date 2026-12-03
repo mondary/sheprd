@@ -314,7 +314,11 @@ impl SheprdWindow {
         let since_midnight = std::time::Duration::from_secs(u64::from(
             chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()),
         ));
-        let worked_today = live.snapshot.as_ref().is_some_and(|snapshot| {
+        let worked_today = matches!(
+            workspace.status,
+            sheprd_client::protocol::AgentStatus::Working
+                | sheprd_client::protocol::AgentStatus::Blocked,
+        ) || live.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.agents.iter().any(|agent| {
                 agent.workspace_id == workspace.id
                     && (matches!(
@@ -418,6 +422,9 @@ impl SheprdWindow {
         json!({
             "project_key": project_key,
             "local_folder": local_folder,
+            // The checkout's own folder, local or remote: what groups a
+            // session by its parent in the Spaces list.
+            "folder": &workspace.cwd,
             "project_size": project_size,
             "project_group": membership, "group_session": session,
             "added": counts.map(|counts| counts.additions.clone()),

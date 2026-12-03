@@ -35,6 +35,25 @@ fn the_state_lists_each_workspace_with_what_its_row_shows(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn today_includes_busy_workspaces_without_a_separate_agent_record(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let state = view.update(cx, |view, cx| {
+        let mut snapshot = crate::sidebar::layout_tests::snapshot(3);
+        snapshot.agents.clear();
+        snapshot.workspaces[0].agent_status = AgentStatus::Working;
+        snapshot.workspaces[1].agent_status = AgentStatus::Blocked;
+        snapshot.workspaces[2].agent_status = AgentStatus::Idle;
+        view.live.snapshot = Some(Arc::new(snapshot));
+        view.hosted_state(cx)
+    });
+    let rows = state.main["workspaces"].as_array().unwrap();
+    assert_eq!(rows[0]["worked_today"], true);
+    assert_eq!(rows[1]["worked_today"], true);
+    assert_eq!(rows[2]["worked_today"], false);
+    assert!(rows.iter().all(|row| row["folder"].is_string()));
+}
+
+#[gpui::test]
 fn the_native_spaces_filter_keeps_any_selected_workspace_or_agent_state(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {

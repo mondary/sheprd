@@ -44,7 +44,7 @@ local function filter_button(active)
 	return ui.row {
 		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
 		align = "center", justify = "center", shrink = false,
-		msg = "filter", tooltip = "Filter sessions by agent state; click again to clear",
+		msg = "filter", tooltip = "Toggle the last filter selection",
 		ui.icon { name = "filter", size = "small" },
 	}
 end
@@ -114,9 +114,12 @@ end
 -- The folder a session belongs to: the parent of its checkout. A linked
 -- worktree counts as its main checkout, so its group is the repository's.
 local function group_of(row)
-	local folder = row.project_key or row.local_folder
+	local folder = row.project_key or row.local_folder or row.folder
 	if type(folder) ~= "string" or folder == "" then return nil end
+	if folder == "/" then return "/" end
+	if string.match(folder, "^%a:[/\\]$") then return folder end
 	local parent = string.match(folder, "^(.*)[/\\][^/\\]+$")
+	if parent == "" and string.sub(folder, 1, 1) == "/" then return "/" end
 	if not parent or parent == "" then return nil end
 	return parent
 end
@@ -183,7 +186,7 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 		nest = layout.nest or 0,
 		msg = { focus_workspace = row.id, endpoint = row.endpoint },
 		context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
-		carry = if row.linked and mains[row.project_key] then nil else { workspace = row.id },
+		carry = if row.linked and mains[`{row.endpoint or ""}\0{row.project_key or ""}`] then nil else { workspace = row.id },
 		to = SHEPRD,
 		ui.row {
 			align = "center", style = { gap = layout.gap or 6 },
@@ -279,6 +282,8 @@ return mod {
 		[".spaces-tool-active"] = { background = "accent/15", color = "foreground" },
 		[".spaces-group"] = { radius = 5 },
 		[".spaces-group:hover"] = { background = "list-hover" },
+		-- A device's name above its groups, while several devices are listed.
+		[".spaces-device"] = { color = "muted-foreground" },
 		[".spaces-lead-star"] = { radius = 3 },
 		[".spaces-lead-star:hover"] = { background = "list-hover" },
 		[".spaces-fold"] = { width = 18, height = 18, radius = 3, color = "muted-foreground" },
@@ -293,18 +298,35 @@ return mod {
 			collapsed = {},
 			leads = previous and previous.leads or {},
 			show_hidden = false,
+			last_filters = previous and previous.last_filters or { "working", "blocked" },
+			last_today = previous and previous.last_today or false,
 		}
 	end,
 	update = function(state, msg)
 		if msg == "filter" then
-			if #state.status_filters > 0 then
+			if #state.status_filters > 0 or state.today then
+				-- Defilter, but remember what was selected so the next click
+				-- restores it instead of starting over.
+				state.last_filters = state.status_filters
+				state.last_today = state.today
 				state.status_filters = {}
+				state.today = false
 				state.status_open = false
 				state.show_hidden = false
+			elseif state.status_open then
+				state.status_open = false
 			else
-				state.status_open = not state.status_open
+				state.status_open = true
+				if state.last_filters then
+					state.status_filters = state.last_filters
+					state.today = state.last_today or false
+				end
 			end
+		elseif type(msg) == "table" and msg.today ~= nil then
+			state.today = msg.today
+			state.show_hidden = false
 		elseif type(msg) == "table" and msg.status_filter then
+			if msg.status_filter == "all" then state.today = false end
 			state.status_filters = toggle_status(state.status_filters, msg.status_filter)
 			state.status_open = true
 			state.show_hidden = false
@@ -357,32 +379,44 @@ return mod {
 			end
 		end
 
-		-- The groups form themselves: one per parent folder with sessions.
-		local groups, order = {}, {}
+		-- One section per listed device, its folder groups inside it: All
+		-- devices names each device above its groups, a single device keeps
+		-- the plain folder list. A remote session groups by the parent of
+		-- its own folder, as a local one does.
 		local mains = {}
-		local function add(row)
-			if row.group_session then return end
-			if row.project_key and not row.linked then mains[row.project_key] = true end
-			local key = group_of(row) or UNGROUPED
-			if not groups[key] then
-				groups[key] = { key = key, name = group_name(key), sessions = {} }
-				table.insert(order, key)
+		local function build(rows, endpoint)
+			local groups, order = {}, {}
+			local function add(row)
+				if row.group_session then return end
+				if row.project_key and not row.linked then mains[`{row.endpoint or endpoint}\0{row.project_key}`] = true end
+				local folder = group_of(row) or UNGROUPED
+				local key = `{row.endpoint or endpoint}\0{folder}`
+				if not groups[key] then
+					groups[key] = { key = key, folder = folder, name = group_name(folder), sessions = {} }
+					table.insert(order, key)
+				end
+				table.insert(groups[key].sessions, row)
 			end
-			table.insert(groups[key].sessions, row)
+			for _, row in rows do add(row) end
+			table.sort(order, function(left, right)
+				if groups[left].folder == UNGROUPED then return false end
+				if groups[right].folder == UNGROUPED then return true end
+				return string.lower(groups[left].name) < string.lower(groups[right].name)
+			end)
+			return groups, order
 		end
+		local sections = {}
 		for _, device in devices do
 			if not device.collapsed then
-				for _, row in device.workspaces or {} do add(row) end
+				local groups, order = build(device.workspaces or {}, device.id or "")
+				if #order > 0 then table.insert(sections, { device = device, groups = groups, order = order }) end
 			end
 		end
-		if #order == 0 then
-			for _, row in all_workspaces do add(row) end
+		if #sections == 0 then
+			local groups, order = build(all_workspaces, "")
+			if #order > 0 then table.insert(sections, { device = nil, groups = groups, order = order }) end
 		end
-		table.sort(order, function(left, right)
-			if left == UNGROUPED then return false end
-			if right == UNGROUPED then return true end
-			return string.lower(groups[left].name) < string.lower(groups[right].name)
-		end)
+		local multi_device = #devices > 1
 
 		-- Dense rows whatever the configured layout: the Spaces column reads
 		-- at a glance, so each line stays close to the text it carries.
@@ -391,26 +425,42 @@ return mod {
 			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
 		}
 		local today_count = 0
-		for _, row in all_workspaces do
-			if not row.group_session and row.worked_today == true then today_count += 1 end
-		end
 		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
 		local all_count, status_counts = 0, {}
 		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
-		for _, key in order do
-			for _, row in groups[key].sessions do
-				all_count += 1
-				for _, status in STATUS_FILTERS do
-					if status ~= "all" and row_has_status(row, status, agents_by_workspace) then
-						status_counts[status] += 1
+		for _, section in sections do
+			for _, key in section.order do
+				for _, row in section.groups[key].sessions do
+					all_count += 1
+					if row.worked_today == true then today_count += 1 end
+					for _, status in STATUS_FILTERS do
+						if status ~= "all" and row_has_status(row, status, agents_by_workspace) then
+							status_counts[status] += 1
+						end
 					end
 				end
 			end
 		end
 
 		local rows, visible_keys, hidden = {}, {}, 0
-		for _, key in order do
-			local group = groups[key]
+		local function device_header(section)
+			local count = 0
+			for _, key in section.order do count += #section.groups[key].sessions end
+			local label = section.device and section.device.label or "Device"
+			return ui.row {
+				class = "spaces-device",
+				align = "center", gap = "small", shrink = false, height = 22,
+				style = { padding = { x = 8, y = 2 } },
+				ui.text { (string.gsub(label, "^%l", string.upper)), weight = "bold", size = "small", truncate = true },
+				ui.spacer(),
+				ui.text { tostring(count), size = "small", tone = "muted" },
+			}
+		end
+		for _, section in sections do
+			local section_start = #rows
+			if multi_device and section.device then table.insert(rows, device_header(section)) end
+			for _, key in section.order do
+			local group = section.groups[key]
 			local name_match = state.query ~= "" and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
 			local matching = {}
 			for _, row in group.sessions do
@@ -419,7 +469,7 @@ return mod {
 				local row_match = status_match
 					and today_matches(row, state.today)
 					and search_matches(row, state.query)
-				if name_match or row_match then
+				if status_match and today_matches(row, state.today) and (name_match or row_match) then
 					table.insert(matching, row)
 				end
 			end
@@ -427,7 +477,7 @@ return mod {
 			if visible or state.show_hidden then
 				table.insert(visible_keys, key)
 				local folded = state.collapsed[key] == true
-				local lead = state.leads[key]
+				local lead = state.leads[key] or (section.device and section.device.id == "local" and state.leads[group.folder])
 				local lead_row
 				if lead then
 					for _, row in group.sessions do
@@ -436,7 +486,7 @@ return mod {
 				end
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
 				-- One hue per folder, as the manual project groups colour theirs.
-				local color = group_color(key)
+				local color = group_color(group.folder)
 				local group_style = { gap = 4 }
 				if color then group_style.background = `{color}14` end
 				table.insert(rows, ui.row {
@@ -459,15 +509,16 @@ return mod {
 							or status_matches(lead_row, state.status_filters, agents_by_workspace))
 							and today_matches(lead_row, state.today)
 							and search_matches(lead_row, state.query)
-						table.insert(rows, session_row(lead_row, key, lead, filtering and not lead_matches, compact, theme, mains))
+						if lead_matches or (name_match and status_matches(lead_row, state.status_filters, agents_by_workspace) and today_matches(lead_row, state.today)) then
+							table.insert(rows, session_row(lead_row, key, lead, false, compact, theme, mains))
+						end
 					end
 					for _, row in group.sessions do
 						local status_match = kept_by_focus(row, state.status_filters)
 							or status_matches(row, state.status_filters, agents_by_workspace)
 						if row.id ~= lead
-							and (name_match or (status_match
-								and today_matches(row, state.today)
-								and search_matches(row, state.query))) then
+							and status_match and today_matches(row, state.today)
+							and (name_match or search_matches(row, state.query)) then
 							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
 						end
 					end
@@ -482,37 +533,39 @@ return mod {
 			else
 				hidden += 1
 			end
+			end
+			if multi_device and section.device and #rows == section_start + 1 then table.remove(rows) end
 		end
 
 		local status_rows = {}
 		if state.status_open then
-			for index = 1, #STATUS_FILTERS, 3 do
-				local chips = {}
-				for offset = index, math.min(index + 2, #STATUS_FILTERS) do
-					local status = STATUS_FILTERS[offset]
-					local count = if status == "all" then all_count else status_counts[status]
-					table.insert(chips, ui.row {
-						class = if status_selected(state.status_filters, status)
-							or (status == "all" and #state.status_filters == 0)
-							then "spaces-tool spaces-tool-active" else "spaces-tool",
-						align = "center", style = { gap = 4, padding = { 2, 6 } },
-						msg = { status_filter = status },
-						ui.text { if status == "all" then "All" else status, size = "small" },
-						ui.text { tostring(count), size = "small", tone = "muted" },
-					})
-				end
-				table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
-			end
-			table.insert(status_rows, ui.row {
-				align = "center",
-				ui.row {
-					class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
-					align = "center", style = { gap = 4, padding = { 2, 6 } },
-					msg = { today = not state.today },
-					ui.text { "Work today", size = "small" },
-					ui.text { tostring(today_count), size = "small", tone = "muted" },
-				},
+			-- One row of chips: a status dot per state and a star for Work
+			-- today, each named by its tooltip. The button itself clears.
+			local chips = {}
+			table.insert(chips, ui.row {
+				class = if #state.status_filters == 0 and not state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+				align = "center", justify = "center", shrink = false, width = 22, height = 20,
+				msg = { status_filter = "all" }, tooltip = `All sessions — {all_count}`,
+				ui.icon { "filter", size = "small" },
 			})
+			for _, status in { "working", "blocked", "done", "idle", "unknown" } do
+				table.insert(chips, ui.row {
+					class = if status_selected(state.status_filters, status)
+						then "spaces-tool spaces-tool-active" else "spaces-tool",
+					align = "center", justify = "center", shrink = false, width = 22, height = 20,
+					msg = { status_filter = status },
+					tooltip = (string.gsub(status, "^%l", string.upper)) .. " — " .. tostring(status_counts[status]),
+					status_dot { status = status, theme = theme, height = 10 },
+				})
+			end
+			table.insert(chips, ui.row {
+				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+				align = "center", justify = "center", shrink = false, width = 22, height = 20,
+				msg = { today = not state.today },
+				tooltip = "Work today — " .. tostring(today_count),
+				ui.icon { "star", size = "small" },
+			})
+			table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
 		end
 
 		local any_collapsed = #visible_keys > 0
@@ -531,7 +584,7 @@ return mod {
 					ui.spacer(),
 					new_session_button(), command_button(),
 					collapse_button(any_collapsed),
-					filter_button(state.status_open or #state.status_filters > 0),
+					filter_button(state.status_open or #state.status_filters > 0 or state.today),
 					sidebar_toggle_button(),
 				},
 				ui.row {
