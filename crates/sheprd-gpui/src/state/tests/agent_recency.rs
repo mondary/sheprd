@@ -39,12 +39,22 @@ fn only_a_changed_agent_is_restamped_and_older_changes_stamp_first() {
     )));
     let late = state.agent_recency.of("late");
     assert!(late > state.agent_recency.of("early"));
+    assert!(
+        !state
+            .agent_recency
+            .recent("late", std::time::Duration::from_secs(3600))
+    );
     state.apply(ClientEvent::Snapshot(agents(
         "boot",
         &[("late", 7), ("early", 8)],
     )));
     assert_eq!(state.agent_recency.of("late"), late);
     assert!(state.agent_recency.of("early") > late);
+    assert!(
+        state
+            .agent_recency
+            .recent("early", std::time::Duration::from_secs(3600))
+    );
 }
 
 #[test]
