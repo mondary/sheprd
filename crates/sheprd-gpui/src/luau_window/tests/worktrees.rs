@@ -305,6 +305,7 @@ fn a_pinned_lead_moves_first_without_warning_markers() {
             .unwrap_or_else(|| panic!("missing {label}: {shown:?}"))
     };
     assert!(position("Ext B") < position("Ext A"), "{shown:?}");
+    assert!(shown.iter().any(|text| text == "lead"), "{shown:?}");
     assert!(marked.is_empty(), "{marked:?}");
 }
 

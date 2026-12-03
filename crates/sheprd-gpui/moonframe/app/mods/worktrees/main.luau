@@ -169,7 +169,7 @@ local function lead_star(row, group, lead, theme)
 		align = "center", justify = "center", shrink = false, width = 16, height = 16,
 		msg = { set_lead = { group = group, session = if is_lead then nil else row.id } },
 		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
-		ui.icon { name = "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
+		ui.icon { name = if is_lead then "star-fill" else "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
 	}
 end
 
@@ -210,6 +210,8 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 				tooltip = if row.collapsed then "Show worktrees" else "Hide worktrees",
 				ui.icon { if row.collapsed then "chevron-right" else "chevron-down", size = "small", style = { color = theme.muted } },
 			} else false,
+			-- The badge sits at the row's end, so it never eats the name.
+			if lead == row.id then ui.badge { "lead" } else false,
 			lead_star(row, group, lead, theme),
 		},
 	}

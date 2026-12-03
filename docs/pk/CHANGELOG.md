@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.55] - 2026-12-03
+
+### Fixed
+
+- Put the "lead" badge back at the end of the row, before the star, so it no longer truncates the session name. The lead's star is filled and accented.
+
 ## [2026.11.54] - 2026-12-03
 
 ### Changed
