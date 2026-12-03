@@ -2,6 +2,20 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.51] - 2026-12-02
+
+### Fixed
+
+- Mark the active tab (Files / Git / Sessions) in the Details pane.
+- Generic folder icon for folders without a themed icon (no more concentric circles).
+- Line counts in green/red in Files and Git; in Spaces, show "+414 −151" once (values arrive pre-signed) and colour additions and deletions.
+
+## [2026.11.50] - 2026-12-02
+
+### Fixed
+
+- Apply the per-folder colour to Spaces group headers: coloured folder icon and name, lightly tinted background — the hue existed but was never wired to the header.
+
 ## [2026.11.49] - 2026-12-02
 
 ### Added

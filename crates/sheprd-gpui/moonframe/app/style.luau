@@ -20,6 +20,10 @@ return style {
 		[".feedback-window"] = { background = "card" },
 		-- The Details title's project-weight pill.
 		[".details-size"] = { background = "muted", color = "muted-foreground", radius = 999, padding = { 1, 6 }, size = "small", weight = "semibold" },
+		-- The Details pane's tabs; the active one says which tab is showing.
+		[".details-tab"] = { radius = 4, color = "muted-foreground" },
+		[".details-tab:hover"] = { background = "list-hover", color = "foreground" },
+		[".details-tab-active"] = { background = "accent/15", color = "foreground" },
 		[".status-item:hover"] = { opacity = 0.75 },
 		[".sheprd-link:hover"] = { opacity = 0.75 },
 		-- The device footer and its sheet, as Sheprd's own answer the pointer.

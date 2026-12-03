@@ -63,9 +63,10 @@ local function material_folder(name: string?, open: boolean, material: any): str
 	local folders = material and material.folders
 	if not folders then return nil end
 	local index = if name then folders.names[string.lower(name)] else nil
-	local pair = if index then folders.styles[index] else folders.root
-	local icons = pair or folders.default or {}
-	local icon = icons[if open then 2 else 1]
+	-- Only a folder the theme names gets its own icon; anything else falls
+	-- back to the plain folder glyph the rest of the UI draws.
+	local icons = if index then folders.styles[index] else nil
+	local icon = icons and icons[if open then 2 else 1]
 	return if icon then `{material.dir}/{icon}` else nil
 end
 
@@ -84,6 +85,17 @@ local function choice(text, message, to, icon)
 	local row = list_row()
 	row.msg, row.to = message, to
 	table.insert(row, material_image(icon) or ui.icon { "folder", size = "small" })
+	table.insert(row, ui.text { text, truncate = true })
+	return row
+end
+
+-- A tab of the pane's header: Files, Git or Sessions. The active one reads
+-- as selected, so the pane says which of them it is showing.
+local function tab_choice(text, tab, active, icon)
+	local row = list_row()
+	row.msg = { tab = tab }
+	row.class = if active then "details-tab details-tab-active" else "details-tab"
+	table.insert(row, ui.icon { icon, size = "small" })
 	table.insert(row, ui.text { text, truncate = true })
 	return row
 end
@@ -140,21 +152,21 @@ local function size_pill(bytes, scale)
 	return ui.text { text, class = "details-size", style = style }
 end
 
-local function changed_file(name, path, added, removed, material)
+local function changed_file(name, path, added, removed, material, theme)
 	local row = list_row()
 	table.insert(row, material_image(material_icon(path, material)) or ui.icon { "file", size = "small" })
 	table.insert(row, ui.text { name, truncate = true })
 	table.insert(row, ui.spacer())
 	if added and added ~= "0" and added ~= "-" then
-		table.insert(row, ui.text { `+{added}`, size = "small", tone = "muted" })
+		table.insert(row, ui.text { `+{added}`, size = "small", style = { color = if theme then theme.added else nil } })
 	end
 	if removed and removed ~= "0" and removed ~= "-" then
-		table.insert(row, ui.text { `-{removed}`, size = "small", tone = "muted" })
+		table.insert(row, ui.text { `-{removed}`, size = "small", style = { color = if theme then theme.removed else nil } })
 	end
 	return row
 end
 
-local function files_pane(data, material)
+local function files_pane(data, material, theme)
 	local rows = {}
 	local provider = "provider:sheprd_details"
 	table.insert(rows, ui.row {
@@ -170,14 +182,14 @@ local function files_pane(data, material)
 		if file.dir then
 			table.insert(rows, choice(file.name, { directory = file.relative, scope = data.scope }, provider, material_folder(file.name, false, material)))
 		else
-			table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material))
+			table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material, theme))
 		end
 	end
 	if #rows <= 1 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
 	return ui.column { grow = true, gap = "none", scroll = true, table.unpack(rows) }
 end
 
-local function changes_pane(git, data, material)
+local function changes_pane(git, data, material, theme)
 	local rows = {}
 	table.insert(rows, section_head("Changes", if git.changes then #git.changes else nil))
 	for _, change in git.changes or {} do
@@ -186,7 +198,8 @@ local function changes_pane(git, data, material)
 		table.insert(row, ui.text { change.status, size = "small" })
 		table.insert(row, ui.row { grow = true, ui.text { change.path, size = "small", truncate = true } })
 		if change.counts then
-			table.insert(row, ui.text { `+{change.counts[1]} −{change.counts[2]}`, size = "small" })
+			table.insert(row, ui.text { `+{change.counts[1]}`, size = "small", style = { color = if theme then theme.added else nil } })
+			table.insert(row, ui.text { `−{change.counts[2]}`, size = "small", style = { color = if theme then theme.removed else nil } })
 		end
 		table.insert(rows, row)
 	end
@@ -264,11 +277,11 @@ local function sessions_pane(focused, data)
 	return ui.column { grow = true, scroll = true, gap = "none", ui.column { shrink = false, gap = "none", table.unpack(rows) } }
 end
 
-local function local_pane(tab, focused, data, material)
+local function local_pane(tab, focused, data, material, theme)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
 	if tab == "files" then
-		return files_pane(data, material)
+		return files_pane(data, material, theme)
 	end
 	local git = data.git
 	if not git then return ui.text { "No checkout found", tone = "muted" } end
@@ -294,7 +307,7 @@ local function local_pane(tab, focused, data, material)
 			ui.vsplit {
 				id = "details-git-sections",
 				divider = true,
-				ui.pane { size = 220, min = 96, changes_pane(git, data, material) },
+				ui.pane { size = 220, min = 96, changes_pane(git, data, material, theme) },
 				ui.pane { size = 280, min = 120, history_pane(git) },
 			},
 		},
@@ -332,7 +345,12 @@ return mod {
 			gap = "normal",
 			padding = "normal",
 			style = { background = theme.sidebar },
-			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Sessions", { tab = "sessions" }) },
+			ui.row {
+				gap = "small", shrink = false,
+				tab_choice("Files", "files", state.tab == "files", "folder"),
+				tab_choice("Git", "git", state.tab == nil or state.tab == "git", "git-branch"),
+				tab_choice("Sessions", "sessions", state.tab == "sessions", "terminal"),
+			},
 			ui.row {
 				align = "center", gap = "small", shrink = false,
 				ui.row { grow = true, ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true } },
@@ -340,7 +358,7 @@ return mod {
 			},
 			if state.tab == "sessions"
 				then sessions_pane(focused, app.sheprd_details)
-				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
+				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
 		}
 	end,
 }

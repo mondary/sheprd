@@ -137,6 +137,19 @@ local function group_color(key)
 	return GROUP_COLORS[(hash % #GROUP_COLORS) + 1]
 end
 
+-- The sidebar badge's counts arrive already signed ("+414", "-151"), so a
+-- row shows them as they are; a plain number takes the sign it is given.
+local function count_text(text: any, sign: string): string?
+	if type(text) ~= "string" or text == "" then return nil end
+	local digits = string.gsub(text, "[+%-−]", "")
+	local value = tonumber(digits)
+	if not value or value <= 0 then return nil end
+	if string.find(text, "+", 1, true) or string.find(text, "-", 1, true) or string.find(text, "−", 1, true) then
+		return text
+	end
+	return `{sign}{text}`
+end
+
 local function worst_status(sessions)
 	local worst = "unknown"
 	for _, row in sessions do
@@ -191,8 +204,8 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 			if row.ahead and row.ahead > 0 then ui.text { `↑{row.ahead}`, size = "small", style = { color = theme.accent } } else false,
 			if row.behind and row.behind > 0 then ui.text { `↓{row.behind}`, size = "small", style = { color = theme.muted } } else false,
 			if row.pr then ui.text { row.pr, size = "small", style = { color = row.pr_color or theme.muted } } else false,
-			if tonumber(row.added) and tonumber(row.added) > 0 then ui.text { `+{row.added}`, size = "small", style = { color = theme.added or theme.success } } else false,
-			if tonumber(row.removed) and tonumber(row.removed) > 0 then ui.text { `−{row.removed}`, size = "small", style = { color = theme.removed or theme.danger } } else false,
+			if count_text(row.added, "+") then ui.text { count_text(row.added, "+"), size = "small", style = { color = theme.added or theme.success } } else false,
+			if count_text(row.removed, "−") then ui.text { count_text(row.removed, "−"), size = "small", style = { color = theme.removed or theme.danger } } else false,
 			if row.group then ui.row {
 				msg = { toggle_repository = row.group, endpoint = row.endpoint }, to = SHEPRD,
 				tooltip = if row.collapsed then "Show worktrees" else "Hide worktrees",
@@ -422,16 +435,20 @@ return mod {
 					end
 				end
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
+				-- One hue per folder, as the manual project groups colour theirs.
+				local color = group_color(key)
+				local group_style = { gap = 4 }
+				if color then group_style.background = `{color}14` end
 				table.insert(rows, ui.row {
 					class = "spaces-group",
-					align = "center", shrink = false, height = 20, style = { gap = 4 },
+					align = "center", shrink = false, height = 20, style = group_style,
 					msg = { fold_group = key }, tooltip = if folded then "Show sessions" else "Hide sessions",
 					ui.row {
 						class = "spaces-fold", align = "center", justify = "center", shrink = false,
 						ui.icon { if folded then "chevron-right" else "chevron-down", size = "small" },
 					},
-					ui.icon { "folder", size = "small", style = { color = theme.muted } },
-					ui.text { group.name, weight = "semibold", size = "small", truncate = true },
+					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
+					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
 					ui.text { count, size = "small", tone = "muted" },
 					ui.spacer(),
 					status_dot { status = worst_status(group.sessions), theme = theme },
