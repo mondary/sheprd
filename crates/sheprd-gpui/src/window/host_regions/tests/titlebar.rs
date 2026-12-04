@@ -6,6 +6,40 @@ struct TitleBarRegion {
     view: Entity<SheprdWindow>,
 }
 
+struct DetailsToggleRegion {
+    view: Entity<SheprdWindow>,
+}
+
+impl Render for DetailsToggleRegion {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.view.update(cx, |view, cx| {
+            view.render_region(Region::DetailsToggle, window, cx)
+        })
+    }
+}
+
+#[gpui::test]
+fn the_right_pane_toggle_stays_at_the_end_and_changes_position(cx: &mut TestAppContext) {
+    let (region, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
+            view.hosted = true;
+            view.details_position = crate::preferences::DetailsPosition::Right;
+            view
+        });
+        DetailsToggleRegion { view }
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let toggle = cx
+        .debug_bounds("toggle-details")
+        .expect("right pane toggle");
+    let width = cx.update(|window, _| window.viewport_size().width);
+    assert!(width - toggle.right() <= px(6.));
+    cx.simulate_click(toggle.center(), Default::default());
+    let position = region.read_with(cx, |region, cx| region.view.read(cx).details_position);
+    assert_eq!(position, crate::preferences::DetailsPosition::Hidden);
+}
+
 impl Render for TitleBarRegion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.view.update(cx, |view, cx| {
@@ -38,12 +72,30 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
         view.update(cx, |view, cx| {
             view.hosted_full_header = Some(false);
             view.config.features.moonframe_tools = enabled;
+            view.details_position = crate::preferences::DetailsPosition::Left;
             cx.notify();
         });
         region.update(cx, |_, cx| cx.notify());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("toggle-details").is_some(), enabled);
     }
+    view.update(cx, |view, cx| {
+        view.details_position = crate::preferences::DetailsPosition::Right;
+        cx.notify();
+    });
+    region.update(cx, |_, cx| cx.notify());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("toggle-details").is_none(),
+        "the right-hand pane owns the toggle"
+    );
+    view.update(cx, |view, cx| {
+        view.hosted_full_header = None;
+        view.details_position = crate::preferences::DetailsPosition::Right;
+        cx.notify();
+    });
+    region.update(cx, |_, cx| cx.notify());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let toggle = cx.debug_bounds("toggle-details").unwrap();
     let toggle_slot = toggle.clone();
     // The glyph clears the bar's end, and the window's rounded corner, as

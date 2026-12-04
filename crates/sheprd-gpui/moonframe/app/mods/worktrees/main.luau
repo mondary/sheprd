@@ -186,6 +186,7 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 		nest = layout.nest or 0,
 		msg = { focus_workspace = row.id, endpoint = row.endpoint },
 		context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
+		tooltip = row.label,
 		carry = if row.linked and mains[`{row.endpoint or ""}\0{row.project_key or ""}`] then nil else { workspace = row.id },
 		to = SHEPRD,
 		ui.row {
@@ -196,7 +197,6 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 				ui.row { align = "center", gap = "small", label },
 				if secondary then ui.text { secondary, truncate = true, size = "small", style = { color = theme.muted } } else false,
 			},
-			ui.spacer(),
 			if row.muted then ui.icon { "bell-off", size = "small", style = { color = theme.muted }, tooltip = "Notifications muted" } else false,
 			if row.teleported then ui.icon { "send", size = "small", style = { color = theme.accent }, tooltip = "Uncommitted work teleported" } else false,
 			if row.dirty then ui.icon { "pencil", size = "small", style = { color = theme.warning } } else false,
@@ -210,8 +210,6 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 				tooltip = if row.collapsed then "Show worktrees" else "Hide worktrees",
 				ui.icon { if row.collapsed then "chevron-right" else "chevron-down", size = "small", style = { color = theme.muted } },
 			} else false,
-			-- The badge sits at the row's end, so it never eats the name.
-			if lead == row.id then ui.badge { "lead" } else false,
 			lead_star(row, group, lead, theme),
 		},
 	}
@@ -504,6 +502,7 @@ return mod {
 					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
 					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
 					ui.text { count, size = "small", tone = "muted" },
+					if lead_row then ui.badge { "lead" } else false,
 					ui.spacer(),
 					status_dot { status = worst_status(group.sessions), theme = theme },
 				})

@@ -517,7 +517,9 @@ impl SheprdWindow {
             // states, after every other titlebar control.
             .when(
                 self.hosted
-                    && (self.hosted_full_header.is_none() || self.config.features.moonframe_tools),
+                    && (self.hosted_full_header.is_none() || self.config.features.moonframe_tools)
+                    && !(self.hosted_full_header == Some(false)
+                        && self.details_position == crate::preferences::DetailsPosition::Right),
                 |end| end.child(self.details_toggle(cx)),
             )
     }

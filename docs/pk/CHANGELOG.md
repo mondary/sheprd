@@ -2,6 +2,18 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.61] - 2026-12-03
+
+### Fixed
+
+- Give Spaces session names more room by removing the redundant spacer, moving the lead badge to the group header and exposing the full name on hover.
+
+## [2026.11.60] - 2026-12-03
+
+### Fixed
+
+- Keep the Details toggle at the window's right edge when the pane is on the right, left, or hidden.
+
 ## [2026.11.59] - 2026-12-03
 
 ### Fixed

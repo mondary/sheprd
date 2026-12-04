@@ -259,7 +259,17 @@ return mod {
 							},
 						},
 						-- Opened by the toggle that ends Sheprd's title bar.
-						if details and not sheprd.details_left then ui.pane { size = 300, min = 300, max = 300, fixed = true, ui.mount "details" } else false,
+						if details and not sheprd.details_left then ui.pane {
+							size = 300, min = 300, max = 300, fixed = true,
+							ui.column {
+								grow = true, gap = "none",
+								ui.mount "details",
+								if not state.full_header and not state.zen then ui.row {
+									float = { top = 0, right = 0 }, width = 36, height = state.header,
+									region "details_toggle",
+								} else false,
+							},
+						} else false,
 					},
 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
 				},

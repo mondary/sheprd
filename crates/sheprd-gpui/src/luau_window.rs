@@ -511,6 +511,7 @@ impl SheprdRegion {
             Some("sidebar_actions") => Some(Region::SidebarActions),
             Some("build") => Some(Region::Build),
             Some("devices") => Some(Region::Devices),
+            Some("details_toggle") => Some(Region::DetailsToggle),
             Some("full_header") => Some(Region::FullHeader),
             Some("header") => Some(Region::Header),
             Some("sidebar") => Some(Region::Sidebar),

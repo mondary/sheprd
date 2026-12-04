@@ -22,6 +22,8 @@ pub enum Region {
     /// The device picker under the sidebar's lists, as the sidebar ends with
     /// it, while `[sidebar] device_footer` shows it.
     Devices,
+    /// The Details toggle over the right-hand Details pane.
+    DetailsToggle,
     /// The row over the activity bar and sidebar: the traffic lights' room,
     /// and Back and Forward.
     Header,
@@ -176,6 +178,12 @@ impl SheprdWindow {
             Region::StatusBar if self.status_bar_visible => self
                 .region_root()
                 .child(self.render_status_bar(cx))
+                .into_any_element(),
+            Region::DetailsToggle => self
+                .region_root()
+                .flex()
+                .justify_end()
+                .child(self.details_toggle(cx))
                 .into_any_element(),
             Region::TitleBar => self.render_titlebar_region(window, cx),
             _ => Empty.into_any_element(),
