@@ -20,7 +20,6 @@ use crate::{
 use gpui::App;
 use serde_json::{Value, json};
 use sheprd_session::{Keeper, Workspace};
-#[cfg(feature = "moonframe")]
 use std::path::Path;
 use std::{
     collections::HashSet,
