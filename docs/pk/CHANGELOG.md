@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.63] - 2026-12-04
+
+### Fixed
+
+- Details opens on the folder of the session that triggered it when the session has no registered local folder, instead of showing no checkout.
+
 ## [2026.11.62] - 2026-12-04
 
 ### Changed

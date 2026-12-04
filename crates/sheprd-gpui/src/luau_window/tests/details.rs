@@ -304,3 +304,67 @@ fn a_shared_checkout_says_so_and_offers_a_worktree() {
         "{plain:?}"
     );
 }
+
+#[test]
+fn a_workspace_without_a_local_folder_falls_back_to_its_trigger_folder() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
+    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
+    let source = std::fs::read_to_string(app.join("mods/details/main.luau")).unwrap();
+    let source = source.replace(
+        "local state = previous or {}",
+        "local state = { tab = \"sessions\" }",
+    );
+    std::fs::write(fixture.path().join("mods/details/main.luau"), source).unwrap();
+    std::fs::write(fixture.path().join("components/commit-graph.luau"),
+        r#"return component {title="Graph", category="Tests", description="Unused graph", build=function(_) return ui.text {"Graph"} end}"#).unwrap();
+    let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("agents", Data::List(Vec::new())),
+            (
+                "workspaces",
+                Data::List(vec![Data::map([
+                    ("id", "w1".into()),
+                    ("focused", true.into()),
+                    ("label", "App".into()),
+                    ("folder", "/project".into()),
+                ])]),
+            ),
+        ]),
+    );
+    workspace.set_host(
+        "sheprd_details",
+        Data::map([
+            ("scope", "/project".into()),
+            (
+                "sessions",
+                Data::map([
+                    (
+                        "rows",
+                        Data::List(vec![Data::map([
+                            ("id", "1".into()),
+                            ("title", "Triggered session".into()),
+                            ("agent", "opencode".into()),
+                            ("folder", "/project".into()),
+                            ("date", "2026-12-02 14:30".into()),
+                        ])]),
+                    ),
+                    ("total", 1.into()),
+                ]),
+            ),
+        ]),
+    );
+    workspace.flush();
+    let slot = workspace.slot("details").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let mut texts = Vec::new();
+    inspect(slot.view().unwrap(), &mut texts, &mut Vec::new());
+    assert!(
+        texts.contains(&"Triggered session".to_owned()),
+        "missing the session for {texts:?}"
+    );
+    assert!(!texts.contains(&"No local folder".to_owned()), "{texts:?}");
+}

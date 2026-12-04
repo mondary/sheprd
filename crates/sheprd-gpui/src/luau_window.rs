@@ -155,7 +155,11 @@ impl Feeds {
         let scope = state.main["workspaces"]
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["focused"] == true))
-            .and_then(|row| row["local_folder"].as_str())
+            .and_then(|row| {
+                row["local_folder"]
+                    .as_str()
+                    .or_else(|| row["folder"].as_str())
+            })
             .filter(|path| enabled && std::path::Path::new(path).is_absolute());
         if let Ok(mut current) = self.details_scope.lock() {
             *current = scope.map(str::to_owned);

@@ -239,8 +239,9 @@ local function history_pane(git)
 end
 
 local function sessions_pane(focused, data)
-	if not focused.local_folder then return ui.text { "No local folder", tone = "muted" } end
-	if not data or data.scope ~= focused.local_folder or not data.sessions then
+	local folder = focused.local_folder or focused.folder
+	if not folder then return ui.text { "No local folder", tone = "muted" } end
+	if not data or data.scope ~= folder or not data.sessions then
 		return ui.text { "Loading sessions…", tone = "muted" }
 	end
 	local sessions = data.sessions
@@ -295,8 +296,9 @@ local function shared_notice(focused)
 end
 
 local function local_pane(tab, focused, data, material, theme)
-	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
-	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
+	local folder = focused.local_folder or focused.folder
+	if not folder then return ui.text { "No local checkout", tone = "muted" } end
+	if not data or data.scope ~= folder then return ui.text { "Loading…", tone = "muted" } end
 	if tab == "files" then
 		return files_pane(data, material, theme)
 	end
