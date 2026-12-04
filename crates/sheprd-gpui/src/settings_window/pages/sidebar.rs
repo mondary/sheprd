@@ -156,19 +156,19 @@ impl SizeBand {
 
     pub(in crate::settings_window) fn row(self) -> &'static str {
         match self {
-            Self::Green => "project-size-green",
-            Self::Yellow => "project-size-yellow",
-            Self::Orange => "project-size-orange",
-            Self::Red => "project-size-red",
+            Self::Green => "sidebar-project-size-green",
+            Self::Yellow => "sidebar-project-size-yellow",
+            Self::Orange => "sidebar-project-size-orange",
+            Self::Red => "sidebar-project-size-red",
         }
     }
 
     pub(in crate::settings_window) fn control(self) -> &'static str {
         match self {
-            Self::Green => "project-size-green-control",
-            Self::Yellow => "project-size-yellow-control",
-            Self::Orange => "project-size-orange-control",
-            Self::Red => "project-size-red-control",
+            Self::Green => "sidebar-project-size-green-control",
+            Self::Yellow => "sidebar-project-size-yellow-control",
+            Self::Orange => "sidebar-project-size-orange-control",
+            Self::Red => "sidebar-project-size-red-control",
         }
     }
 
@@ -562,6 +562,20 @@ impl SettingsWindow {
                         Preference::ShowSidebarGpuLoad(!self.config.show_sidebar_gpu_load),
                         cx,
                     )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "sidebar-disk-space",
+                    fl!("settings-sidebar-disk-space"),
+                )
+                .description(fl!("settings-sidebar-disk-space-description"))
+                .switch(self.preference_toggle(
+                    "sidebar-disk-space-toggle",
+                    self.config.show_sidebar_disk_space,
+                    Preference::ShowSidebarDiskSpace(!self.config.show_sidebar_disk_space),
+                    cx,
+                )),
             )
             .child(
                 ui::row(theme, "sidebar-load", fl!("settings-sidebar-load"))

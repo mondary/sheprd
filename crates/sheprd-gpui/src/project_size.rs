@@ -28,14 +28,31 @@ struct Entry {
 
 static SIZES: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
 static SCAN_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The checkout the UI last asked about: a scan for another one stops.
+static WANTED: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn sizes() -> &'static Mutex<HashMap<PathBuf, Entry>> {
     SIZES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn wanted() -> &'static Mutex<Option<PathBuf>> {
+    WANTED.get_or_init(|| Mutex::new(None))
+}
+
+/// Whether `root` is still the checkout the UI asks about; no request at all
+/// means yes, as when the tests scan directly.
+fn still_wanted(root: &Path) -> bool {
+    wanted().lock().map_or(true, |wanted| {
+        wanted.as_deref().is_none_or(|asked| asked == root)
+    })
+}
+
 /// The last known size of `path` in bytes. Starts a background scan when no
 /// measurement is fresh; never blocks the caller.
 pub(crate) fn of(path: &Path) -> Option<u64> {
+    if let Ok(mut wanted) = wanted().lock() {
+        *wanted = Some(path.to_owned());
+    }
     let now = Instant::now();
     let mut cache = sizes().lock().ok()?;
     let entry = cache.entry(path.to_owned()).or_default();
@@ -54,13 +71,16 @@ pub(crate) fn of(path: &Path) -> Option<u64> {
     let spawned = std::thread::Builder::new()
         .name("sheprd-project-size".into())
         .spawn(move || {
-            let bytes = scan(&scanned);
+            let bytes = scan_until(&scanned, || still_wanted(&scanned));
             if let Ok(mut cache) = sizes().lock()
                 && let Some(entry) = cache.get_mut(&scanned)
             {
-                entry.bytes = bytes;
-                entry.checked = Some(Instant::now());
                 entry.scanning = false;
+                // A scan the UI no longer needs keeps the older answer.
+                if still_wanted(&scanned) {
+                    entry.bytes = bytes;
+                    entry.checked = Some(Instant::now());
+                }
             }
             SCAN_ACTIVE.store(false, Ordering::Release);
         })
@@ -74,7 +94,14 @@ pub(crate) fn of(path: &Path) -> Option<u64> {
 
 /// Every regular file under `root`, without following symlinks. Unreadable
 /// entries are skipped rather than failing the whole measurement.
+#[cfg(test)]
 fn scan(root: &Path) -> Option<u64> {
+    scan_until(root, || true)
+}
+
+/// `scan`, stopping as soon as `keep_going` says the answer is no longer
+/// needed. A stopped scan has no size, so it never passes for a measured one.
+fn scan_until(root: &Path, keep_going: impl Fn() -> bool) -> Option<u64> {
     let meta = fs::symlink_metadata(root).ok()?;
     if !meta.is_dir() {
         return None;
@@ -82,6 +109,9 @@ fn scan(root: &Path) -> Option<u64> {
     let mut total = 0u64;
     let mut pending = vec![root.to_owned()];
     while let Some(dir) = pending.pop() {
+        if !keep_going() {
+            return None;
+        }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
@@ -123,6 +153,14 @@ mod tests {
     fn a_missing_root_has_no_size() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         assert_eq!(scan(&root.path().join("absent")), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_superseded_scan_stops_before_walking_the_checkout() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join("a"), b"12345")?;
+        assert_eq!(scan_until(root.path(), || false), None);
         Ok(())
     }
 }

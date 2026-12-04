@@ -17,7 +17,10 @@ struct ChatScreen: View {
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
     @State private var dismissedQuestion: PermissionId?
+    @State private var nearby = OpenNearbyModel()
+    @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
 
@@ -34,6 +37,16 @@ struct ChatScreen: View {
 
     private var workspace: Home.Workspace? {
         item?.workspace ?? terminal?.workspace
+    }
+
+    /// The computer the chat runs on.
+    private var computer: Computer? {
+        item?.computer ?? terminal?.computer
+    }
+
+    /// The phone's stay near the chat's computer (presence); `nil` away.
+    private var nearbyVisit: Int? {
+        computer.flatMap { model.nearbyVisit($0) }
     }
 
     /// The chat's name as the computer last sent it, so a rename shows at
@@ -86,7 +99,8 @@ struct ChatScreen: View {
                     subtitle: subtitle,
                     canOpenSession: terminal == nil,
                     openSession: { showingSession = true },
-                    filter: $filter
+                    filter: $filter,
+                    nearby: nearby
                 )
             } else if let problem = store?.problem {
                 ContentUnavailableView {
@@ -126,6 +140,11 @@ struct ChatScreen: View {
             // the ribbon right under the bar.
             ToolbarItem(placement: .principal) {
                 EmptyView()
+            }
+            if let computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    OpenNearbyButton(key: key, computer: computer, nearby: nearby)
+                }
             }
             if let route = terminal?.terminalRoute {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -171,6 +190,27 @@ struct ChatScreen: View {
                     .environment(model)
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
+            }
+        }
+        .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
+        // Out of sight, or behind the lock, the chat is not being read:
+        // nothing opens until the person is back.
+        .onChange(of: LockState.shared.hidesNames) {
+            if LockState.shared.hidesNames {
+                nearby.stop()
+            } else if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            } else {
+                nearby.stop()
             }
         }
         .onChange(of: store?.pushedQuestionGeneration) { _, _ in
@@ -220,6 +260,7 @@ struct ChatScreen: View {
         }
         .onDisappear {
             if let store { model.fleet.closeChat(store) }
+            nearby.stop()
         }
     }
 
@@ -309,6 +350,7 @@ private struct ChatDocument: View {
     let canOpenSession: Bool
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
+    let nearby: OpenNearbyModel
     @State private var problem: String?
     @State private var position = ScrollPosition(edge: .bottom)
     /// Scrolled away from the latest, so the jump back shows.
@@ -336,7 +378,6 @@ private struct ChatDocument: View {
     var body: some View {
         let snapshot = store.rowCache.snapshot(entries: transcript.entries, shownTurns: shownTurns, filter: filter)
         let turns = snapshot.turns
-        let promptCount = snapshot.promptCount
         let latestTurnId = snapshot.latestTurnId
         let rows = snapshot.rows
         let tools: [Tool] = (turns.last ?? []).compactMap { entry in
@@ -367,32 +408,8 @@ private struct ChatDocument: View {
                     ForEach(rows) { row in
                         rowView(row, allTurns: turns)
                     }
-                    if !transcript.queued.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Queued").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            ForEach(transcript.queued, id: \.id) { queued in
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Image(systemName: queued.steered ? "arrow.turn.down.right" : queued.held ? "pause.circle" : "clock").foregroundStyle(.secondary)
-                                        .accessibilityLabel(queued.steered ? "Steering" : queued.held ? "Held" : "Queued")
-                                    Text(queued.text).font(.subheadline).lineLimit(3)
-                                    if !queued.attachments.isEmpty {
-                                        Label("\(queued.attachments.count)", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    // A steered prompt is already with the agent.
-                                    if !queued.steered {
-                                        Button { sendNow(queued) } label: { Image(systemName: "arrow.up.circle.fill").foregroundStyle(.tint) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Send now")
-                                        Button { unqueue(queued) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Remove from the queue")
-                                    }
-                                }
-                                .padding(10)
-                                .background(.fill.quinary, in: .rect(cornerRadius: 12))
-                            }
-                        }
+                    ForEach(transcript.queued, id: \.id) { queued in
+                        QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) })
                     }
                     ForEach(store.outgoing) { outgoing in
                         OutgoingRow(outgoing: outgoing, computer: computerName, agent: transcript.agent)
@@ -503,14 +520,7 @@ private struct ChatDocument: View {
                     title: LockState.shared.hidesNames ? "Sheprd" : name,
                     subtitle: subtitle,
                     canOpenSession: canOpenSession,
-                    promptsOnly: filter.promptsOnly,
-                    promptCount: promptCount,
-                    openSession: openSession,
-                    clearFilter: {
-                        withAnimation(.snappy(duration: 0.34)) {
-                            filter.clear()
-                        }
-                    }
+                    openSession: openSession
                 )
                 if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
                     PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
@@ -543,6 +553,7 @@ private struct ChatDocument: View {
                 if let terminal {
                     PromptCard(key: key, agent: transcript.agent, waiting: terminal.needsYou, terminal: terminal.terminalRoute)
                 }
+                OpenNearbyCapsule(key: key, nearby: nearby, width: Self.readableWidth)
                 if transcript.status == .working {
                     RunningCapsule(transcript: transcript, tools: tools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -667,16 +678,13 @@ private struct ActiveToolbarGlass: ViewModifier {
 }
 
 /// Full-width Liquid Glass ribbon directly under the navigation bar: gives the
-/// chat title and model line room to breathe, and merges the active prompts
-/// filter chip inline so filtering adds no third bar.
+/// chat title and model line room to breathe. The prompts filter shows only
+/// as the selected toolbar button, so filtering adds nothing here.
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
     let canOpenSession: Bool
-    let promptsOnly: Bool
-    let promptCount: Int
     let openSession: () -> Void
-    let clearFilter: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -697,23 +705,6 @@ private struct ChatTitleRibbon: View {
             .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
-
-            if promptsOnly {
-                Button(action: clearFilter) {
-                    HStack(spacing: 4) {
-                        Text("\(promptCount) prompt\(promptCount == 1 ? "" : "s")")
-                        Image(systemName: "xmark").font(.caption2.weight(.bold))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.tint, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Showing \(promptCount) prompt\(promptCount == 1 ? "" : "s"). Show all messages")
-            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

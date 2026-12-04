@@ -30,6 +30,7 @@ mod relay;
 mod render;
 mod shared_files;
 mod shortcuts;
+mod show;
 mod stream;
 mod tags;
 mod terminal;
@@ -46,7 +47,7 @@ pub(crate) use indicators::{Indicators, Look};
 pub(crate) use log::report_limit;
 pub(crate) use origins::Origins;
 pub(crate) use pace::Typed;
-pub(crate) use render::now_ms;
+pub(crate) use render::{Folders, now_ms};
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;
 pub(crate) use tags::Tags;
@@ -287,6 +288,7 @@ pub(crate) fn router(state: Shared) -> Router {
             post(crate::native::summarize),
         )
         .route("/api/v2/chat/{pane}/title", post(crate::native::title))
+        .route("/api/v2/chat/{pane}/show", post(show::show))
         .route("/api/v2/fleet", get(fleet::status))
         .route(
             "/api/v2/fleet/join",

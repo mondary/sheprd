@@ -243,6 +243,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-disk-space",
+        "settings-sidebar-disk-space",
+        "settings-sidebar-disk-space-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-load",
         "settings-sidebar-load",
         "settings-sidebar-load-description",
@@ -279,25 +285,25 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
-        "project-size-green",
+        "sidebar-project-size-green",
         "settings-sidebar-size-green-label",
         "settings-sidebar-size-green-description",
     ),
     entry(
         Section::Sidebar,
-        "project-size-yellow",
+        "sidebar-project-size-yellow",
         "settings-sidebar-size-yellow-label",
         "settings-sidebar-size-yellow-description",
     ),
     entry(
         Section::Sidebar,
-        "project-size-orange",
+        "sidebar-project-size-orange",
         "settings-sidebar-size-orange-label",
         "settings-sidebar-size-orange-description",
     ),
     entry(
         Section::Sidebar,
-        "project-size-red",
+        "sidebar-project-size-red",
         "settings-sidebar-size-red-label",
         "settings-sidebar-size-red-description",
     ),
@@ -306,6 +312,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
         "settings-indicators-edge-rail-description",
+    ),
+    entry(
+        Section::Indicators,
+        "indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled-description",
     ),
     entry(
         Section::Indicators,
@@ -371,6 +383,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-disk",
+        "settings-status-disk",
+        "settings-status-disk-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-network-quality",
         "settings-status-network-quality",
         "settings-status-network-quality-description",
@@ -380,6 +398,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch-description",
     ),
     entry(
         Section::StatusBar,
