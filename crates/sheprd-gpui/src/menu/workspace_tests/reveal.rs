@@ -16,6 +16,13 @@ fn a_local_workspace_menu_reveals_its_folder(cx: &mut gpui::TestAppContext) {
                     .iter()
                     .any(|(action, _)| *action == WorkspaceMenuAction::RevealInFileManager)
             );
+            view.menu.target.as_mut().unwrap().cwd.clear();
+            assert!(
+                !view
+                    .workspace_items()
+                    .iter()
+                    .any(|(action, _)| *action == WorkspaceMenuAction::RevealInFileManager)
+            );
         })
     });
 }
