@@ -153,6 +153,16 @@ struct Mockup: View {
         case ("prwhere", "B"): PRWhereSheet(state: state)
         case ("prwhere", "C"): PRWhereChips(state: state)
         case ("prwhere", "D"): PRWhereBar(state: state)
+        case ("queue", "Now"): QueueNow(state: state)
+        case ("queue", "A"): QueueActionBar(state: state)
+        case ("queue", "B"): QueueTray(state: state)
+        case ("queue", "C"): QueueBubble(state: state)
+        case ("queue", "D"): QueueHeader(state: state)
+        case ("nearby", "Now"): OpenNearbyNow()
+        case ("nearby", "A"): OpenNearbyButton(state: state)
+        case ("nearby", "B"): OpenNearbyCapsule(state: state)
+        case ("nearby", "C"): OpenNearbySheet(state: state)
+        case ("nearby", "D"): OpenNearbyFollow(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }

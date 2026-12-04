@@ -16,12 +16,13 @@ usual behavior.
 On Windows, Moonframe needs `HOME` or the XDG variables to persist its files
 and window placement across launches.
 
-The two windows keep their state apart. The classic window's settings, log,
-and saved tabs stay under `herdr` as before; Moonframe keeps its own under
-the name `sheprd`: `~/.config/sheprd` (your copies of the layout's files),
-`~/.cache/sheprd` (the layout written out to run), and `~/.local/state/sheprd`
-(where the window was, and each mod's state). Both read the same settings
-file and talk to the same daemon.
+The two windows keep their window state apart while sharing Sheprd's settings
+in `~/.config/sheprd` (migrated automatically from `~/.config/herdr`). The
+classic window's log and saved tabs stay under `herdr`; Moonframe keeps its
+copies of the layout's files in `~/.config/sheprd`, `~/.cache/sheprd` (the
+layout written out to run), and `~/.local/state/sheprd` (where the window was,
+and each mod's state). Both read the same settings file and talk to the same
+daemon.
 
 ## Builds
 
@@ -93,10 +94,14 @@ workspace or an unknown status clears it. This is native
 (`crates/sheprd-gpui/src/window/edge_light.rs`), not a Luau mod: it follows
 both sides of each macOS window corner and uses square corners in fullscreen.
 
-**Settings > Indicators > Edge Lighting** chooses **Auto (status)**, a
-preset, or a custom `#RRGGBB` color; the stroke width (1–12 logical pixels)
-and trail length (5–50% of the perimeter). The same values are available as
-`[edge_light] color`, `width` and `trail` in `config-gpui.toml`.
+**Settings > Indicators > Edge Lighting** offers **Show Edge Lighting** to
+switch the perimeter light off entirely. **Auto (status)**, a preset, or a
+custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
+and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
+agent interaction cues too. The same values are available as
+`[edge_light] enabled`, `color`, `width` and `trail` in `config-gpui.toml`.
+It does not follow Reduce Motion: the explicit switch is the only thing that
+stops it.
 
 ## Changing it
 

@@ -70,6 +70,7 @@ mod devices_overview;
 mod dialog_input;
 mod direction;
 mod dispatch;
+mod dropdown;
 mod editor;
 pub mod embed;
 mod endpoint;
@@ -138,6 +139,7 @@ mod preferences;
 mod presentation;
 mod processes;
 mod progress;
+mod project_activity;
 mod pull_request;
 mod px0;
 mod relay_sharing;
@@ -253,7 +255,7 @@ use sheprd_remote::sprites;
 pub(crate) use {
     actions::{
         CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, ShowAll,
-        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, ZoomWindow, bind_keys,
+        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow, bind_keys,
     },
     app::open_additional_window,
     constants::{APP_VERSION, RELEASE_BUILD, TAB_HEIGHT, TAB_WIDTH, WINDOW_TITLE},

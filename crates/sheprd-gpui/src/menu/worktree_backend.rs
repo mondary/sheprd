@@ -26,9 +26,17 @@ impl SheprdWindow {
                 .as_ref()
                 .is_some_and(|t| t.keeper == Keeper::App),
         };
-        if !keeps {
+        if keeps {
+            self.kept_worktree_backend()
+        } else {
             Backend::HERDR
-        } else if self.config.terminal_backend == TerminalBackend::Tmux {
+        }
+    }
+
+    /// The backend a new checkout of a workspace the app keeps gets when
+    /// none is chosen: the terminal backend the settings name.
+    pub(in crate::menu) fn kept_worktree_backend(&self) -> Backend {
+        if self.config.terminal_backend == TerminalBackend::Tmux {
             Backend::TMUX
         } else {
             Backend::CORE
@@ -49,7 +57,11 @@ impl SheprdWindow {
             .gap(px(4.))
             .role(Role::RadioGroup)
             .aria_label(fl!("workspace-dialog-backend"));
-        for choice in [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3] {
+        // A build without tmux cannot run it, so it does not offer it.
+        let choices = [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3]
+            .into_iter()
+            .filter(|choice| *choice != Backend::TMUX || cfg!(feature = "tmux"));
+        for choice in choices {
             let label = match choice {
                 Backend::HERDR => fl!("settings-tabs-backend-herdr"),
                 Backend::CORE => fl!("settings-tabs-backend-core"),
@@ -57,9 +69,7 @@ impl SheprdWindow {
                 Backend::T3 => fl!("workspace-dialog-backend-t3"),
             };
             let on = selected == choice;
-            let enabled = !busy
-                && (choice != Backend::TMUX || cfg!(feature = "tmux"))
-                && (choice != Backend::T3 || self.config.features.acp_chats);
+            let enabled = !busy && (choice != Backend::T3 || self.config.features.acp_chats);
             row = row.child(
                 crate::accessibility::disabled(
                     div()

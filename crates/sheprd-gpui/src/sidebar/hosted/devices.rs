@@ -19,7 +19,9 @@ use crate::{
 };
 use gpui::App;
 use serde_json::{Value, json};
-use sheprd_session::{Keeper, Session, Workspace};
+use sheprd_session::{Keeper, Workspace};
+#[cfg(feature = "moonframe")]
+use std::path::Path;
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -76,7 +78,7 @@ impl SheprdWindow {
                     snapshot,
                 )
                     .hash(hasher);
-                live.status.is_connected().hash(hasher);
+                self.endpoint_online(index).hash(hasher);
             });
             for key in &endpoint.collapsed_repos {
                 mix(&|hasher| (index, key).hash(hasher));
@@ -105,21 +107,24 @@ impl SheprdWindow {
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
-                let live = if selected { &self.live } else { &endpoint.live };
                 let host = crate::usage::Host::load_of(&endpoint.connection.target);
-                // As the classic row: CPU and memory, and the GPU's line when
-                // the sidebar shows it. `sidebar_load` chooses shares beside
-                // the name, or lines under it with their graphs.
+                // As the classic row: CPU and memory, the GPU's line, and
+                // disk space when the sidebar shows them. `sidebar_load`
+                // chooses shares beside the name, or lines under it with
+                // their graphs and meters.
                 let detail = self.config.sidebar_load;
-                let (load, gpu) = (
+                let (load, gpu, disk) = (
                     self.config.show_system_load.then_some(detail),
                     self.config.show_sidebar_gpu_load.then_some(detail),
+                    self.config.show_sidebar_disk_space.then_some(detail),
                 );
                 let load = host
                     .as_ref()
-                    .filter(|_| load.is_some() || gpu.is_some())
+                    .filter(|_| load.is_some() || gpu.is_some() || disk.is_some())
                     .and_then(|host| self.system_load.get(host))
-                    .map(|reading| crate::system_load::host_load(reading, &self.theme, load, gpu));
+                    .map(|reading| {
+                        crate::system_load::host_load(reading, &self.theme, load, gpu, disk)
+                    });
                 let folded = multi && endpoint.collapsed;
                 let sessions = self.sidebar_sessions(index, cx);
                 let rows = if folded {
@@ -140,7 +145,7 @@ impl SheprdWindow {
                     "wash": mark.wash.map(|wash| format!("#{:06x}{:02x}", wash.color, wash.alpha)),
                     "opacity": mark.opacity(),
                     "collapsed": folded,
-                    "connected": live.status.is_connected(),
+                    "connected": self.endpoint_online(index),
                     "enabled": endpoint.enabled,
                     "id": endpoint.id,
                     "label": endpoint.label,
@@ -167,27 +172,33 @@ impl SheprdWindow {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
         let silenced = self.silenced(endpoint, cx);
         let kept_front = self.kept_in_front();
-        let mut number = 0;
         let mut rows = Vec::new();
-        let sharing = HostSharing::of(&sessions);
-        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
-            let front = Sessions::front_of(keeper, session, kept_front);
-            for (row, child) in workspace_entries(&session.workspaces) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index: self.selected_endpoint,
-                    endpoint,
-                    group: None,
-                    collapsed: &none,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: workspace.status,
-                    shared: SharedMark::of(&sharing, session_no, row),
-                };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
-            }
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(
+            self.selected_endpoint,
+            endpoint,
+            true,
+            &session,
+            kept_front,
+            cx,
+        );
+        for (number, (row, child)) in (1..).zip(workspace_entries(&session.workspaces)) {
+            let workspace = &session.workspaces[row];
+            let front = Sessions::front_of(workspace.keeper, &session, kept_front);
+            let place = Place {
+                index: self.selected_endpoint,
+                endpoint,
+                group: None,
+                collapsed: &none,
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: workspace.status,
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
         }
         rows
     }
@@ -230,53 +241,60 @@ impl SheprdWindow {
         let silenced = self.silenced(endpoint, cx);
         let selected = index == self.selected_endpoint;
         let kept_front = self.kept_in_front();
-        let mut number = 0;
         let mut rows = Vec::new();
-        let sharing = HostSharing::of(sessions);
-        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(index, endpoint, selected, &session, kept_front, cx);
+        let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        let entries = visible_workspace_entries(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        for (number, (row, child, group)) in (1..).zip(entries) {
+            let workspace = &session.workspaces[row];
             let front = selected
-                .then(|| Sessions::front_of(keeper, session, kept_front))
+                .then(|| Sessions::front_of(workspace.keeper, &session, kept_front))
                 .flatten();
-            let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
-                &session.workspaces,
+            let place = Place {
+                index,
+                endpoint,
+                group,
                 collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            );
-            for (row, child, group) in visible_workspace_entries(
-                &session.workspaces,
-                collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            ) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index,
-                    endpoint,
-                    group,
-                    collapsed,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: if self.config.usage.inline {
-                        displayed_workspace_status(
-                            &session.workspaces,
-                            workspace,
-                            collapsed,
-                            &folder_statuses,
-                        )
-                    } else {
-                        workspace.status
-                    },
-                    shared: SharedMark::of(&sharing, session_no, row),
-                };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
-            }
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: if self.config.usage.inline {
+                    displayed_workspace_status(
+                        &session.workspaces,
+                        workspace,
+                        collapsed,
+                        &folder_statuses,
+                    )
+                } else {
+                    workspace.status
+                },
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
         }
         rows
     }
 
     /// One row: what the window's row shows, its device, and its fold.
-    fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+    fn hosted_row(
+        &self,
+        workspace: &Workspace,
+        child: bool,
+        place: &Place<'_>,
+        activity: &crate::project_activity::DeviceActivity<'_>,
+        cx: &App,
+    ) -> Value {
         let origin = self
             .workspace_origin(place.index, workspace, cx)
             .map(|origin| {
@@ -288,6 +306,9 @@ impl SheprdWindow {
             });
         let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
         let retained = closed.is_some();
+        // A session left alone for a week, with nothing running in it, recedes
+        // in the sidebar; the user still sees it is there.
+        let dormant = activity.dormant(workspace, retained, place.focused, place.status);
         let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
@@ -334,7 +355,7 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let (membership, session) = (
             group.and_then(|g| g.group_of(project_key?)),
-            group.and_then(|g| g.workspace_group(std::path::Path::new(&workspace.cwd))),
+            group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd))),
         );
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
@@ -353,6 +374,7 @@ impl SheprdWindow {
             "collapsed": collapsed,
             "fold_glyph": place.group.as_ref().map(|_| Fold::glyph(collapsed)),
             "dirty": badge.as_ref().is_some_and(|badge| badge.dirty),
+            "dormant": dormant,
             "endpoint": place.endpoint.id,
             "focused": place.focused,
             "group": place.group,
@@ -388,13 +410,10 @@ impl SheprdWindow {
 /// window's own search reads them.
 fn search_rows(endpoint: &Endpoint, sessions: &Sessions, cx: &App) -> Vec<Value> {
     let notes = crate::worktree_notes::Notes::of(cx);
-    sessions
-        .each()
-        .flat_map(|session: &Session| {
-            workspace_entries(&session.workspaces)
-                .into_iter()
-                .map(move |(row, child)| (&session.workspaces[row], child))
-        })
+    let session = sessions.merged();
+    workspace_entries(&session.workspaces)
+        .into_iter()
+        .map(|(row, child)| (&session.workspaces[row], child))
         .map(|(workspace, child)| {
             json!({
                 "agent_status": status_name(workspace.status),

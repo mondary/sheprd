@@ -88,6 +88,11 @@ impl Localize for Error {
             Self::HostCannotTake => fl!("error-orchestrator-host-cannot-take"),
             Self::Teleport(error) => fl!("error-orchestrator-teleport", error = error.localize()),
             Self::PullRequestChanged => fl!("error-orchestrator-pull-request-changed"),
+            Self::ChatElsewhere => fl!("error-orchestrator-chat-elsewhere"),
+            Self::ChatBrief(error) => {
+                fl!("error-orchestrator-chat-brief", error = error.to_string())
+            }
+            Self::ChatLine => fl!("error-orchestrator-chat-line"),
             Self::ModelRefused {
                 agent,
                 model: Some(model),
@@ -146,6 +151,7 @@ fn step(operation: &str) -> &'static str {
         "Resolving the Beads folder" => "resolve-beads-folder", // i18n: data
         "Sending the message" => "send-message", // i18n: data
         "Sending the prompt" => "send-prompt", // i18n: data
+        "Starting Dolt" => "start-dolt",     // i18n: data
         "Starting the agent" => "start-agent", // i18n: data
         "Stopping the agent" => "stop-agent", // i18n: data
         // keep-sorted end

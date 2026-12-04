@@ -195,7 +195,7 @@ impl SheprdWindow {
             if multi {
                 let select_id = endpoint_id.clone();
                 let menu_id = endpoint_id.clone();
-                let connected = endpoint.live.status.is_connected();
+                let connected = self.endpoint_online(endpoint_index);
                 let text = if endpoint.collapsed {
                     fl!("sidebar-rail-collapsed", host = endpoint.label.as_str())
                 } else {
@@ -271,28 +271,29 @@ impl SheprdWindow {
             };
             let host = multi.then_some(endpoint.label.as_str());
             let kept_front = self.kept_in_front();
-            // Herdr 1 numbers its workspaces in its own order; those the app
-            // keeps for Herdr 2 count on after them.
-            let rows: Vec<(&sheprd_session::Workspace, bool, bool)> = sessions
-                .keyed()
-                .flat_map(|(keeper, session)| {
-                    let front = selected
-                        .then(|| {
-                            crate::session_model::Sessions::front_of(keeper, session, kept_front)
-                        })
-                        .flatten();
-                    visible_workspace_entries(
-                        &session.workspaces,
-                        collapsed_repos,
-                        &self.config.sidebar_style.workspace_groups,
-                    )
-                    .into_iter()
-                    .map(move |(index, indented, _)| {
-                        let workspace = &session.workspaces[index];
-                        (workspace, indented, front == Some(workspace.id.as_str()))
+            // Numbered in the Spaces list's order, which lays out the
+            // workspaces of both keepers as one list.
+            let session = sessions.merged();
+            let rows: Vec<(&sheprd_session::Workspace, bool, bool)> = visible_workspace_entries(
+                &session.workspaces,
+                collapsed_repos,
+                &self.config.sidebar_style.workspace_groups,
+            )
+            .into_iter()
+            .map(|(index, indented, _)| {
+                let workspace = &session.workspaces[index];
+                let front = selected
+                    .then(|| {
+                        crate::session_model::Sessions::front_of(
+                            workspace.keeper,
+                            &session,
+                            kept_front,
+                        )
                     })
-                })
-                .collect();
+                    .flatten();
+                (workspace, indented, front == Some(workspace.id.as_str()))
+            })
+            .collect();
             for (position, (workspace, indented, focused)) in rows.into_iter().enumerate() {
                 let id = workspace.id.clone();
                 let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
