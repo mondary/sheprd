@@ -38,12 +38,25 @@ pub(super) fn serve(
         ));
         return;
     }
+    if let WorkOp::KeptCreate {
+        branch,
+        backend,
+        base,
+        yes: true,
+    } = op
+    {
+        let dialog = worktrees::Dialog::Create(branch, backend, base);
+        worktrees::create_now(caller, dialog, incoming, watches, cx);
+        return;
+    }
     if let WorkOp::CloseFinishedTabs { ids, dry_run } = op {
         super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
         return;
     }
     let response = match op {
-        WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
+        WorkOp::Tabs {}
+        | WorkOp::CloseFinishedTabs { .. }
+        | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
                 Ok(found) => found,
@@ -79,17 +92,20 @@ pub(super) fn serve(
             )
         }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
-        WorkOp::KeptCreate { branch, backend } => {
-            in_free_window(&caller, cx, |view, window, cx| {
-                worktrees::dialog(
-                    view,
-                    &caller,
-                    worktrees::Dialog::Create(branch, backend),
-                    window,
-                    cx,
-                )
-            })
-        }
+        WorkOp::KeptCreate {
+            branch,
+            backend,
+            base,
+            yes: false,
+        } => in_free_window(&caller, cx, |view, window, cx| {
+            worktrees::dialog(
+                view,
+                &caller,
+                worktrees::Dialog::Create(branch, backend, base),
+                window,
+                cx,
+            )
+        }),
         WorkOp::KeptOpen {} => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(view, &caller, worktrees::Dialog::Open, window, cx)
         }),

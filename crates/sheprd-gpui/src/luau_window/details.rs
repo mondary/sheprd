@@ -7,7 +7,6 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -39,11 +38,12 @@ impl Native for Details {
             self.repository.clear();
             self.directory.clear();
         }
-        let value = scope.as_deref().map_or(Value::Null, |root| {
+        let mut value = scope.as_deref().map_or(Value::Null, |root| {
             let mut value = snapshot(root, &self.repository, &self.directory);
             value["sessions"] = self.sessions.read(root);
             value
         });
+        super::budget::fit(&mut value);
         if self.last.as_ref() != Some(&value) {
             host.publish_json(&value);
             self.last = Some(value);
@@ -102,13 +102,16 @@ fn reveal_target(root: &Path, supplied: &str) -> Option<PathBuf> {
 
 fn reveal(path: &Path) {
     #[cfg(target_os = "macos")]
-    let result = Command::new("open").arg("-R").arg(path).spawn();
+    let result = sheprd_client::new_command("open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
     #[cfg(target_os = "windows")]
-    let result = Command::new("explorer.exe")
+    let result = sheprd_client::new_command("explorer.exe")
         .arg(format!("/select,{}", path.display()))
         .spawn();
     #[cfg(target_os = "linux")]
-    let result = Command::new("xdg-open")
+    let result = sheprd_client::new_command("xdg-open")
         .arg(if path.is_dir() {
             path
         } else {

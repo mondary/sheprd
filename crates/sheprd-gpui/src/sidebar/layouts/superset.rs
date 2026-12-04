@@ -11,7 +11,7 @@ use super::{
         line_height,
         row::{
             Elbow, RowIcon, RowKind, RowLift, RowTree, TokenLook, configured_status_style, guide,
-            leading_status, left_behind, removing_dot, token_column,
+            leading_status, removing_dot, token_column, workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -239,6 +239,8 @@ impl RowLayout for Superset {
             fold,
             badge,
             removing,
+            closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -289,6 +291,17 @@ impl RowLayout for Superset {
                 &m,
                 cx,
             )
+        } else if closed {
+            slot(
+                label,
+                div()
+                    .debug_selector(|| "workspace-closed".into())
+                    .child(parts::icon("icons/status-closed.svg", size, theme.muted))
+                    .opacity(0.8),
+                (status, None),
+                &m,
+                cx,
+            )
         } else {
             slot(label, glyph, slot_dot, &m, cx)
         };
@@ -302,11 +315,14 @@ impl RowLayout for Superset {
             line.fill(
                 div()
                     .debug_selector(|| format!("name-{label}"))
-                    .text_color(rgb(if teleported {
-                        left_behind(text_color(state, theme), theme)
-                    } else {
-                        text_color(state, theme)
-                    })),
+                    .text_color(rgb(workspace_name_color(
+                        text_color(state, theme),
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    ))),
                 label,
             )
             // Configured rows show the counts only through `git_status`.
@@ -324,6 +340,8 @@ impl RowLayout for Superset {
                         status,
                         focused: state.selected,
                         teleported,
+                        closed,
+                        dormant,
                     },
                     width,
                     cx,
@@ -371,6 +389,10 @@ impl RowLayout for Superset {
         super::super::row::trunk_below(key, tree, gutter(cx), cx)
     }
 
+    fn child_step(&self, cx: &RowContext<'_>) -> f32 {
+        cx.look.density.card_indent()
+    }
+
     fn agent(&self, agent: AgentRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let theme = cx.theme;
         let m = Metrics::new(cx);
@@ -390,6 +412,8 @@ impl RowLayout for Superset {
                         status: agent.status,
                         focused: state.selected,
                         teleported: false,
+                        closed: false,
+                        dormant: false,
                     },
                     width,
                     cx,

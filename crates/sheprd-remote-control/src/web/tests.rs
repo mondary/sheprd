@@ -29,6 +29,7 @@ pub(crate) mod fleet;
 mod fleet_copy;
 mod github;
 mod handoff;
+mod home_folder;
 mod hosts;
 mod indicators;
 mod layout;
@@ -46,6 +47,7 @@ mod routes;
 mod service_worker;
 mod shared_files;
 mod shortcuts;
+mod show;
 mod stream;
 #[cfg(unix)]
 mod streaming;

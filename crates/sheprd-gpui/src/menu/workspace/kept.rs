@@ -86,7 +86,7 @@ fn changed<T: PartialEq>(old: &Option<T>, new: &Option<T>) -> bool {
 
 impl WorkspaceTarget {
     /// A target for a workspace the app keeps.
-    fn kept(workspace: &sheprd_session::Workspace) -> Self {
+    pub(super) fn kept(workspace: &sheprd_session::Workspace) -> Self {
         Self {
             boot_id: String::new(),
             id: workspace.id.clone(),
@@ -99,7 +99,13 @@ impl WorkspaceTarget {
             close_members: vec![workspace.id.clone()],
             fold_key: None,
             branch: workspace.branch.clone(),
-            base: None,
+            // A linked checkout's new worktree starts from its own branch:
+            // `HEAD` read through the repository, as dispatch to another host
+            // reads it, would be the main checkout's.
+            base: workspace
+                .branch
+                .clone()
+                .filter(|_| workspace.worktree.as_ref().is_some_and(|tree| tree.linked)),
             // Git reads and branches the repository through its folder.
             source: if workspace.cwd.is_empty() {
                 Source::Workspace
@@ -109,6 +115,7 @@ impl WorkspaceTarget {
             keeper: Keeper::App,
             muted: false,
             retained: false,
+            retained_pr: None,
         }
     }
 }
@@ -250,12 +257,16 @@ impl SheprdWindow {
                 self.close_kept_workspace(&id, window, cx);
             }
             WorkspaceAction::NewWorktree => {
+                let form_base = self.form_base();
                 let ask = self
                     .menu
                     .target
                     .as_ref()
                     .ok_or(crate::Error::StaleWorkspace)
-                    .and_then(|target| Ok((target.base_ref()?, text.trim())))
+                    .and_then(|target| {
+                        let base = form_base.map_or_else(|| target.base_ref(), Ok)?;
+                        Ok((base, text.trim()))
+                    })
                     .and_then(|(base, branch)| {
                         crate::worktree::validate_branch(branch)?;
                         Ok(Ask::Create {

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::{Action, Bridge, Data, Feed, Menu, action};
 use async_channel::bounded;
 

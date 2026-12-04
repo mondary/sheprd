@@ -18,6 +18,8 @@ mod git;
 mod git_restack;
 mod github;
 pub(crate) mod gitlab;
+pub(crate) mod lock_inspect;
+mod lock_unlock;
 mod mute;
 mod open_checkout;
 mod open_link;
@@ -31,6 +33,7 @@ mod pr_queue;
 mod sessions;
 mod settings;
 mod shortcut_editor;
+mod space_automations;
 #[cfg(all(feature = "integration-test", target_os = "linux"))]
 pub(crate) use shortcut_editor::verify_native as verify_shortcut_editor;
 mod state;
@@ -40,6 +43,7 @@ mod whats_new;
 mod workspace;
 mod workspace_close;
 pub(crate) mod worktree_backend;
+mod worktree_base;
 mod worktree_note;
 mod worktree_open;
 mod worktree_render;
@@ -75,7 +79,7 @@ pub(crate) use {
     pr::snapshot_workspace_input,
     state::{MenuState, Removal},
     version_mismatch::Notice as VersionNotice,
-    workspace::{KeptDone, remove_kept_checkout_on},
+    workspace::{KeptAnswer, KeptCreated, KeptDone, KeptNotMade, remove_kept_checkout_on},
     worktree_shortcut::WorktreeShortcut,
     worktree_source::WorktreeSource,
 };

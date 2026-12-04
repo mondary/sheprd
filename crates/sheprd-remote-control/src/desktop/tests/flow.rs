@@ -71,6 +71,7 @@ pub(super) async fn other() -> Other {
     });
     let (stop, stopped) = watch::channel(false);
     relays.start(served(dir.path(), &state).0, stopped);
+    relays.listen_without_devices();
     listening(&relays).await;
     let pairing = state
         .auth()
@@ -103,7 +104,7 @@ pub(super) async fn allow(other: &Other) -> String {
             other
                 .state
                 .auth()
-                .answer_with_hosts(&other.pairing, true, &code, &[], true, now_ms())
+                .answer_with_hosts(&other.pairing, true, &code, &[], &[], true, now_ms())
                 .unwrap();
             // As the control socket's approval does.
             if let Some(relay) = &other.state.relay {
@@ -133,6 +134,23 @@ pub(super) fn ssh_key() -> String {
     ]
     .concat();
     format!("ssh-ed25519 {}", STANDARD.encode(bytes))
+}
+
+/// Pairs `here` with `other` over loopback and returns the saved host id.
+#[cfg(unix)]
+pub(super) async fn pair_into(other: &Other, here: &Path) -> String {
+    let keys = Keys::load_or_create(here).unwrap();
+    let opened = exchange_with(other);
+    let ssh_key = ssh_key();
+    let claimant = claim::Claimant {
+        keys: &keys,
+        name: "Laptop",
+        ssh_key: &ssh_key,
+        fleet: None,
+    };
+    let (allowed, _) = tokio::join!(claim::claim(&opened, &claimant, |_| {}), allow(other));
+    let allowed = allowed.unwrap();
+    allowed.record.save(here, &allowed.login.host_keys).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -229,7 +247,7 @@ async fn a_denied_desktop_learns_so_and_gets_no_key_in() {
                 other
                     .state
                     .auth()
-                    .answer_with_hosts(&other.pairing, false, "", &[], true, now_ms())
+                    .answer_with_hosts(&other.pairing, false, "", &[], &[], true, now_ms())
                     .unwrap();
                 return;
             }

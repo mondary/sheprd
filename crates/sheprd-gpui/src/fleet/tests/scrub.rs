@@ -92,6 +92,14 @@ fn agent(dir: &std::path::Path, marker: &std::path::Path) {
 #[cfg(unix)]
 #[test]
 fn the_scrub_runs_the_installed_agent_never_another_on_path() {
+    // An installed Sheprd app carries its own daemon program, which the
+    // scrub script finds even under a temporary home.
+    if std::path::Path::new("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control")
+        .exists()
+    {
+        return;
+    }
+
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let decoy = root.path().join("decoy");
@@ -189,6 +197,14 @@ fn a_daemon_program_reached_twice_is_scrubbed_once() {
 #[cfg(unix)]
 #[test]
 fn a_daemon_program_without_fleet_scrub_is_left_alone() {
+    // An installed Sheprd app carries its own daemon program, which the
+    // scrub script finds even under a temporary home.
+    if std::path::Path::new("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control")
+        .exists()
+    {
+        return;
+    }
+
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let bin = home.join(".local/bin");

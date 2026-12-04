@@ -40,6 +40,8 @@ impl RowLayout for Herdr {
             grouped,
             badge,
             removing,
+            closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -57,6 +59,8 @@ impl RowLayout for Herdr {
             status,
             cx.indicators,
             removing,
+            closed,
+            dormant,
             state,
             tree,
             grouped,
@@ -84,6 +88,8 @@ impl RowLayout for Herdr {
             RowKind::Agent(agent.icon),
             agent.status,
             cx.indicators,
+            false,
+            false,
             false,
             state,
             RowTree::None,

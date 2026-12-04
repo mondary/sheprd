@@ -102,6 +102,18 @@ found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
 
+To see only the agents you use on a host, turn the others off in **Settings >
+Chat > Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
+'["pi"]'`) for this computer and `[chat.host_agents]` for remote hosts. Left
+out, every agent that host's `sheprd-acp` reports installed is offered, and
+Settings > Chat shows the models, thinking levels, and modes each host's
+`sheprd-acp agents --json` cached for it. The list narrows the tab strip's
+launcher, the group menu, the composer's agent menu (the running agent still
+shows there), and the new worktree dialog's chat row for that host; at least
+one agent stays on. A chat started by name, as `sheprd chat new codex` does,
+still starts. The phone's agent menu comes from the chat's own program and is
+not narrowed.
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -444,13 +456,18 @@ composer shows that meter in its header, when the pane is wide enough.
 ## Tool calls
 
 During a turn, the tool activity pane above the composer shows up to five rows.
-**By tool** groups calls by kind and shows the count and latest call in each
-group. A group keeps pending, running, failed and stopped states visible even
+Its header counts the turn's calls and how many are running, waiting, failed,
+and done. By default, **Timeline** shows calls in the order they started; scroll
+up to read earlier calls and click **Latest** to follow new calls again.
+**By tool** groups calls by kind, and commands by the program they
+run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
+tool still shows what it did. Each group shows its count and latest call, and
+a command that starts with `cd DIR &&` shows the folder as a tag before what
+ran there. A group keeps pending, running, failed and stopped states visible even
 when a newer call succeeds. Expand the group to inspect individual calls.
+A running call shows how long it has run.
 Screen readers can expand and collapse both groups and completed-turn summaries.
-**Timeline** shows calls in the order
-they started. Scroll up to read earlier calls and click **Latest** to follow
-new calls again. At the end of the turn, click the tool-call count beneath the
+At the end of the turn, click the tool-call count beneath the
 reply to reopen the pane. Selecting a call opens its original card at its place
 in the conversation. Permission requests stay beside the composer.
 
@@ -654,6 +671,21 @@ computer's and every connected SSH host's that has the program, keeps the
 latest edit, and offers it to the others, so an edit made anywhere reaches all
 of them. A host without the program is skipped.
 
+Automations can run on a chat too. When the chat's host has an approved
+automation whose trigger runs `for_each = "pr"` (see
+[Automations](automations.md)), an automations button shows beside the
+shortcuts button. Its popover names the chat's pull request, switches between
+**This chat's PR** and **All open PRs**, and lists those automations, each
+with **Run**. **This chat's PR** runs the trigger once, for the pull request of
+the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
+PANE`); **All open PRs** runs it as its schedule does. The run then shows in a
+strip over the composer: the automation and where it is, the PR, and a row
+per `pr_check` with a pass, fail or pending mark. **Stop** ends it while it
+goes; once it ends, the strip says whether every check passed or the agent was
+prompted, and × dismisses it. Clicking its title opens the run in the
+Automations section. The automations listed are those of the chat's
+repository: its checkout, or one of the worktrees Herdr makes for it.
+
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
 
@@ -664,7 +696,11 @@ agent takes it, then the message appears in the conversation. If the turn
 ends first, the message goes as a follow-up.
 
 On other agents, **Send now** stops the running turn and sends the selected
-message first. With the agent idle, **Send now** starts a turn.
+message first. For ACP agents that support lifecycle hooks (Antigravity, Gemini
+CLI, Copilot CLI, or Claude via `--acp`), run
+`sheprd-acp steer-install <agent>` once on that host to steer on the next tool
+or invocation step without stopping the running turn. With the agent idle,
+**Send now** starts a turn.
 **Stop** keeps what you typed: queued prompts, and those still marked
 **Steering**, wait marked **Held**, and no later turn sends them on its own.
 Send one now, or withdraw it with ×; a new prompt goes at once meanwhile.

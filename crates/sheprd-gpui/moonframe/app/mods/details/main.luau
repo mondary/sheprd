@@ -277,6 +277,23 @@ local function sessions_pane(focused, data)
 	return ui.column { grow = true, scroll = true, gap = "none", ui.column { shrink = false, gap = "none", table.unpack(rows) } }
 end
 
+-- A workspace on a main checkout another one shares: not a linked worktree,
+-- so both see the same files and branch. The way out is a worktree of its own.
+local function shared_notice(focused)
+	if not focused.shared_checkout then return false end
+	local other = focused.shared_with or "another workspace"
+	local text = if focused.shared_checkout == "contended"
+		then `Agents work here and in {other} at once, in the same folder: their changes and commits can overwrite each other's.`
+		else `This workspace works in the same folder as {other}: both see the same files, index, and branch.`
+	return ui.column {
+		gap = "small",
+		ui.text { "Not a linked worktree", weight = "semibold", tone = if focused.shared_checkout == "contended" then "warning" else nil },
+		ui.text { text, tone = "muted", wrap = true },
+		ui.column { msg = { command = "new_worktree" }, to = "provider:sheprd", list_row(),
+			ui.icon { "folder", size = "small" }, ui.text { "New worktree…", truncate = true } },
+	}
+end
+
 local function local_pane(tab, focused, data, material, theme)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
@@ -356,6 +373,7 @@ return mod {
 				ui.row { grow = true, ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true } },
 				size_pill(focused.project_size, sheprd.project_size),
 			},
+			shared_notice(focused),
 			if state.tab == "sessions"
 				then sessions_pane(focused, app.sheprd_details)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),

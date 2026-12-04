@@ -34,8 +34,8 @@ fn the_stock_mods_mount_classic_controls_and_only_opt_in_to_the_editor() {
         for (name, expected) in [
             ("header", &["header"][..]),
             ("activity", &[activity]),
-            ("worktrees", &["sidebar_title", "worktrees"]),
-            ("actions", &["sidebar_actions"]),
+            ("worktrees", &[]),
+            ("actions", &[]),
             ("agents", &["agents"]),
             ("devices", &["devices"]),
             ("status", &["status"]),

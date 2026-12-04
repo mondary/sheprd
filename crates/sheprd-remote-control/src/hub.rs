@@ -28,7 +28,7 @@ pub(crate) use chat::{Chat, Event, Summary, View};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]
 pub(crate) use core::project_spaces;
-pub(crate) use core::{Keeper, TabRef, arrangeable};
+pub(crate) use core::{Keeper, TabRef, arrangeable, core_tabs, herdr_app_space};
 pub(crate) use launcher::Launcher;
 pub(crate) use layout::{
     Chat as ChatRow, Job, Layout, Terminal, TerminalAgent, TerminalPane, Workspace,
@@ -822,6 +822,19 @@ fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
 /// this computer's own processes cannot read.
 pub(crate) fn in_wsl(id: &str) -> bool {
     sessions::in_wsl(id)
+}
+
+/// The terminal backend that runs `pane`, from the namespace its id is in:
+/// tmux's and Herdr 2's panes are prefixed, Herdr 1's are not.
+pub(crate) fn pane_backend(pane: &str) -> sheprd_backend::TerminalBackend {
+    use sheprd_backend::TerminalBackend;
+    if pane.starts_with("tmux:") {
+        TerminalBackend::Tmux
+    } else if Hub::is_core_pane(pane) {
+        TerminalBackend::Core
+    } else {
+        TerminalBackend::Herdr
+    }
 }
 
 /// A terminal row, for other modules' tests.

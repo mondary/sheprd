@@ -63,6 +63,14 @@ case "$round" in
      ipad="" ;;
   talk) phone="talk-A-0 talk-A-1 talk-A-2 talk-A-3 talk-B-0 talk-B-1 talk-B-2 talk-B-3 talk-C-0 talk-C-1 talk-C-2 talk-C-3 talk-D-0 talk-D-1 talk-D-2 talk-D-3"
      ipad="" ;;
+  prwhere) phone="prwhere-A-0 prwhere-A-1 prwhere-B-0 prwhere-B-1 prwhere-B-2 prwhere-B-4 prwhere-B-3 prwhere-C-0 prwhere-C-1 prwhere-D-0 prwhere-D-1"
+     ipad="" ;;
+  prcheckout) phone="prwhere-B-1 prwhere-B-2 prwhere-B-4 prwhere-B-3"
+     ipad="" ;;
+  queue) phone="queue-Now-0 queue-Now-1 queue-A-0 queue-A-1 queue-B-0 queue-B-1 queue-C-0 queue-C-1 queue-D-0 queue-D-1"
+     ipad="" ;;
+  nearby) phone="nearby-Now-0 nearby-A-0 nearby-A-1 nearby-B-0 nearby-B-1 nearby-C-0 nearby-C-1 nearby-D-0 nearby-D-1"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

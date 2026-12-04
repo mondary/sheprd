@@ -101,6 +101,7 @@ impl SheprdWindow {
         // Starts the thread that reads and saves the marks file.
         let teleport_marks = crate::teleport::Marks::start();
         let sidebar_search = sidebar::SidebarSearch::new(cx);
+        let local_ports_search = crate::local_ports::LocalPortsSearch::new(cx);
         let security_search = crate::security::SecuritySearch::new(cx);
         let surface_signal = cx.new(|_| SurfaceSignal);
         let sidebar_invalidation = Self::invalidate_sidebar(cx);
@@ -242,6 +243,7 @@ impl SheprdWindow {
             git_anchor: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
+            host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,
             hover: None,
@@ -267,6 +269,7 @@ impl SheprdWindow {
             live: LiveState::default(),
             local_error: error,
             local_ports: Default::default(),
+            local_ports_search,
             mark_layer,
             marked: String::new(),
             marked_selection: None,
@@ -301,6 +304,7 @@ impl SheprdWindow {
             prefix_armed: false,
             presentation: Default::default(),
             pressed_terminal_link: None,
+            project_activity: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
             remote_browser: Vec::new(),
@@ -343,6 +347,7 @@ impl SheprdWindow {
             sidebar_visible: true,
             sidebar_width: None,
             sound: Default::default(),
+            space_selection: Default::default(),
             split_cursor: None,
             split_drag: None,
             status_bar_visible,

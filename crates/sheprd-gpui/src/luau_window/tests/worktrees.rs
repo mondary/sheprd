@@ -232,11 +232,8 @@ fn a_focused_session_stays_visible_under_a_filter() {
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let mut strings = Vec::new();
     texts(slot.view().unwrap(), &mut strings);
-    assert!(strings.iter().any(|text| *text == "Macos"), "{strings:?}");
-    assert!(
-        strings.iter().any(|text| *text == "SheprdPK"),
-        "{strings:?}"
-    );
+    assert!(strings.contains(&"Macos"), "{strings:?}");
+    assert!(strings.contains(&"SheprdPK"), "{strings:?}");
 }
 
 #[test]
@@ -284,9 +281,9 @@ fn a_work_today_filter_keeps_only_groups_with_activity() {
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let mut strings = Vec::new();
     texts(slot.view().unwrap(), &mut strings);
-    assert!(strings.iter().any(|text| *text == "Chrome"), "{strings:?}");
-    assert!(strings.iter().any(|text| *text == "Ext A"), "{strings:?}");
-    assert!(!strings.iter().any(|text| *text == "Macos"), "{strings:?}");
+    assert!(strings.contains(&"Chrome"), "{strings:?}");
+    assert!(strings.contains(&"Ext A"), "{strings:?}");
+    assert!(!strings.contains(&"Macos"), "{strings:?}");
 }
 
 #[test]

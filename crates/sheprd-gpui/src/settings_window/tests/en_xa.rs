@@ -43,6 +43,14 @@ fn tabs_data(view: &SettingsWindow, _: &App) -> Vec<String> {
         .collect()
 }
 
+/// Chat: the agents' product names, each above its switch.
+fn chat_data(_: &SettingsWindow, _: &App) -> Vec<String> {
+    sheprd_chat_protocol::Agent::ALL
+        .iter()
+        .map(|agent| agent.display_name().to_owned())
+        .collect()
+}
+
 /// Configuration: the paths of both files.
 fn configuration_data(view: &SettingsWindow, _: &App) -> Vec<String> {
     let shared = view
@@ -51,6 +59,29 @@ fn configuration_data(view: &SettingsWindow, _: &App) -> Vec<String> {
         .map(|shared| shared.path.display().to_string());
     std::iter::once(view.controls.local_path.clone())
         .chain(shared)
+        .collect()
+}
+
+/// Remote control: each relay `[remote] relays` names, Sheprd's by
+/// default, and its line, a message beside the relay's own address.
+fn remote_control_data(view: &SettingsWindow, _: &App) -> Vec<String> {
+    use crate::settings_window::pages::remote_control::{Standing, relay_line};
+    view.config
+        .remote
+        .relays()
+        .iter()
+        .flat_map(|relay| {
+            [
+                Standing::Off,
+                Standing::Standby,
+                Standing::Connecting,
+                Standing::Unreported,
+            ]
+            .iter()
+            .map(|standing| relay_line(relay, standing))
+            .chain(relay.label.name.clone())
+            .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -162,14 +193,14 @@ pages! {
     fonts: Fonts, fonts_page;
     status_bar: StatusBar, none;
     tabs: Tabs, tabs_data;
-    chat: Chat, none;
+    chat: Chat, chat_data;
     code: Code, none;
     notifications: Notifications, none;
     integrations: Integrations, none;
     plugins: Plugins, plugin_preview;
     #[cfg(feature = "cloud")]
     cloud_devices: CloudDevices, cloud_devices_data;
-    remote_control: RemoteControl, none;
+    remote_control: RemoteControl, remote_control_data;
     labs: Labs, none;
     configuration: Configuration, configuration_data;
 }

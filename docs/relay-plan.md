@@ -529,7 +529,8 @@ machines) reaches them through the same relays:
   `{"source", "relays"}`: this computer's host name and its `[remote]
   relays`, whole. It offers at once when the list changes or a machine
   connects, every 10 minutes after, and 2 minutes after a machine did not
-  take it. An empty list is offered once per run, so a relay removed while
+  take it. Pairing a phone with a machine offers them too, right after the
+  machine takes the phone (`remote::links::pair`). An empty list is offered once per run, so a relay removed while
   Sheprd was closed is withdrawn too.
 - The machine's daemon keeps each source's list in
   `STATE_DIR/relay/shared.json` (0600; 16 sources, 16 relays each), the
@@ -853,6 +854,15 @@ last uses its own domain.
 - `sheprd remote status --json` reports each relay: listening with its
   round trip (`rtt_ms`), or the last error; Settings shows the round trip
   beside each relay, so a user can see which is nearest.
+- **Asked when pairing, idle until needed:** while `[remote] relays` is
+  unset, the pairing dialog asks whether to enable Sheprd's public relays
+  and saves the answer (`docs/public-relays-plan.md`). The daemon keeps
+  every configured or shared relay standing by (`standby`) and connects
+  only while a paired
+  device or fleet computer gave its relay keys or a pairing dial is open,
+  checking again when keys, revocations, or the pairing dial change.
+  Desktop claims retry an `offline` pairing dial for 5 seconds, which
+  covers the listener connecting once the dial opens.
 - **Built (first cut):** `[remote] relays` lists private relays; the daemon
   listens on each over QUIC (no WebSocket fallback yet), reading the pin
   from `/v1/info`. Paired phones learn the route, relays, and tunnel
@@ -936,9 +946,11 @@ sequenceDiagram
   relay's limit per dial key. A computer whose link gave up and that has
   no relay record is reached through another one that is online
   (`RelayCarrier`): the one that paired it first, else any, each asked again
-  at most every 30 minutes, and none for a day once the computer keeps the
-  keys with no relay or no computer online connects to it. The relays it
-  answers with become its record.
+  at most every 30 minutes, and none for a day once no computer online
+  connects to it. A computer that keeps the keys with no relay is asked
+  again after 10 minutes (`HostRelayPlan.unlisted`), through any computer,
+  since the one that paired it shares its relays with it as soon as it
+  lists one. The relays it answers with become its record.
   Still to come: QUIC on iOS, a relay label in
   the app, pairing over a relay, and the relay for intents, notification
   actions, and the share extension, which still go direct.
@@ -1124,8 +1136,15 @@ that `IdentityFile` with `IdentitiesOnly`, the machine's own known hosts
 file (`UserKnownHostsFile=…/known_hosts.d/%h`, OpenSSH 8.4 or later), and
 `StrictHostKeyChecking=yes`, ahead of the user's own options.
 `.invalid` never resolves, so nothing else can reach it. `relay-connect`
-dials B's route with A's dial key on the first relay that lets it
-through. B's daemon admits that tunnel key, sees that the device has an
+dials B's route with A's dial key on B's relays: the one that last
+carried a connection first (`desktop/paths/ID`, 0600), then each next one
+1.5 s after the one before or as soon as one fails, and the first tunnel
+through its handshake wins. A relay that routes the dial but never
+completes it, such as one answering `Busy` because A's dial key holds all
+the sessions a public relay allows it, so costs a head start rather than
+the whole 10 s attempt. The tunnel must open within 12 s, and `ssh` gets
+`ConnectTimeout=15` for these machines (`relay_host::CONNECT_TIMEOUT`),
+leaving the banner time to cross. B's daemon admits that tunnel key, sees that the device has an
 SSH key, splices the session to its SSH server instead of serving the
 API, and marks the device seen.
 

@@ -5,20 +5,21 @@
 //! them: Herdr 1's workspaces, then those the app keeps for herdr-core.
 
 use super::{hex, status_name};
-use crate::sidebar::{cell::Fold, repository};
+use crate::sidebar::{cell::Fold, repository, row::shared_mark::SharedMark};
 use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
     session_model::Sessions,
+    shared_checkout::HostSharing,
     sidebar::workspaces::{
-        displayed_workspace_status, visible_workspace_entries, workspace_badge, workspace_entries,
-        workspace_label, workspace_note,
+        displayed_workspace_status, visible_workspace_entries, workspace_badge_with_saved_pr,
+        workspace_entries, workspace_label, workspace_note,
     },
     window::SheprdWindow,
 };
 use gpui::App;
 use serde_json::{Value, json};
-use sheprd_session::{Keeper, Session, Workspace};
+use sheprd_session::{Keeper, Workspace};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -38,6 +39,8 @@ struct Place<'a> {
     /// The status its dot shows: a folded group's most urgent, when the
     /// config shows statuses inline, as the window's own row does.
     status: sheprd_client::protocol::AgentStatus,
+    /// The main checkout it shares with another workspace, if it does.
+    shared: Option<SharedMark>,
 }
 
 impl SheprdWindow {
@@ -74,7 +77,7 @@ impl SheprdWindow {
                     snapshot,
                 )
                     .hash(hasher);
-                live.status.is_connected().hash(hasher);
+                self.endpoint_online(index).hash(hasher);
             });
             for key in &endpoint.collapsed_repos {
                 mix(&|hasher| (index, key).hash(hasher));
@@ -103,21 +106,24 @@ impl SheprdWindow {
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
-                let live = if selected { &self.live } else { &endpoint.live };
                 let host = crate::usage::Host::load_of(&endpoint.connection.target);
-                // As the classic row: CPU and memory, and the GPU's line when
-                // the sidebar shows it. `sidebar_load` chooses shares beside
-                // the name, or lines under it with their graphs.
+                // As the classic row: CPU and memory, the GPU's line, and
+                // disk space when the sidebar shows them. `sidebar_load`
+                // chooses shares beside the name, or lines under it with
+                // their graphs and meters.
                 let detail = self.config.sidebar_load;
-                let (load, gpu) = (
+                let (load, gpu, disk) = (
                     self.config.show_system_load.then_some(detail),
                     self.config.show_sidebar_gpu_load.then_some(detail),
+                    self.config.show_sidebar_disk_space.then_some(detail),
                 );
                 let load = host
                     .as_ref()
-                    .filter(|_| load.is_some() || gpu.is_some())
+                    .filter(|_| load.is_some() || gpu.is_some() || disk.is_some())
                     .and_then(|host| self.system_load.get(host))
-                    .map(|reading| crate::system_load::host_load(reading, &self.theme, load, gpu));
+                    .map(|reading| {
+                        crate::system_load::host_load(reading, &self.theme, load, gpu, disk)
+                    });
                 let folded = multi && endpoint.collapsed;
                 let sessions = self.sidebar_sessions(index, cx);
                 let rows = if folded {
@@ -141,7 +147,7 @@ impl SheprdWindow {
                     "wash": mark.wash.map(|wash| format!("#{:06x}{:02x}", wash.color, wash.alpha)),
                     "opacity": mark.opacity(),
                     "collapsed": folded,
-                    "connected": live.status.is_connected(),
+                    "connected": self.endpoint_online(index),
                     "enabled": endpoint.enabled,
                     "id": endpoint.id,
                     "label": endpoint.label,
@@ -168,25 +174,33 @@ impl SheprdWindow {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
         let silenced = self.silenced(endpoint, cx);
         let kept_front = self.kept_in_front();
-        let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
-            let front = Sessions::front_of(keeper, session, kept_front);
-            for (row, child) in workspace_entries(&session.workspaces) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index: self.selected_endpoint,
-                    endpoint,
-                    group: None,
-                    collapsed: &none,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: workspace.status,
-                };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
-            }
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(
+            self.selected_endpoint,
+            endpoint,
+            true,
+            &session,
+            kept_front,
+            cx,
+        );
+        for (number, (row, child)) in (1..).zip(workspace_entries(&session.workspaces)) {
+            let workspace = &session.workspaces[row];
+            let front = Sessions::front_of(workspace.keeper, &session, kept_front);
+            let place = Place {
+                index: self.selected_endpoint,
+                endpoint,
+                group: None,
+                collapsed: &none,
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: workspace.status,
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
         }
         rows
     }
@@ -240,60 +254,80 @@ impl SheprdWindow {
                     .push(agent.agent_status);
             }
         }
-        let mut number = 0;
         let mut rows = Vec::new();
-        for (keeper, session) in sessions.keyed() {
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(index, endpoint, selected, &session, kept_front, cx);
+        let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        let entries = visible_workspace_entries(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        for (number, (row, child, group)) in (1..).zip(entries) {
+            let workspace = &session.workspaces[row];
             let front = selected
-                .then(|| Sessions::front_of(keeper, session, kept_front))
+                .then(|| Sessions::front_of(workspace.keeper, &session, kept_front))
                 .flatten();
-            let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
-                &session.workspaces,
+            let place = Place {
+                index,
+                endpoint,
+                group,
                 collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            );
-            for (row, child, group) in visible_workspace_entries(
-                &session.workspaces,
-                collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            ) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index,
-                    endpoint,
-                    group,
-                    collapsed,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: if self.config.usage.inline {
-                        displayed_workspace_status(
-                            &session.workspaces,
-                            workspace,
-                            collapsed,
-                            &folder_statuses,
-                        )
-                    } else {
-                        workspace.status
-                    },
-                };
-                let matches_filter = self.workspace_status_filter.is_empty()
-                    || self.workspace_status_filter.contains(&place.status)
-                    || agent_statuses.get(&workspace.id).is_some_and(|statuses| {
-                        statuses
-                            .iter()
-                            .any(|status| self.workspace_status_filter.contains(status))
-                    });
-                if matches_filter {
-                    rows.push(self.hosted_row(workspace, child, &place, cx));
-                }
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: if self.config.usage.inline {
+                    displayed_workspace_status(
+                        &session.workspaces,
+                        workspace,
+                        collapsed,
+                        &folder_statuses,
+                    )
+                } else {
+                    workspace.status
+                },
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            let matches_filter = self.workspace_status_filter.is_empty()
+                || self.workspace_status_filter.contains(&place.status)
+                || agent_statuses.get(&workspace.id).is_some_and(|statuses| {
+                    statuses
+                        .iter()
+                        .any(|status| self.workspace_status_filter.contains(status))
+                });
+            if matches_filter {
+                rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
             }
         }
         rows
     }
 
     /// One row: what the window's row shows, its device, and its fold.
-    fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+    fn hosted_row(
+        &self,
+        workspace: &Workspace,
+        child: bool,
+        place: &Place<'_>,
+        activity: &crate::project_activity::DeviceActivity<'_>,
+        cx: &App,
+    ) -> Value {
+        let origin = self
+            .workspace_origin(place.index, workspace, cx)
+            .map(|origin| {
+                json!({
+                    "kind": origin.kind.as_str(),
+                    "identifier": origin.identifier,
+                    "title": origin.title,
+                })
+            });
+        let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
+        let retained = closed.is_some();
         let live = if place.index == self.selected_endpoint {
             &self.live
         } else {
@@ -328,16 +362,9 @@ impl SheprdWindow {
                     ) || live.agent_recency.recent(&agent.pane_id, since_midnight))
             })
         });
-        let origin = self
-            .workspace_origin(place.index, workspace, cx)
-            .map(|origin| {
-                json!({
-                    "kind": origin.kind.as_str(),
-                    "identifier": origin.identifier,
-                    "title": origin.title,
-                })
-            });
-        let retained = self.is_closed_project_row(&place.endpoint.id, &workspace.id, cx);
+        // A session left alone for a week, with nothing running in it, recedes
+        // in the sidebar; the user still sees it is there.
+        let dormant = activity.dormant(workspace, retained, place.focused, place.status);
         let local_folder = (place.endpoint.id == crate::endpoint::LOCAL
             && !place.endpoint.connection.target.is_remote()
             && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
@@ -346,38 +373,21 @@ impl SheprdWindow {
         // Only the focused checkout is measured: its size is what the Details
         // pane shows. The scan runs off the UI thread and answers later.
         let project_size = if place.focused {
-            local_folder
-                .as_deref()
-                .and_then(|folder| crate::project_size::of(Path::new(folder)))
+            local_folder.and_then(|folder| crate::project_size::of(Path::new(folder)))
         } else {
             None
         };
-        // A session left alone for a week, with nothing running in it and no
-        // work today, recedes in Spaces; the user still sees it is there.
-        let dormant = {
-            let busy = matches!(
-                place.status,
-                sheprd_client::protocol::AgentStatus::Working
-                    | sheprd_client::protocol::AgentStatus::Blocked,
-            );
-            let touched = local_folder
-                .as_deref()
-                .and_then(|folder| crate::project_activity::touched(Path::new(folder)));
-            crate::project_activity::is_dormant(
-                touched,
-                crate::project_activity::now(),
-                place.focused || busy || recent_activity || worked_today,
-            )
-        };
+        let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
             &place.endpoint.id,
         );
         let pr_view = self.endpoint_pr_view(place.index);
-        let badge = workspace_badge(
+        let badge = workspace_badge_with_saved_pr(
             workspace,
             pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+            saved_pr,
             // Only this computer's checkouts are probed; a remote one with
             // the same repository and branch is another checkout.
             (
@@ -454,13 +464,17 @@ impl SheprdWindow {
             // own badge does.
             "pr_color": pr.map(|pr| hex(pr.color)),
             "retained": retained,
-            "removed": counts.map(|counts| counts.deletions.clone()),
             "recent_activity": recent_activity,
             "worked_today": worked_today,
+            "removed": counts.map(|counts| counts.deletions.clone()),
             "repo": tree.map(|tree| tree.label.clone()),
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),
             "teleported": badge.as_ref().is_some_and(|badge| badge.teleported),
+            // On a main checkout another workspace shares: `checkout`, or
+            // `contended` while agents work in both, with the other's name.
+            "shared_checkout": place.shared.as_ref().map(|shared| shared.sharing.name()),
+            "shared_with": place.shared.as_ref().map(|shared| shared.partner.as_str()),
         })
     }
 }
@@ -470,13 +484,10 @@ impl SheprdWindow {
 /// window's own search reads them.
 fn search_rows(endpoint: &Endpoint, sessions: &Sessions, cx: &App) -> Vec<Value> {
     let notes = crate::worktree_notes::Notes::of(cx);
-    sessions
-        .each()
-        .flat_map(|session: &Session| {
-            workspace_entries(&session.workspaces)
-                .into_iter()
-                .map(move |(row, child)| (&session.workspaces[row], child))
-        })
+    let session = sessions.merged();
+    workspace_entries(&session.workspaces)
+        .into_iter()
+        .map(|(row, child)| (&session.workspaces[row], child))
         .map(|(workspace, child)| {
             json!({
                 "agent_status": status_name(workspace.status),

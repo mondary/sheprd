@@ -93,6 +93,9 @@ pub(crate) struct Launch {
     /// Asked for by the user, so a repository without this script says so.
     /// A setup that follows a creation stays quiet instead.
     pub(crate) requested: bool,
+    /// Whether its tab, and the workspace holding it, come to the front. A
+    /// creation from the command line leaves the person's workspace there.
+    pub(crate) focus: bool,
 }
 
 impl Launch {
@@ -185,6 +188,7 @@ impl SheprdWindow {
         if located {
             self.read_worktree_scripts(cx);
         }
+        cx.notify();
         Ok(())
     }
 
@@ -255,6 +259,7 @@ impl SheprdWindow {
                     config
                 });
                 this.worktree_scripts_read(result, cx);
+                cx.notify();
             })
             .ok();
         })
@@ -352,6 +357,7 @@ impl SheprdWindow {
                 launch::tab_params(&job.launch.workspace, checkout, kind, script),
             )?;
         job.step = Step::Opening(request);
+        cx.notify();
         Ok(())
     }
 
@@ -416,6 +422,7 @@ impl SheprdWindow {
                 if dismissed {
                     // Nothing runs, and an archive removes nothing.
                     self.worktree_script = None;
+                    cx.notify();
                 }
                 return;
             }
@@ -472,6 +479,7 @@ impl SheprdWindow {
         }
         self.worktree_script = None;
         self.navigate_endpoint(&endpoint, NavigationTarget::Tab(&tab), cx);
+        cx.notify();
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.
@@ -500,6 +508,34 @@ impl SheprdWindow {
     /// one script reply slot, so one starts at a time.
     pub(crate) fn script_slot_busy(&self) -> bool {
         self.overview_reopening() || self.script_job_busy()
+    }
+
+    /// What is holding the shared tab-start slot, shown in the status bar
+    /// while the operation is pending.
+    pub(crate) fn script_slot_status(&self) -> Option<String> {
+        if let Some(job) = &self.worktree_script {
+            return Some(match (&job.step, job.launch.kind) {
+                (Step::Locating(_) | Step::Reading, ScriptKind::Setup) => {
+                    fl!("status-bar-checking-worktree-setup")
+                }
+                (Step::Locating(_) | Step::Reading, _) => {
+                    fl!("status-bar-preparing-worktree-script")
+                }
+                (Step::Asking { .. }, _) => fl!("status-bar-worktree-script-approval"),
+                (Step::Opening(_), _) => fl!("status-bar-opening-worktree-script"),
+            });
+        }
+        if self.chat_starting() {
+            return Some(fl!("status-bar-opening-chat-tab"));
+        }
+        if self.overview_reopening() {
+            return Some(fl!("status-bar-reopening-agent-tab"));
+        }
+        #[cfg(feature = "cloud")]
+        if self.cloud_setup.is_some() {
+            return Some(fl!("status-bar-preparing-cloud-setup"));
+        }
+        None
     }
 
     /// Whether a worktree or cloud device script, or a new chat, holds the

@@ -10,8 +10,8 @@ use super::{
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
         line_height,
         row::{
-            Elbow, RowKind, RowTree, TokenLook, guide, left_behind, row_text, token_column,
-            tree_gutter,
+            Elbow, RowKind, RowTree, TokenLook, guide, row_text, token_column, tree_gutter,
+            workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -58,28 +58,39 @@ fn shell(
 fn configured<'a>(
     key: &'a str,
     lines: &'a [Vec<ResolvedToken>],
-    (look, removing): (TokenLook, bool),
+    (look, removing, closed): (TokenLook, bool, bool),
     line: Line<'a>,
     lead: impl FnOnce(Line<'a>) -> Line<'a>,
     cx: &'a RowContext<'a>,
 ) -> Line<'a> {
-    let line = match parts::configured_status(lines, look.status, removing, cx) {
+    let line = match parts::configured_status(lines, look.status, removing, closed, cx) {
         Some(mark) => line.fixed(cx.indicators.width(cx.font), mark),
         None => line,
     };
     lead(line).fill_with(move |width| token_column(key, lines, look, width, cx))
 }
 
-fn name(key: &str, kind: RowKind, state: RowState, teleported: bool, theme: &Theme) -> Div {
+fn name(
+    key: &str,
+    kind: RowKind,
+    state: RowState,
+    teleported: bool,
+    closed: bool,
+    dormant: bool,
+    theme: &Theme,
+) -> Div {
     let (color, weight, _) = row_text(kind, state.selected, theme);
     div()
         .debug_selector(|| format!("name-{key}"))
         .font_weight(weight)
-        .text_color(rgb(if teleported {
-            left_behind(color, theme)
-        } else {
-            color
-        }))
+        .text_color(rgb(workspace_name_color(
+            color,
+            state.selected,
+            teleported,
+            closed,
+            dormant,
+            theme,
+        )))
 }
 
 impl RowLayout for Minimal {
@@ -107,11 +118,19 @@ impl RowLayout for Minimal {
         let line = if row.lines.is_empty() {
             line.fixed(
                 cx.indicators.width(cx.font),
-                parts::status(status, row.removing, cx),
+                parts::status(status, row.removing, row.closed, cx),
             )
             .when_some(worktree, |line, glyph| line.fixed(mark, glyph))
             .fill(
-                name(row.label, RowKind::Workspace, state, teleported, theme),
+                name(
+                    row.label,
+                    RowKind::Workspace,
+                    state,
+                    teleported,
+                    row.closed,
+                    row.dormant,
+                    theme,
+                ),
                 row.label,
             )
         } else {
@@ -124,8 +143,11 @@ impl RowLayout for Minimal {
                         status,
                         focused: state.selected,
                         teleported,
+                        closed: row.closed,
+                        dormant: row.dormant,
                     },
                     row.removing,
+                    row.closed,
                 ),
                 line,
                 |line| match worktree {
@@ -151,15 +173,41 @@ impl RowLayout for Minimal {
             // Kept, not shrunk: the name fills the line, and a long one must
             // ellipsize before the number gives way.
             .when_some(pr, |line, pr| {
-                line.keep(
-                    div()
-                        .debug_selector(|| format!("pr-{}", row.label))
-                        .h(px(line_height(cx.font)))
-                        .text_color(rgb(pr.color)),
-                    pr.label.as_str(),
-                    parts::glyph_at(cx.font, cx.font.size),
-                    0.4,
-                )
+                if row.closed
+                    && let Some(url) = pr.url.clone()
+                {
+                    let glyph = parts::glyph_at(cx.font, cx.font.size);
+                    let width = (super::super::row::visible_chars(&pr.label) as f32 * glyph)
+                        .ceil()
+                        .min(0.4 * (cx.look.content_width(cx.width) - indent));
+                    let id = format!("pr-link-{}-{url}", row.label);
+                    let badge = div().debug_selector(|| format!("pr-{}", row.label)).child(
+                        div()
+                            .id(SharedString::from(id))
+                            .debug_selector(|| format!("pr-link-{}", row.label))
+                            .h(px(line_height(cx.font)))
+                            .text_color(rgb(pr.color))
+                            .truncate()
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                cx.open_url(&url);
+                            })
+                            .child(super::super::label_text(&pr.label)),
+                    );
+                    line.shrink(width, badge)
+                } else {
+                    line.keep(
+                        div()
+                            .debug_selector(|| format!("pr-{}", row.label))
+                            .h(px(line_height(cx.font)))
+                            .text_color(rgb(pr.color)),
+                        pr.label.as_str(),
+                        parts::glyph_at(cx.font, cx.font.size),
+                        0.4,
+                    )
+                }
             })
             .when_some(row.fold, |line, fold| {
                 let width = scaled(cx.font, ARROW_RESERVE) - density.gap();
@@ -210,7 +258,10 @@ impl RowLayout for Minimal {
                         status: agent.status,
                         focused: state.selected,
                         teleported: false,
+                        closed: false,
+                        dormant: false,
                     },
+                    false,
                     false,
                 ),
                 line,
@@ -222,11 +273,11 @@ impl RowLayout for Minimal {
         let line = line
             .fixed(
                 cx.indicators.width(font),
-                parts::status(agent.status, false, cx),
+                parts::status(agent.status, false, false, cx),
             )
             .fixed(size, parts::icon(agent.icon.path(), size, color))
             .lead(
-                name(&agent.key, kind, state, false, theme),
+                name(&agent.key, kind, state, false, false, false, theme),
                 agent.name,
                 parts::glyph_at(font, font.size),
                 0.4,

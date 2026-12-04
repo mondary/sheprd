@@ -24,6 +24,8 @@ mod fallback;
 mod favorites;
 pub(crate) mod files;
 mod folders;
+mod heal;
+mod herdr_app;
 mod history;
 mod hosts;
 mod hub;
@@ -414,6 +416,9 @@ pub(crate) struct CoreTerminals {
     /// exists.
     focus_wanted: Option<TabId>,
     pub(crate) hub: Hub,
+    /// A tab or split for one of the Herdr desktop app's spaces was
+    /// refused since the last tick, to say once (`herdr_app.rs`).
+    herdr_app_refused: bool,
     infos: infos::Infos,
     /// How the views draw now, to tell when the window's look changed.
     look: Option<Look>,
@@ -429,6 +434,8 @@ pub(crate) struct CoreTerminals {
     sessions: Vec<(Scope, std::sync::Arc<sheprd_session::Session>)>,
     /// A phone's split on its way, answered once it lands or fails.
     phone_split: Option<phone::Pending>,
+    /// A phone's show of a Herdr 1 pane, answered once it is on screen.
+    phone_show: Option<phone::show::PendingShow>,
     /// The tab the active group shows and its pane in use, as of the last
     /// tick, for work that runs without the app's state at hand.
     shown: Option<(TabId, TerminalId)>,
@@ -723,6 +730,9 @@ impl SheprdWindow {
             tracing::warn!("Too many herdr-core terminals waiting to start; dropped one");
             return false;
         }
+        if self.refuse_herdr_app(&purpose, cx) {
+            return false;
+        }
         if let Purpose::Tab {
             focus: true,
             scope,
@@ -824,6 +834,8 @@ impl SheprdWindow {
         self.poll_core_panes(window, cx);
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
+        self.sync_herdr_app(cx);
+        self.flash_herdr_app_refused(cx);
         // While a phone may start work here, this computer's core is joined
         // (never started) to see it, with or without a tab of its own.
         if crate::remote::supervisor::Supervisor::enabled(cx) {
@@ -834,6 +846,7 @@ impl SheprdWindow {
         // against its folder, which this computer's core reports.
         let fallback = self.core_fallback_view();
         self.answer_phone_split(cx);
+        self.answer_phone_show(window, cx);
         let dispatching = self.dispatch_sampling();
         let listed = self.core_terminals.poll_infos(
             std::time::Instant::now(),

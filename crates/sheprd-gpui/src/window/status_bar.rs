@@ -45,6 +45,11 @@ impl SheprdWindow {
     pub(crate) fn render_status_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let reports = self.live.reports_herdr_1(self.selected_core_answers());
         let status = self.connection_message();
+        let operation = status
+            .is_none()
+            .then(|| self.script_slot_status())
+            .flatten();
+        let has_message = status.is_some() || operation.is_some();
         let items = self.config.status_bar;
         let height = px(self.status_bar_height());
         let usage = self.render_usage(cx);
@@ -113,18 +118,44 @@ impl SheprdWindow {
             })
             .child(
                 div()
-                    .when(!has_usage || status.is_some(), |row| row.flex_1())
+                    .when(!has_usage || has_message, |row| row.flex_1())
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .when_some(status, |row, status| {
+                        let tooltip = crate::truncate::one_line(&status, 300);
                         row.child(
                             div()
                                 .id("connection-message")
                                 .debug_selector(|| "connection-message".into())
                                 .role(Role::Label)
                                 .aria_value(status.clone())
+                                .min_w_0()
+                                .truncate()
+                                .tooltip(self.hint(tooltip))
                                 .child(status),
+                        )
+                    })
+                    .when_some(operation, |row, operation| {
+                        row.child(
+                            div()
+                                .id("tab-operation-status")
+                                .debug_selector(|| "tab-operation-status".into())
+                                .role(Role::Label)
+                                .aria_value(operation.clone())
+                                .row()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_color(rgb(self.theme.subtext()))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(rgb(self.theme.primary())),
+                                )
+                                .child(div().min_w_0().truncate().child(operation)),
                         )
                     }),
             )
@@ -132,6 +163,7 @@ impl SheprdWindow {
             .children(self.render_listening_ports(cx))
             .children(self.render_system_load())
             .children(self.render_gpu_load())
+            .children(self.render_disk_space())
             .children(self.render_network_quality(cx))
             .children(self.machines_status(cx))
             .children(self.caffeine_button(items.keep_awake, cx))
@@ -209,16 +241,30 @@ impl SheprdWindow {
             )
     }
 
+    /// The PK build's own version, short enough for the status bar.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn pk_version_label() -> String {
+        let version = crate::luau_window::pk_version();
+        version
+            .strip_prefix("20")
+            .map_or_else(|| format!("PK {version}"), |short| format!("PK {short}"))
+    }
+
     /// The PK build's own version and PR list, separate from Sheprd's
     /// release/update version at the right edge of the bar.
     #[cfg(feature = "moonframe")]
     fn render_pk_version(&self) -> Option<Stateful<Div>> {
+        // A narrow window keeps its room for the controls that act on it,
+        // and a usage footer shows the numbers before this build's name.
+        if self.config.usage.show && self.usage.current().is_some()
+            || (1. ..560.).contains(&self.viewport_width)
+        {
+            return None;
+        }
         const PULL_REQUESTS: &str =
             "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
         let version = crate::luau_window::pk_version();
-        let label = version
-            .strip_prefix("20")
-            .map_or_else(|| format!("PK {version}"), |short| format!("PK {short}"));
+        let label = Self::pk_version_label();
         let accessible = format!("SheprdPK {version}; open upstream pull requests");
         Some(
             div()

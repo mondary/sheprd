@@ -165,10 +165,20 @@ impl SheprdWindow {
                 "Project groups belong to the local desktop",
             ),
             WorkOp::KeptList {} => worktrees::list(self, source),
-            WorkOp::KeptCreate { branch, backend } => worktrees::dialog(
+            // Remote requests are answered here at once; a creation answers after Git.
+            WorkOp::KeptCreate { yes: true, .. } => Response::error(
+                ErrorCode::Unsupported,
+                "Creating without the dialog works from a terminal on this computer",
+            ),
+            WorkOp::KeptCreate {
+                branch,
+                backend,
+                base,
+                yes: false,
+            } => worktrees::dialog(
                 self,
                 source,
-                worktrees::Dialog::Create(branch, backend),
+                worktrees::Dialog::Create(branch, backend, base),
                 window,
                 cx,
             ),

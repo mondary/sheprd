@@ -2,6 +2,14 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.62] - 2026-12-04
+
+### Changed
+
+- Sync the fork with upstream main (450 commits), including dormant sessions dimming in Spaces (#1869), the PK theme (#1870), and the upstream window, iOS and remote fixes.
+- Merge the stock Details pane's shared-checkout notice into the PK Details pane and ship the commit-graph component it draws.
+- Hide the PK version chip when the usage footer shows numbers or the window is narrow, so the status bar keeps its controls in view.
+
 ## [2026.11.61] - 2026-12-03
 
 ### Fixed

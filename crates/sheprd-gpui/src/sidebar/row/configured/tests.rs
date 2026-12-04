@@ -1,4 +1,5 @@
-use super::{RowContext, RowKind, TokenLook, left_behind, token_appearance};
+use super::super::left_behind;
+use super::{RowContext, RowKind, TokenLook, token_appearance};
 use crate::config::{FontConfig, LayoutMode, Theme};
 use crate::sidebar::tokens::{TextRole, TokenKind};
 use crate::sidebar::{agents::Indicators, layout};
@@ -35,9 +36,24 @@ fn teleported_rows_fade_only_their_workspace_tokens() {
         status: AgentStatus::Idle,
         focused: false,
         teleported: false,
+        closed: false,
+        dormant: false,
     };
     let away = TokenLook {
         teleported: true,
+        ..here
+    };
+    let closed = TokenLook {
+        closed: true,
+        ..here
+    };
+    let dormant = TokenLook {
+        dormant: true,
+        ..here
+    };
+    let dormant_focused = TokenLook {
+        dormant: true,
+        focused: true,
         ..here
     };
     let workspace = TokenKind::Text("repo".into(), TextRole::Workspace);
@@ -45,6 +61,30 @@ fn teleported_rows_fade_only_their_workspace_tokens() {
     assert_eq!(
         token_appearance(&workspace, away, &cx),
         (left_behind(name, &theme), weight)
+    );
+    assert_eq!(
+        token_appearance(&workspace, closed, &cx),
+        (theme.muted, weight)
+    );
+    assert_eq!(
+        token_appearance(&workspace, dormant, &cx),
+        (theme.muted, weight)
+    );
+    assert_eq!(
+        token_appearance(&workspace, dormant_focused, &cx),
+        (theme.foreground, gpui::FontWeight::BOLD)
+    );
+    assert_eq!(
+        token_appearance(
+            &TokenKind::Text("closed".into(), TextRole::Status),
+            closed,
+            &cx
+        ),
+        (theme.muted, gpui::FontWeight::NORMAL)
+    );
+    assert_eq!(
+        token_appearance(&TokenKind::StateIcon, closed, &cx),
+        (theme.muted, gpui::FontWeight::NORMAL)
     );
     assert_ne!(left_behind(name, &theme), name);
     for other in [
@@ -54,6 +94,10 @@ fn teleported_rows_fade_only_their_workspace_tokens() {
     ] {
         assert_eq!(
             token_appearance(&other, away, &cx),
+            token_appearance(&other, here, &cx)
+        );
+        assert_eq!(
+            token_appearance(&other, dormant, &cx),
             token_appearance(&other, here, &cx)
         );
     }

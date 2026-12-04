@@ -5,7 +5,7 @@
 //! its tooltips are checked in `sidebar::rail::tests`.
 use super::*;
 use crate::config::LayoutMode;
-use crate::i18n::leak_tests::{Recorder, assert_translated, draw, under_en_xa};
+use crate::i18n::leak_tests::{Recorder, assert_translated, draw, uncut, under_en_xa};
 use crate::sidebar::layout_tests::{SidebarFixture, full_draw};
 use crate::state::ConnectionStatus;
 use gpui::{AppContext as _, Entity, VisualTestContext, px, size};
@@ -72,6 +72,8 @@ pub(super) fn data(view: &SheprdWindow, shown: &[String]) -> Vec<String> {
         .unwrap_or_default();
     names.extend(view.endpoints.iter().map(|endpoint| endpoint.label.clone()));
     names.push(sheprd_updater::APP_VERSION.to_owned());
+    #[cfg(feature = "moonframe")]
+    names.push(SheprdWindow::pk_version_label());
     names.push(env!("HERDR_BUILD_BRANCH").to_owned());
     // The device footer's label, a message cut short or measured a character
     // at a time like the names.
@@ -103,7 +105,9 @@ pub(super) fn check(
 ) {
     cx.update(|window, _| window.refresh());
     draw(cx);
-    let shown = recorder.take();
+    // Elements with `.truncate()` (including the status bar's connection
+    // message) shape their full string first and then its ellipsized cut.
+    let shown = uncut(recorder.take());
     let data = cx.update(|_, cx| data(view.read(cx), &shown));
     assert_translated(surface, &shown, &data);
 }

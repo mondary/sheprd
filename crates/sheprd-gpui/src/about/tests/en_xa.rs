@@ -17,6 +17,7 @@ fn the_about_box_draws_only_messages() {
             "Herdr",
             "herdr.dev",
             "GitHub",
+            "Ko-fi",
             AUTHOR,
             LICENSE,
             COPYRIGHT_YEAR,

@@ -79,6 +79,10 @@ pub(crate) enum Page {
     Keybinds,
     /// Confirming the processes chosen there should end.
     KillProcesses,
+    /// Inspecting a tab's active/waiting file locks with one-click force-unlock.
+    LockInspect,
+    /// Confirming another pane's file locks should be broken.
+    LockUnlock,
     Menu,
     /// Where the pane menu's pane can move: new places, then other tabs.
     MovePane,
@@ -127,6 +131,9 @@ pub(crate) enum Page {
     RevokeDevice,
     /// Read-only session sharing dialog for a local chat pane.
     ShareSession,
+    /// The automations that run once per space, for the spaces picked in
+    /// the sidebar.
+    SpaceAutomations,
     Tab,
     /// Moving a linked worktree to another host.
     Teleport,
@@ -234,6 +241,7 @@ impl Page {
                 | Self::CoreMenu
                 | Self::CoreMove
                 | Self::RenameCore
+                | Self::SpaceAutomations
         )
     }
 
@@ -258,6 +266,7 @@ impl Page {
                 | Self::CoreMenu
                 | Self::CoreMove
                 | Self::RenameCore
+                | Self::SpaceAutomations
         )
     }
 
@@ -316,7 +325,7 @@ impl WorkspaceMenuAction {
             Self::Teleport | Self::GoToTeleported => "icons/teleport.svg",
             Self::TeleportBack => "icons/teleport-back.svg",
             Self::ClearTeleported => "icons/close.svg",
-            Self::RemoveProject => "icons/x.svg",
+            Self::RemoveProject => "icons/close.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
             Self::Orchestrator => "icons/github.svg",
@@ -328,5 +337,18 @@ impl WorkspaceMenuAction {
             Self::Unmute => "icons/bell.svg",
             Self::PullRequest => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceMenuAction;
+
+    #[test]
+    fn remove_project_uses_close_icon() {
+        assert_eq!(
+            WorkspaceMenuAction::RemoveProject.icon(),
+            Some("icons/close.svg")
+        );
     }
 }

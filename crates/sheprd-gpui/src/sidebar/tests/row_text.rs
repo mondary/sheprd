@@ -169,7 +169,7 @@ fn cells_hand_their_state_and_data_to_the_layout() {
     };
     let recorder = Recorder::default();
     let workspace = || {
-        RowData::Workspace(WorkspaceRow {
+        RowData::Workspace(Box::new(WorkspaceRow {
             workspace: &snapshot.workspaces[0],
             label: "herdr",
             tree: RowTree::None,
@@ -179,9 +179,11 @@ fn cells_hand_their_state_and_data_to_the_layout() {
             grouped: false,
             badge: None,
             removing: false,
+            closed: false,
+            dormant: false,
             status: snapshot.workspaces[0].status,
             lines: vec![],
-        })
+        }))
     };
     let _ = Cell::new(&recorder, workspace(), &cx).row();
     let _ = Cell::new(&recorder, workspace(), &cx).selected(true).row();
@@ -257,4 +259,31 @@ fn text_fallback_skips_missing_and_blank_metadata() {
     assert_eq!(first_text([None, Some(" \t"), Some(" main ")], ""), "main");
     assert_eq!(first_text([None, Some("")], ""), "");
     assert_eq!(first_text([Some(" ")], "workspace"), "workspace");
+}
+
+#[test]
+fn dormant_workspace_labels_mute_only_while_unfocused() {
+    use super::super::row::{left_behind, workspace_name_color};
+    let theme = Theme::default();
+    let base = theme.subtext();
+    assert_eq!(
+        workspace_name_color(base, false, false, false, false, &theme),
+        base
+    );
+    assert_eq!(
+        workspace_name_color(base, false, false, false, true, &theme),
+        theme.muted
+    );
+    assert_eq!(
+        workspace_name_color(theme.foreground, true, false, false, true, &theme),
+        theme.foreground
+    );
+    assert_eq!(
+        workspace_name_color(base, false, true, false, true, &theme),
+        left_behind(base, &theme)
+    );
+    assert_eq!(
+        workspace_name_color(theme.foreground, true, false, true, false, &theme),
+        theme.muted
+    );
 }

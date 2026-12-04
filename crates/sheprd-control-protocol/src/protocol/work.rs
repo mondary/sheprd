@@ -12,11 +12,20 @@ pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
     ProjectGroups {},
-    /// Open the new-worktree dialog; the user confirms creation.
+    /// Open the new-worktree dialog, where the user confirms creation; with
+    /// `yes`, create the worktree at once instead, without the dialog.
     KeptCreate {
         branch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<sheprd_backend::WorktreeBackend>,
+        /// The local branch, or `HEAD`, to start from; the dialog shows its
+        /// commit and creates from that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// Create without the dialog, answering once the worktree's
+        /// workspace is kept. Absent from older clients, which open it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        yes: bool,
     },
     /// Open the existing-checkout picker for the caller's repository.
     KeptOpen {},
@@ -139,6 +148,25 @@ pub struct WorktreeInfo {
     pub path: String,
     pub branch: Option<String>,
     pub linked: bool,
+    /// On a main checkout another workspace already works in: `checkout`,
+    /// or `contended` while agents work in both at once. Absent otherwise,
+    /// and from older apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_checkout: Option<String>,
+}
+
+/// How long a creation without the dialog may take before the app answers
+/// that it timed out: Git may pull an existing checkout of the branch.
+pub const CREATE_WAIT_SECONDS: u64 = 120;
+
+impl WorkOp {
+    /// How long the caller waits for the app's answer beyond the usual.
+    pub fn wait_seconds(&self) -> u64 {
+        match self {
+            Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
+            _ => 0,
+        }
+    }
 }
 
 #[cfg(test)]

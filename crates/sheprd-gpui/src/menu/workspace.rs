@@ -5,6 +5,7 @@
 // i18n: migrated
 mod dispatch;
 mod kept;
+mod kept_request;
 mod kept_worktrees;
 pub(super) mod popover;
 mod removal_progress;
@@ -15,9 +16,13 @@ mod reuse;
 #[cfg(feature = "cloud")]
 mod sandbox_images;
 mod scripts;
+mod shared_notice;
 mod source;
 mod target;
 
+pub(crate) use kept_request::{
+    Answer as KeptAnswer, Created as KeptCreated, NotMade as KeptNotMade,
+};
 pub(super) use kept_worktrees::Ask;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) use kept_worktrees::Landing as KeptLanding;
@@ -50,6 +55,7 @@ impl WorkspaceTarget {
             keeper: sheprd_session::Keeper::Herdr1,
             muted: false,
             retained: false,
+            retained_pr: None,
         }
     }
 
@@ -851,7 +857,12 @@ impl SheprdWindow {
             .into_iter()
             .map(|(action, _)| action)
             .collect();
-        if self.pr_signed_in() && self.menu.pr.value.is_some() {
+        let retained_pr = self
+            .menu
+            .target
+            .as_ref()
+            .is_some_and(|target| target.retained && target.retained_pr.is_some());
+        if (self.pr_signed_in() || retained_pr) && self.menu.pr.value.is_some() {
             actions.push(WorkspaceMenuAction::PullRequest);
         }
         actions

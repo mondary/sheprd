@@ -97,7 +97,7 @@ fn the_title_bar_region_ends_with_the_details_toggle_and_reports_its_width(
     region.update(cx, |_, cx| cx.notify());
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let toggle = cx.debug_bounds("toggle-details").unwrap();
-    let toggle_slot = toggle.clone();
+    let toggle_slot = toggle;
     // The glyph clears the bar's end, and the window's rounded corner, as
     // far as the account avatar before it clears its own slot's end, and is
     // no taller than the bar's other icons.
