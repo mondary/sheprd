@@ -475,6 +475,33 @@ impl Store {
         Ok(sessions)
     }
 
+    /// The sessions of `host` whose checkout is `root` or below it, newest
+    /// first, so a folder's history is not lost behind newer sessions
+    /// elsewhere on the machine.
+    pub fn sessions_in_folder(&self, host: &str, root: &str, limit: usize) -> Result<Vec<Session>> {
+        let root = root.trim_end_matches(std::path::MAIN_SEPARATOR);
+        let escaped = root
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let prefix = format!("{escaped}{}%", std::path::MAIN_SEPARATOR);
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM sessions s JOIN hosts h USING (host_id)
+             WHERE s.host_id = ?1 AND s.cwd IS NOT NULL
+               AND (s.cwd = ?2 OR s.cwd LIKE ?3 ESCAPE '\\')
+             ORDER BY s.updated_at DESC NULLS LAST LIMIT ?4"
+        ))?;
+        let rows = statement.query_map(
+            params![host, root, prefix, limit.min(MAX_LIMIT) as i64],
+            session,
+        )?;
+        let mut sessions = Vec::new();
+        for row in rows {
+            sessions.extend(row?);
+        }
+        Ok(sessions)
+    }
+
     /// The session `session_id`, if indexed.
     pub fn session(&self, session_id: &str) -> Result<Option<Session>> {
         session_on(&self.connection, session_id)

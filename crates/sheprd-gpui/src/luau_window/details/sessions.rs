@@ -36,29 +36,42 @@ impl Reader {
                 self.host_checked = true;
             }
             match sheprd_traces::Store::open_read_only(&path) {
-                Ok(Some(store)) => match store.sessions(None, sheprd_traces::MAX_LIMIT) {
-                    Ok(sessions) => {
-                        for session in sessions {
-                            if self.local_host.as_deref() != Some(&session.host_id)
-                                || session
-                                    .cwd
-                                    .as_deref()
-                                    .is_none_or(|cwd| !in_folder(root, cwd))
-                            {
-                                continue;
+                Ok(Some(store)) => {
+                    let scoped = Path::new(root)
+                        .canonicalize()
+                        .unwrap_or_else(|_| PathBuf::from(root));
+                    let sessions = match self.local_host.as_deref() {
+                        Some(host) => store.sessions_in_folder(
+                            host,
+                            &scoped.to_string_lossy(),
+                            sheprd_traces::MAX_LIMIT,
+                        ),
+                        None => store.sessions(None, sheprd_traces::MAX_LIMIT),
+                    };
+                    match sessions {
+                        Ok(sessions) => {
+                            for session in sessions {
+                                if self.local_host.as_deref() != Some(&session.host_id)
+                                    || session
+                                        .cwd
+                                        .as_deref()
+                                        .is_none_or(|cwd| !in_folder(root, cwd))
+                                {
+                                    continue;
+                                }
+                                rows.push(record(
+                                    session.id,
+                                    session.title.unwrap_or(session.native_id),
+                                    session.agent.name(),
+                                    session.cwd.unwrap_or_default(),
+                                    session.started_at,
+                                    session.updated_at,
+                                ));
                             }
-                            rows.push(record(
-                                session.id,
-                                session.title.unwrap_or(session.native_id),
-                                session.agent.name(),
-                                session.cwd.unwrap_or_default(),
-                                session.started_at,
-                                session.updated_at,
-                            ));
                         }
+                        Err(_) => unavailable.push("Traces"),
                     }
-                    Err(_) => unavailable.push("Traces"),
-                },
+                }
                 Ok(None) => {}
                 Err(_) => unavailable.push("Traces"),
             }

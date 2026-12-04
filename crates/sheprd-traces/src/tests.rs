@@ -5,6 +5,7 @@ use crate::{
     parse::{MAX_TEXT, Parser},
     redact::Redactor,
 };
+use rusqlite::params;
 use sheprd_client::herdr::AgentKind;
 use std::{fs, io::Write, path::Path};
 
@@ -278,4 +279,39 @@ fn newer_schema_is_refused() {
         Store::open(&path),
         Err(crate::Error::NewerSchema { .. })
     ));
+}
+
+#[test]
+fn a_folders_history_is_found_behind_newer_sessions_elsewhere() {
+    let store = Store::in_memory().unwrap();
+    let db = &store.connection;
+    db.execute(
+        "INSERT INTO hosts(host_id,label,os,kind) VALUES ('h','box','test','local')",
+        [],
+    )
+    .unwrap();
+    for index in 0..crate::MAX_LIMIT {
+        db.execute(
+            "INSERT INTO sessions(session_id,host_id,native_id,user,agent,cwd,updated_at)
+             VALUES (?1,'h',?1,'me','claude','/elsewhere',?2)",
+            params![format!("other-{index}"), NOW + index as i64],
+        )
+        .unwrap();
+    }
+    for (id, cwd) in [("mine", "/project/src"), ("sibling", "/project2")] {
+        db.execute(
+            "INSERT INTO sessions(session_id,host_id,native_id,user,agent,cwd,updated_at)
+             VALUES (?1,'h',?1,'me','claude',?2,1)",
+            params![id, cwd],
+        )
+        .unwrap();
+    }
+    let found = store.sessions_in_folder("h", "/project", 10).unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        ["mine"]
+    );
 }

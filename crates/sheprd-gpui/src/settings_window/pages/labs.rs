@@ -46,7 +46,7 @@ impl SettingsWindow {
             .child(ui::section(theme, &fl!("features-creator-profiles"), None))
             .child(
                 ui::card(theme).child(
-                    ui::row(theme, "labs-pk-profile", fl!("features-pk-profile"))
+                    ui::row(theme, "general-pk-profile", fl!("features-pk-profile"))
                         .description(fl!("features-pk-profile-description"))
                         .control(
                             div()

@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.64] - 2026-12-04
+
+### Fixed
+
+- Address the creator-profile review: pane moves choose the requested neighbour, Spaces search and folds keep folded sessions, History reads the focused folder before its limit, the size pill only scans while Details is visible, the PK, size-band and keep-awake rows are searchable, and the README adapts the stock-mods test to the PK Spaces and action bar.
+
 ## [2026.11.62] - 2026-12-03
 
 ### Fixed

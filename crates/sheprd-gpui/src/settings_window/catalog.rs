@@ -272,6 +272,30 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-sidebar-host-colours-description",
     ),
     entry(
+        Section::Sidebar,
+        "sidebar-project-size-green",
+        "settings-sidebar-size-green-label",
+        "settings-sidebar-size-green-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-yellow",
+        "settings-sidebar-size-yellow-label",
+        "settings-sidebar-size-yellow-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-orange",
+        "settings-sidebar-size-orange-label",
+        "settings-sidebar-size-orange-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-red",
+        "settings-sidebar-size-red-label",
+        "settings-sidebar-size-red-description",
+    ),
+    entry(
         Section::Indicators,
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
@@ -353,6 +377,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-theme",
         "settings-status-theme",
         "",
@@ -425,6 +455,12 @@ pub(super) const CATALOG: &[Entry] = &[
     feature(Feature::QaMenu),
     feature(Feature::SidebarHoverMenu),
     // keep-sorted end
+    entry(
+        Section::Labs,
+        "general-pk-profile",
+        "features-pk-profile",
+        "features-pk-profile-description",
+    ),
     // Under the flags; its button works while the MCP server is on.
     #[cfg(feature = "mcp")]
     entry(

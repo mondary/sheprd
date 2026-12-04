@@ -86,6 +86,13 @@ impl SettingsWindow {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
             }
+            "status-keep-awake-on-launch" => {
+                c.status_bar.keep_awake_on_launch != d.status_bar.keep_awake_on_launch
+            }
+            "sidebar-project-size-green" => c.project_size.green != d.project_size.green,
+            "sidebar-project-size-yellow" => c.project_size.yellow != d.project_size.yellow,
+            "sidebar-project-size-orange" => c.project_size.orange != d.project_size.orange,
+            "sidebar-project-size-red" => c.project_size.red != d.project_size.red,
             "status-theme" => c.status_bar.theme != d.status_bar.theme,
             "status-shortcuts" => c.status_bar.shortcuts != d.status_bar.shortcuts,
             "status-report-issue" => c.status_bar.report_issue != d.status_bar.report_issue,
@@ -258,6 +265,12 @@ impl SettingsWindow {
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
                             !c.status_bar.keep_awake,
+                        )),
+                    ),
+                    "status-keep-awake-on-launch" => (
+                        c.status_bar.keep_awake_on_launch,
+                        Preference::StatusBar(crate::config::status_bar::Edit::KeepAwakeOnLaunch(
+                            !c.status_bar.keep_awake_on_launch,
                         )),
                     ),
                     "tabs-agent-title" => (

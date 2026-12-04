@@ -350,7 +350,8 @@ impl SheprdWindow {
             .then_some(&workspace.cwd);
         // Only the focused checkout is measured: its size is what the Details
         // pane shows. The scan runs off the UI thread and answers later.
-        let project_size = if place.focused {
+        // The pill lives in Details: no scan while that pane is hidden.
+        let project_size = if place.focused && self.details_position.visible() {
             local_folder
                 .as_deref()
                 .and_then(|folder| crate::project_size::of(Path::new(folder)))
