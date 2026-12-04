@@ -670,7 +670,9 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui-pk.toml"))
+        // The upstream trial must keep the existing remote-control settings;
+        // switching to a separate file would silently reset its bind address.
+        Ok(config_root()?.join("herdr/config-gpui.toml"))
     }
 
     /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this

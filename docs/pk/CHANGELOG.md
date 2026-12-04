@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.62] - 2026-12-03
+
+### Fixed
+
+- The upstream trial reads the existing GUI config rather than resetting its remote-control settings.
+
 ## [2026.11.61] - 2026-12-03
 
 ### Fixed

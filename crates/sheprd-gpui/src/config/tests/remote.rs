@@ -5,6 +5,12 @@ use crate::config::{
 };
 
 #[test]
+fn creator_profile_branch_uses_the_existing_gui_config() -> anyhow::Result<()> {
+    assert!(Config::path()?.ends_with("herdr/config-gpui.toml"));
+    Ok(())
+}
+
+#[test]
 fn remote_control_is_off_with_its_defaults() -> anyhow::Result<()> {
     let config = Config::parse("")?;
     assert_eq!(config.remote, RemoteConfig::default());
