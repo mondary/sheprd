@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.64] - 2026-12-05
+
+### Fixed
+
+- History draws Moonframe's lane graph again: remove the local `commit-graph` override that colored every commit by row instead of keeping one stable color per branch.
+
 ## [2026.11.63] - 2026-12-04
 
 ### Fixed
