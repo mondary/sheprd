@@ -154,6 +154,92 @@ fn history_keeps_github_link_with_or_without_commits_and_preserves_the_branch() 
     }
 }
 
+fn has_split(node: &Node, id: &str) -> bool {
+    match node {
+        Node::Split(split) => {
+            split.id.as_deref() == Some(id)
+                || split
+                    .panes
+                    .iter()
+                    .any(|pane| pane.children.iter().any(|child| has_split(child, id)))
+        }
+        Node::Stack(stack) => stack.children.iter().any(|child| has_split(child, id)),
+        Node::Panel(panel) => panel.children.iter().any(|child| has_split(child, id)),
+        Node::List(list) => list.rows.iter().any(|child| has_split(child, id)),
+        _ => false,
+    }
+}
+
+/// The divider's state lives in the split element, which Moonframe forgets
+/// as soon as it is not drawn. The Git tab must therefore stay mounted
+/// under Files and Sessions, or the History pane springs back to its first
+/// height on every tab or session change.
+#[test]
+fn the_git_split_stays_mounted_while_another_details_tab_shows() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
+    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
+    std::fs::copy(
+        app.join("mods/details/main.luau"),
+        fixture.path().join("mods/details/main.luau"),
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.path().join("components/commit-graph.luau"),
+        r#"return component {title="Graph", category="Tests", description="Unused graph", build=function(_) return ui.text {"Graph"} end}"#,
+    )
+    .unwrap();
+    let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("agents", Data::List(Vec::new())),
+            (
+                "workspaces",
+                Data::List(vec![Data::map([
+                    ("id", "w1".into()),
+                    ("focused", true.into()),
+                    ("label", "Client".into()),
+                    ("local_folder", "/project".into()),
+                ])]),
+            ),
+        ]),
+    );
+    workspace.set_host(
+        "sheprd_details",
+        Data::map([
+            ("scope", "/project".into()),
+            ("repos", Data::List(Vec::new())),
+            (
+                "git",
+                Data::map([
+                    ("path", "/project".into()),
+                    ("branch", "main".into()),
+                    ("changes", Data::List(Vec::new())),
+                    ("log", Data::List(Vec::new())),
+                ]),
+            ),
+        ]),
+    );
+    workspace.flush();
+    let slot = workspace.slot("details").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(
+        has_split(slot.view().expect("git view"), "details-git-sections"),
+        "the Git tab must show its split"
+    );
+
+    workspace.send("test", "details", Data::map([("tab", "files".into())]));
+    workspace.flush();
+    let slot = workspace.slot("details").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(
+        has_split(slot.view().expect("files view"), "details-git-sections"),
+        "the Git split must stay mounted behind another tab"
+    );
+}
+
 #[test]
 fn sessions_replace_agents_and_show_every_recorded_date() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");

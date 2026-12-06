@@ -239,6 +239,7 @@ local function history_pane(git)
 end
 
 local function sessions_pane(focused, data)
+	if not focused then return ui.text { "No worktree in focus", tone = "muted" } end
 	local folder = focused.local_folder or focused.folder
 	if not folder then return ui.text { "No local folder", tone = "muted" } end
 	if not data or data.scope ~= folder or not data.sessions then
@@ -281,7 +282,7 @@ end
 -- A workspace on a main checkout another one shares: not a linked worktree,
 -- so both see the same files and branch. The way out is a worktree of its own.
 local function shared_notice(focused)
-	if not focused.shared_checkout then return false end
+	if not focused or not focused.shared_checkout then return false end
 	local other = focused.shared_with or "another workspace"
 	local text = if focused.shared_checkout == "contended"
 		then `Agents work here and in {other} at once, in the same folder: their changes and commits can overwrite each other's.`
@@ -295,29 +296,63 @@ local function shared_notice(focused)
 	}
 end
 
-local function local_pane(tab, focused, data, material, theme)
+-- The Files tab, once the focused checkout's files are known.
+local function files_tab(focused, data, material, theme)
+	if not focused then return ui.text { "No worktree in focus", tone = "muted" } end
 	local folder = focused.local_folder or focused.folder
 	if not folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= folder then return ui.text { "Loading…", tone = "muted" } end
-	if tab == "files" then
-		return files_pane(data, material, theme)
-	end
-	local git = data.git
-	if not git then return ui.text { "No checkout found", tone = "muted" } end
+	return files_pane(data, material, theme)
+end
+
+-- The Git tab. Its split stays mounted while the tab is hidden or the next
+-- checkout loads, so the divider keeps the height the user dragged instead
+-- of falling back to the initial pane sizes.
+local function git_pane(focused, data, material, theme, active)
+	local folder = focused and (focused.local_folder or focused.folder) or nil
+	local loaded = folder ~= nil and data ~= nil and data.scope == folder
+	local git = if loaded then data.git else nil
 	local rows = {}
 	local provider = "provider:sheprd_details"
-	if #data.repos > 1 then
+	if loaded and #data.repos > 1 then
 		for _, repo in data.repos do
 			table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
 		end
 	end
-	table.insert(rows, ui.row {
-		align = "center", gap = "small", shrink = false,
-		style = { padding = { x = 8, y = 4 } },
-		ui.row { grow = true, ui.text { git.path, weight = "bold", truncate = true } },
-		reveal_button(data.scope, git.path),
-	})
-	table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted", style = { padding = { x = 8, y = 2 } } })
+	if loaded and git then
+		table.insert(rows, ui.row {
+			align = "center", gap = "small", shrink = false,
+			style = { padding = { x = 8, y = 4 } },
+			ui.row { grow = true, ui.text { git.path, weight = "bold", truncate = true } },
+			reveal_button(data.scope, git.path),
+		})
+		table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted", style = { padding = { x = 8, y = 2 } } })
+	else
+		-- Hold the same header height while the next checkout loads, so the
+		-- divider keeps its place instead of springing up for one frame.
+		table.insert(rows, ui.row {
+			align = "center", gap = "small", shrink = false,
+			style = { padding = { x = 8, y = 4 } },
+			ui.row { grow = true, ui.text { "", weight = "bold", truncate = true } },
+		})
+		table.insert(rows, ui.text { "", tone = "muted", style = { padding = { x = 8, y = 2 } } })
+	end
+	local changes, history = false, false
+	if active then
+		if not folder then
+			changes = ui.text { "No local checkout", tone = "muted", style = { padding = { x = 8 } } }
+			history = changes
+		elseif not loaded then
+			changes = ui.text { "Loading…", tone = "muted", style = { padding = { x = 8 } } }
+			history = changes
+		elseif not git then
+			changes = ui.text { "No checkout found", tone = "muted", style = { padding = { x = 8 } } }
+			history = changes
+		else
+			changes = changes_pane(git, data, material, theme)
+			history = history_pane(git)
+		end
+	end
 	return ui.column {
 		grow = true, gap = "none",
 		ui.column { shrink = false, gap = "none", table.unpack(rows) },
@@ -326,8 +361,8 @@ local function local_pane(tab, focused, data, material, theme)
 			ui.vsplit {
 				id = "details-git-sections",
 				divider = true,
-				ui.pane { size = 220, min = 96, changes_pane(git, data, material, theme) },
-				ui.pane { size = 280, min = 120, history_pane(git) },
+				ui.pane { size = 220, min = 96, changes },
+				ui.pane { size = 280, min = 120, history },
 			},
 		},
 	}
@@ -355,9 +390,7 @@ return mod {
 				focused = workspace
 			end
 		end
-		if not focused then
-			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
-		end
+		local tab = state.tab or "git"
 		return ui.column {
 			class = "sheprd-right",
 			grow = true,
@@ -366,19 +399,37 @@ return mod {
 			style = { background = theme.sidebar },
 			ui.row {
 				gap = "small", shrink = false,
-				tab_choice("Files", "files", state.tab == "files", "folder"),
-				tab_choice("Git", "git", state.tab == nil or state.tab == "git", "git-branch"),
-				tab_choice("Sessions", "sessions", state.tab == "sessions", "terminal"),
+				tab_choice("Files", "files", tab == "files", "folder"),
+				tab_choice("Git", "git", tab == "git", "git-branch"),
+				tab_choice("Sessions", "sessions", tab == "sessions", "terminal"),
 			},
 			ui.row {
 				align = "center", gap = "small", shrink = false,
-				ui.row { grow = true, ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true } },
-				size_pill(focused.project_size, sheprd.project_size),
+				ui.row { grow = true, ui.text { if focused then focused.label else "No worktree in focus", class = "details-title", size = "large", weight = "bold", truncate = true } },
+				if focused then size_pill(focused.project_size, sheprd.project_size) else false,
 			},
 			shared_notice(focused),
-			if state.tab == "sessions"
-				then sessions_pane(focused, app.sheprd_details)
-				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
+			-- The Git split stays mounted behind Files and Sessions, and
+			-- through a checkout's reload, so its divider keeps its size.
+			-- The other tabs cover it with an opaque sheet: replacing it
+			-- would make Moonframe forget where the divider was.
+			ui.column {
+				key = "details-content",
+				grow = true, gap = "none",
+				git_pane(focused, app.sheprd_details, material, theme, tab == "git"),
+				if tab ~= "git" then
+					ui.column {
+						float = "fill",
+						grow = true, gap = "none",
+						-- Swallow presses on empty space, so the hidden Git
+						-- divider underneath cannot be dragged by mistake.
+						pointer = "details-tab-content",
+						style = { background = theme.sidebar },
+						if tab == "files" then files_tab(focused, app.sheprd_details, material, theme)
+							else sessions_pane(focused, app.sheprd_details),
+					}
+				else false,
+			},
 		}
 	end,
 }

@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.65] - 2026-12-06
+
+### Fixed
+
+- Keep the History divider's height across tab and session changes: the Git split stays mounted while another Details tab or checkout is shown, instead of being rebuilt at its initial size.
+
 ## [2026.11.64] - 2026-12-05
 
 ### Fixed
