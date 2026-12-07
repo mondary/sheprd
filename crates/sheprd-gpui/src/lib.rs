@@ -200,6 +200,7 @@ mod window;
 mod window_state;
 mod windows_host;
 mod words;
+mod workspace_usage;
 mod worktree;
 mod worktree_banner;
 mod worktree_identity;

@@ -377,6 +377,27 @@ impl SheprdWindow {
         } else {
             None
         };
+        // What the user used today, not only what an agent changed: the
+        // workspace in front is stamped, and the stamp survives a restart.
+        let label = workspace_label(workspace, child);
+        let usage_label = if workspace.label.is_empty() {
+            workspace.cwd.as_str()
+        } else {
+            workspace.label.as_str()
+        };
+        let usage_key = crate::workspace_usage::WorkspaceUsage::key(
+            &place.endpoint.id,
+            &workspace.cwd,
+            usage_label,
+        );
+        let usage = crate::workspace_usage::WorkspaceUsage::of(cx);
+        if let Some(usage) = usage
+            && place.focused
+            && place.index == self.selected_endpoint
+        {
+            usage.touch(&usage_key);
+        }
+        let used_today = usage.is_some_and(|usage| usage.used_today(&usage_key));
         let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
@@ -452,7 +473,7 @@ impl SheprdWindow {
             "group": place.group,
             "id": workspace.id,
             "kept": workspace.keeper == Keeper::App,
-            "label": workspace_label(workspace, child),
+            "label": label,
             "linked": tree.is_some_and(|tree| tree.linked),
             "local_counts": counts.is_some_and(|counts| counts.local),
             "muted": place.muted,
@@ -465,6 +486,7 @@ impl SheprdWindow {
             "pr_color": pr.map(|pr| hex(pr.color)),
             "retained": retained,
             "recent_activity": recent_activity,
+            "used_today": used_today,
             "worked_today": worked_today,
             "removed": counts.map(|counts| counts.deletions.clone()),
             "repo": tree.map(|tree| tree.label.clone()),

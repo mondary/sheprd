@@ -29,6 +29,7 @@ pub(crate) struct Stores {
     review_viewed: crate::review::Viewed,
     taskbar: crate::taskbar::Taskbar,
     window_state: Option<crate::window_state::WindowState>,
+    workspace_usage: crate::workspace_usage::WorkspaceUsage,
     worktree_landing: crate::worktree_landing::Remembered,
     worktree_notes: crate::worktree_notes::Notes,
 }
@@ -77,6 +78,7 @@ impl Stores {
             // while a window opens.
             taskbar: crate::taskbar::Taskbar::load(),
             window_state: personal.then(crate::window_state::WindowState::load),
+            workspace_usage: read(personal, crate::workspace_usage::WorkspaceUsage::load),
             worktree_landing: read(personal, crate::worktree_landing::Remembered::load),
             worktree_notes: read(personal, crate::worktree_notes::Notes::load),
         })
@@ -94,6 +96,7 @@ impl Stores {
         self.browser_tabs.install(cx);
         self.cached_checkouts.install(cx);
         self.group_layouts.install(cx);
+        self.workspace_usage.install(cx);
         self.worktree_notes.install(cx);
         self.review_viewed.install(cx);
         self.overview_marks.install(cx);

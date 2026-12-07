@@ -76,7 +76,8 @@ end
 
 local function today_matches(row, wanted)
 	if not wanted then return true end
-	return row.worked_today == true
+	-- Agent work, or a session brought to the front: both count as used.
+	return row.worked_today == true or row.used_today == true
 end
 
 local function search_matches(row, query)
@@ -412,7 +413,7 @@ return mod {
 			for _, key in section.order do
 				for _, row in section.groups[key].sessions do
 					all_count += 1
-					if row.worked_today == true then today_count += 1 end
+					if row.worked_today == true or row.used_today == true then today_count += 1 end
 					for _, status in STATUS_FILTERS do
 						if status ~= "all" and row_has_status(row, status, agents_by_workspace) then
 							status_counts[status] += 1
@@ -551,7 +552,7 @@ return mod {
 				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
 				align = "center", gap = "small", shrink = false, height = 20,
 				msg = { today = not state.today },
-				tooltip = `Today — worked today or active now, any status ({today_count})`,
+				tooltip = `Today — used today or active now, any status ({today_count})`,
 				ui.icon { "calendar-days", size = "small" },
 				ui.text { "Today · any status", size = "small", truncate = true },
 			})

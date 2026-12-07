@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.67] - 2026-12-07
+
+### Added
+
+- Spaces records the workspace brought to the front during the day in `workspace-usage.json`, across app restarts; the Today filter now includes sessions used without an agent status change.
+
 ## [2026.11.66] - 2026-12-07
 
 ### Changed

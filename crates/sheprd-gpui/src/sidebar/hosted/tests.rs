@@ -55,6 +55,20 @@ fn today_includes_busy_workspaces_without_a_separate_agent_record(cx: &mut TestA
 }
 
 #[gpui::test]
+fn used_today_marks_the_workspace_in_front(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let state = view.update(cx, |view, cx| {
+        cx.set_global(crate::workspace_usage::WorkspaceUsage::default());
+        view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(3)));
+        view.hosted_state(cx)
+    });
+    let rows = state.main["workspaces"].as_array().unwrap();
+    assert_eq!(rows[0]["used_today"], true);
+    assert_eq!(rows[1]["used_today"], false);
+    assert_eq!(rows[2]["used_today"], false);
+}
+
+#[gpui::test]
 fn the_native_spaces_filter_keeps_any_selected_workspace_or_agent_state(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {

@@ -76,6 +76,14 @@ fn today_session(id: &str, label: &str, folder: Option<&str>, status: &str) -> D
     Data::Map(fields)
 }
 
+fn used_session(id: &str, label: &str, folder: Option<&str>, status: &str) -> Data {
+    let Data::Map(mut fields) = session(id, label, folder, status) else {
+        unreachable!()
+    };
+    fields.insert("used_today".into(), true.into());
+    Data::Map(fields)
+}
+
 fn focused_session(id: &str, label: &str, folder: Option<&str>, status: &str) -> Data {
     let Data::Map(mut fields) = session(id, label, folder, status) else {
         unreachable!()
@@ -254,6 +262,12 @@ fn a_work_today_filter_keeps_only_groups_with_activity() {
             Some("/Users/me/PROJECTS/Chrome/ext-a"),
             "idle",
         ),
+        used_session(
+            "used",
+            "Used",
+            Some("/Users/me/PROJECTS/Chrome/used"),
+            "idle",
+        ),
         session(
             "sheprd",
             "SheprdPK",
@@ -284,6 +298,7 @@ fn a_work_today_filter_keeps_only_groups_with_activity() {
     texts(slot.view().unwrap(), &mut strings);
     assert!(strings.contains(&"Chrome"), "{strings:?}");
     assert!(strings.contains(&"Ext A"), "{strings:?}");
+    assert!(strings.contains(&"Used"), "{strings:?}");
     assert!(!strings.contains(&"Macos"), "{strings:?}");
 }
 
