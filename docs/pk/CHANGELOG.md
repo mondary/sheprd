@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.04] - 2026-12-07
+
+### Fixed
+
+- Moving a pane right, left, up or down works again: Herdr refuses a move within one tab, so each direction trades places with its immediate neighbour and only appears when that neighbour exists.
+
 ## [2026.12.03] - 2026-12-07
 
 ### Changed

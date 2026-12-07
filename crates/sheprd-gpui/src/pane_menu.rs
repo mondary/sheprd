@@ -2,10 +2,7 @@
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::{
-    SheprdWindow,
-    close_modal::CloseConfirmation,
-    menu::Page,
-    pane_move::{Destination, SplitDirection},
+    SheprdWindow, close_modal::CloseConfirmation, menu::Page, pane_move::Destination,
     search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
@@ -134,29 +131,15 @@ enum Action {
 }
 
 impl Action {
-    fn split_destination(self, target: &Target) -> Option<(String, Destination)> {
-        let other = target
-            .focused
-            .clone()
-            .or_else(|| target.neighbors.up.clone())
-            .or_else(|| target.neighbors.down.clone())
-            .or_else(|| target.neighbors.left.clone())
-            .or_else(|| target.neighbors.right.clone())?;
-        let (source, target_pane_id, direction) = match self {
-            Self::MoveRight => (target.pane.clone(), other, SplitDirection::Right),
-            Self::MoveLeft => (other, target.pane.clone(), SplitDirection::Right),
-            Self::MoveDown => (target.pane.clone(), other, SplitDirection::Down),
-            Self::MoveUp => (other, target.pane.clone(), SplitDirection::Down),
-            _ => return None,
-        };
-        Some((
-            source,
-            Destination::Split {
-                tab_id: target.tab.clone(),
-                target_pane_id,
-                direction,
-            },
-        ))
+    /// The adjacent pane a directional move trades places with.
+    fn neighbor<'a>(self, target: &'a Target) -> Option<&'a str> {
+        match self {
+            Self::MoveRight => target.neighbors.right.as_deref(),
+            Self::MoveLeft => target.neighbors.left.as_deref(),
+            Self::MoveUp => target.neighbors.up.as_deref(),
+            Self::MoveDown => target.neighbors.down.as_deref(),
+            _ => None,
+        }
     }
 
     fn request(self, target: &Target) -> Option<(Method, Value)> {
@@ -181,6 +164,15 @@ impl Action {
                 Method::PaneZoom,
                 json!({"pane_id": target.pane, "mode": if target.zoomed { "off" } else { "on" }}),
             ),
+            // Herdr refuses a `pane move` within one tab (`same_tab`), so a
+            // directional move trades places with the adjacent pane instead.
+            Self::MoveRight | Self::MoveLeft | Self::MoveUp | Self::MoveDown => (
+                Method::PaneSwap,
+                json!({
+                    "source_pane_id": target.pane,
+                    "target_pane_id": self.neighbor(target)?,
+                }),
+            ),
             Self::RightClick => (
                 Method::PaneInputSet,
                 json!({
@@ -193,10 +185,6 @@ impl Action {
             | Self::MoveToNewTab
             | Self::MoveToNewWorkspace
             | Self::MoveTo
-            | Self::MoveRight
-            | Self::MoveLeft
-            | Self::MoveUp
-            | Self::MoveDown
             | Self::EditScrollback
             | Self::Processes
             | Self::Close => return None,
@@ -268,14 +256,12 @@ impl PaneMenu {
                     self.movable
                         && !(self.target.choices.is_empty() && self.target.devices.is_empty())
                 }
-                Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
-                    self.movable
-                        && (self.target.focused.is_some()
-                            || self.target.neighbors.up.is_some()
-                            || self.target.neighbors.down.is_some()
-                            || self.target.neighbors.left.is_some()
-                            || self.target.neighbors.right.is_some())
-                }
+                // A direction is offered only when the pane has a neighbor
+                // there to trade places with.
+                Action::MoveRight => self.target.neighbors.right.is_some(),
+                Action::MoveLeft => self.target.neighbors.left.is_some(),
+                Action::MoveUp => self.target.neighbors.up.is_some(),
+                Action::MoveDown => self.target.neighbors.down.is_some(),
                 Action::Processes => self.daemon.is_some(),
                 _ => true,
             })
@@ -488,11 +474,6 @@ impl SheprdWindow {
             ),
             Action::MoveToNewWorkspace => self.move_pane(Destination::NewWorkspace, window, cx),
             Action::MoveTo => self.open_move_picker(cx),
-            Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
-                if let Some((source, destination)) = action.split_destination(&target) {
-                    self.move_pane_from(source, destination, window, cx);
-                }
-            }
             Action::Rename => {
                 let input = cx.new(SearchInput::new);
                 input.update(cx, |input, cx| {

@@ -49,10 +49,23 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
 
             v.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
             v.open_pane_menu("inactive", Point::default(), window, cx);
-            // One tab in one workspace: only the new places.
+            // One tab in one workspace: only the new places. The fixture has
+            // no surface, so the pane has no neighbours and no direction.
             let actions = v.menu.pane.as_ref().unwrap().actions();
             assert_eq!(actions.iter().filter(|a| is_cli_move(a)).count(), 2);
-            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 4);
+            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 0);
+            // A direction is offered only while the pane has a neighbour
+            // there to trade places with.
+            let pane = v.menu.pane.as_mut().unwrap();
+            pane.target.neighbors = Neighbors {
+                right: Some("w1:p1".into()),
+                down: Some("w1:p1".into()),
+                ..Default::default()
+            };
+            let actions = pane.actions();
+            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 2);
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveRight)));
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveDown)));
             v.dismiss_menu(window, cx);
 
             let mut snapshot = snapshot();
