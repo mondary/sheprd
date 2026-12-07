@@ -64,7 +64,7 @@ impl SheprdWindow {
                 div()
                     .debug_selector(|| "about-version".into())
                     .text_color(muted)
-                    .child(fl!("about-version", version = crate::app_version())),
+                    .child(fl!("about-version", version = crate::display_version())),
             )
             .child(
                 div()

@@ -216,7 +216,7 @@ impl SheprdWindow {
                     .aria_label(if self.updater.update_available() {
                         fl!("status-bar-update-available")
                     } else {
-                        fl!("status-bar-version", version = crate::app_version())
+                        fl!("status-bar-version", version = crate::display_version())
                     })
                     .flex_none()
                     .whitespace_nowrap()
@@ -233,7 +233,7 @@ impl SheprdWindow {
                     .child(if self.updater.update_available() {
                         fl!("status-bar-update-available")
                     } else {
-                        crate::app_version().to_owned()
+                        crate::display_version().to_owned()
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_app_update(false, window, cx);
@@ -254,13 +254,6 @@ impl SheprdWindow {
     /// release/update version at the right edge of the bar.
     #[cfg(feature = "moonframe")]
     fn render_pk_version(&self) -> Option<Stateful<Div>> {
-        // A narrow window keeps its room for the controls that act on it,
-        // and a usage footer shows the numbers before this build's name.
-        if self.config.usage.show && self.usage.current().is_some()
-            || (1. ..560.).contains(&self.viewport_width)
-        {
-            return None;
-        }
         const PULL_REQUESTS: &str =
             "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
         let version = crate::luau_window::pk_version();

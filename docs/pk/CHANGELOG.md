@@ -2,6 +2,20 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.01] - 2026-12-07
+
+### Added
+
+- A **Today** button in the Spaces bar shows the sessions used today in one click, whatever their status.
+
+### Fixed
+
+- The status bar and About show the real PK version (2026.12.01) instead of "dev"; the PK version chip stays visible.
+
+### Changed
+
+- Corrected December CalVer: releases since 3 December were still labelled 2026.11; the series restarts at 2026.12.01.
+
 ## [2026.11.67] - 2026-12-07
 
 ### Added

@@ -113,6 +113,22 @@ mod luau_window;
 pub(crate) fn app_version() -> &'static str {
     APP_VERSION
 }
+
+/// The version a person reads in the window: the PK CalVer for a local PK
+/// build, the release version otherwise.
+pub(crate) fn display_version() -> &'static str {
+    local_pk_version().unwrap_or_else(app_version)
+}
+
+#[cfg(feature = "moonframe")]
+fn local_pk_version() -> Option<&'static str> {
+    (APP_VERSION == "dev").then(luau_window::pk_version)
+}
+
+#[cfg(not(feature = "moonframe"))]
+fn local_pk_version() -> Option<&'static str> {
+    None
+}
 mod machine;
 mod mark_layer;
 #[cfg(feature = "mcp")]

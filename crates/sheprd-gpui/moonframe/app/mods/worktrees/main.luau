@@ -49,6 +49,17 @@ local function filter_button(active)
 	}
 end
 
+-- The quick way in: one click shows today's sessions, whatever their status.
+local function today_button(active)
+	return ui.row {
+		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
+		align = "center", gap = "small", shrink = false, height = 20,
+		msg = { today = not active }, tooltip = "Today — sessions used today, any status",
+		ui.icon { name = "calendar-days", size = "small" },
+		ui.text { "Today", size = "small" },
+	}
+end
+
 local function collapse_button(collapsed)
 	return ui.row {
 		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
@@ -571,6 +582,7 @@ return mod {
 				ui.row {
 					class = "spaces-toolbar", height = 26, shrink = false, align = "center", style = { gap = 2 },
 					ui.text { "Spaces", weight = "bold", truncate = true, size = "small" },
+					today_button(state.today),
 					ui.spacer(),
 					new_session_button(), command_button(),
 					collapse_button(any_collapsed),
