@@ -33,6 +33,12 @@ pub(super) use window::padding_ids;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::settings_window) use configuration::open_path;
 
+/// Reveals `path` in Finder or the system file manager.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn reveal_path(path: std::path::PathBuf, cx: &mut App) {
+    open_path(true, path, cx);
+}
+
 /// The text on an override dropdown: the local choice, or what Herdr says.
 pub(super) fn override_label(shared_value: &str, local: Option<&str>) -> String {
     match local {

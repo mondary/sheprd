@@ -14,7 +14,7 @@ mod inputs;
 mod launch_at_login;
 mod layouts;
 mod navigation;
-mod pages;
+pub(crate) mod pages;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use pages::fleet::{Pending as FleetPending, open as open_fleet};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -59,11 +59,6 @@ use crate::{
     i18n::{Localize, fl},
 };
 use gpui::{prelude::*, *};
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) fn reveal_path(path: std::path::PathBuf, cx: &mut App) {
-    pages::open_path(true, path, cx);
-}
 
 actions!(settings_window, [Close]);
 

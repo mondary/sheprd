@@ -35,7 +35,7 @@ impl SheprdWindow {
         if let Some(target) = &self.menu.target
             && !target.cwd.trim().is_empty()
         {
-            crate::settings_window::reveal_path(std::path::PathBuf::from(&target.cwd), cx);
+            crate::settings_window::pages::reveal_path(std::path::PathBuf::from(&target.cwd), cx);
         }
     }
 }
