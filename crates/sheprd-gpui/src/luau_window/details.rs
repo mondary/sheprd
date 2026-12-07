@@ -15,6 +15,11 @@ pub(super) type Scope = Arc<Mutex<Option<String>>>;
 
 mod sessions;
 
+/// How often an unchanged folder is read again. The provider ticks more often
+/// (its `provider.toml` interval) only to notice another focused worktree,
+/// which nothing else tells it about: that is read at once.
+const REFRESH: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Default)]
 pub(super) struct Details {
     pub(super) scope: Scope,
@@ -23,6 +28,7 @@ pub(super) struct Details {
     directory: String,
     last: Option<Value>,
     sessions: sessions::Reader,
+    read_at: Option<Instant>,
 }
 
 impl Native for Details {
@@ -33,20 +39,8 @@ impl Native for Details {
 
     fn tick(&mut self, host: &Handle) {
         let scope = self.scope.lock().ok().and_then(|scope| scope.clone());
-        if scope != self.current {
-            self.current.clone_from(&scope);
-            self.repository.clear();
-            self.directory.clear();
-        }
-        let mut value = scope.as_deref().map_or(Value::Null, |root| {
-            let mut value = snapshot(root, &self.repository, &self.directory);
-            value["sessions"] = self.sessions.read(root);
-            value
-        });
-        super::budget::fit(&mut value);
-        if self.last.as_ref() != Some(&value) {
-            host.publish_json(&value);
-            self.last = Some(value);
+        if self.due(scope, Instant::now()) {
+            self.read(host);
         }
     }
 
@@ -83,7 +77,37 @@ impl Native for Details {
         } else {
             return;
         }
-        self.tick(host);
+        self.read(host);
+    }
+}
+
+impl Details {
+    /// Whether to read the folder now: at once for another folder (whose
+    /// browsing starts over), and otherwise every [`REFRESH`].
+    fn due(&mut self, scope: Option<String>, now: Instant) -> bool {
+        if scope != self.current {
+            self.current = scope;
+            self.repository.clear();
+            self.directory.clear();
+            return true;
+        }
+        self.read_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= REFRESH)
+    }
+
+    /// Reads the current folder, and publishes it if anything changed.
+    fn read(&mut self, host: &Handle) {
+        let mut value = self.current.as_deref().map_or(Value::Null, |root| {
+            let mut value = snapshot(root, &self.repository, &self.directory);
+            value["sessions"] = self.sessions.read(root);
+            value
+        });
+        self.read_at = Some(Instant::now());
+        super::budget::fit(&mut value);
+        if self.last.as_ref() != Some(&value) {
+            host.publish_json(&value);
+            self.last = Some(value);
+        }
     }
 }
 
@@ -101,25 +125,24 @@ fn reveal_target(root: &Path, supplied: &str) -> Option<PathBuf> {
 }
 
 fn reveal(path: &Path) {
-    #[cfg(target_os = "macos")]
-    let result = sheprd_client::new_command("open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "windows")]
-    let result = sheprd_client::new_command("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
     #[cfg(target_os = "linux")]
-    let result = sheprd_client::new_command("xdg-open")
-        .arg(if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        })
-        .spawn();
-    if let Err(error) = result {
-        tracing::warn!(category = "details", %error, "could not reveal the Details path");
+    {
+        crate::file_manager::reveal_in_background(path.to_path_buf());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        let result = sheprd_client::new_command("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let result = sheprd_client::new_command("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+        if let Err(error) = result {
+            tracing::warn!(category = "details", %error, "could not reveal the Details path");
+        }
     }
 }
 
@@ -172,7 +195,7 @@ fn repositories(root: &Path, deadline: Instant) -> Vec<PathBuf> {
     found
 }
 
-fn checkout_details(repo: &Path, deadline: Instant) -> Value {
+fn checkout_counts(repo: &Path, deadline: Instant) -> HashMap<String, (String, String)> {
     let read = |args: &[&str]| git(repo, args, deadline);
     let diff = read(&[
         "diff",
@@ -195,14 +218,33 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
         ])
     })
     .unwrap_or_default();
-    let counts: HashMap<_, _> = diff
-        .split_terminator('\0')
+    parse_counts(&diff)
+}
+
+fn parse_counts(diff: &str) -> HashMap<String, (String, String)> {
+    diff.split_terminator('\0')
         .filter_map(|row| {
             let mut fields = row.splitn(3, '\t');
-            let counts = (fields.next()?, fields.next()?);
-            Some((fields.next()?, counts))
+            // Some Git versions write CRLF warnings before the first record.
+            let added = fields.next()?.rsplit('\n').next()?.trim();
+            let removed = fields.next()?.trim();
+            let valid = |count: &str| {
+                count == "-" || count.bytes().all(|c| c.is_ascii_digit()) && !count.is_empty()
+            };
+            if !valid(added) || !valid(removed) {
+                return None;
+            }
+            Some((
+                fields.next()?.to_owned(),
+                (added.to_owned(), removed.to_owned()),
+            ))
         })
-        .collect();
+        .collect()
+}
+
+fn checkout_details(repo: &Path, deadline: Instant) -> Value {
+    let read = |args: &[&str]| git(repo, args, deadline);
+    let counts = checkout_counts(repo, deadline);
     let changes = read(&["status", "--porcelain=v1", "--no-renames", "-z"]).map(|status| {
         status.split_terminator('\0').take(200).filter_map(|row| {
             let path = row.get(3..)?;
@@ -316,25 +358,17 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         .find(|repo| repo.as_path() == Path::new(wanted))
         .or_else(|| repos.first());
     let git = selected.map(|repo| checkout_details(repo, deadline));
-    let counts: HashMap<String, (String, String)> = git
-        .as_ref()
-        .and_then(|git| git.get("changes"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|change| {
-            let path = change.get("path")?.as_str()?.to_owned();
-            let counts = change.get("counts")?.as_array()?;
-            Some((
-                path,
-                (
-                    counts.first()?.as_str()?.to_owned(),
-                    counts.get(1)?.as_str()?.to_owned(),
-                ),
-            ))
-        })
-        .collect();
-    let files = files(root, directory, selected.map(PathBuf::as_path), &counts);
+    let browsed = root.join(directory).canonicalize().ok();
+    let files_repo = browsed.as_ref().and_then(|dir| {
+        repos
+            .iter()
+            .filter(|repo| repo.canonicalize().is_ok_and(|repo| dir.starts_with(repo)))
+            .max_by_key(|repo| repo.components().count())
+    });
+    let counts = files_repo
+        .map(|repo| checkout_counts(repo, deadline))
+        .unwrap_or_default();
+    let files = files(root, directory, files_repo.map(PathBuf::as_path), &counts);
     json!({ "scope": scope, "repos": repos, "git": git, "files": files,
         "directory": directory, "parent": Path::new(directory).parent() })
 }

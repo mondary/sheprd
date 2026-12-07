@@ -97,6 +97,14 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+/// A shared app's install link, as the computer opened it on a relay.
+struct InstallLink: Decodable, Sendable {
+    let page: String
+    let install: String
+    let title: String
+    let version: String
+}
+
 enum RemoteError: Error, LocalizedError {
     /// The status, and what to tell the person (`Refusal`).
     case status(Int, String)
@@ -195,6 +203,13 @@ final class RemoteClient: Sendable {
         return temporary
     }
 
+    /// Opens a shared app's install link (`GET /api/v2/files/{key}/install`)
+    /// on a relay that serves them; `install` is the `itms-services` link
+    /// iOS installs from.
+    func installLink(_ file: SharedFileLink, bearer: String) async throws -> InstallLink {
+        try await send("GET", "/api/v2/files/" + file.id + "/install", bearer: bearer, timeout: 20)
+    }
+
     /// Sends a chat command; answers why the chat refused it, if it did.
     func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
         struct Answer: Decodable { let rejected: String? }
@@ -269,6 +284,16 @@ final class RemoteClient: Sendable {
         return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
+    /// Starts creating in the background: answers as soon as the request
+    /// is checked. A computer too old for it answers 404.
+    func startCreation(_ request: NewWorkspaceRequest, bearer: String) async throws -> CreationAccepted {
+        try await send("POST", "/api/v2/creations", body: request, bearer: bearer, timeout: 15)
+    }
+
+    func creation(_ id: String, bearer: String) async throws -> CreationStatus {
+        try await send("GET", "/api/v2/creations/\(Self.segment(id))", bearer: bearer, timeout: 10)
+    }
+
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
         try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request, bearer: bearer, timeout: 30)
     }
@@ -283,6 +308,13 @@ final class RemoteClient: Sendable {
     /// Asks Sheprd there to update and restart.
     func askToUpdate(bearer: String) async throws -> ComputerUpdate {
         try await send("POST", "/api/v2/update", bearer: bearer)
+    }
+
+    // MARK: Load
+
+    /// The computer's busy peaks over `range`. An older computer answers 404.
+    func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
+        try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
     }
 
     // MARK: Hosts
@@ -566,6 +598,28 @@ final class RemoteClient: Sendable {
         return answer.title
     }
 
+    /// The relay a new share of `pane` would use and its active shares.
+    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
+        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    }
+
+    /// Exactly what a guest of `pane` would see under `choice`, with its card
+    /// when one is asked for; drawing it takes a moment.
+    func sharePreview(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Preview {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share/preview", body: choice, bearer: bearer, timeout: 30)
+    }
+
+    /// Shares `pane` read-only and returns its one-time link. The computer
+    /// reaches its relay first, so this waits longer than most requests.
+    func createShare(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Created {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share", body: choice, bearer: bearer, timeout: 40)
+    }
+
+    /// Ends a share and every link to it.
+    func stopShare(_ share: UUID, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("POST", "/api/v2/shares/\(share.uuidString.lowercased())/stop", body: NoBody(), bearer: bearer)
+    }
+
     /// Names a workspace; it always has a name.
     func renameWorkspace(_ workspace: String, to label: String, bearer: String) async throws {
         struct Body: Encodable { let label: String }
@@ -615,8 +669,10 @@ final class RemoteClient: Sendable {
     }
 
     /// The live socket, authenticated like every other call.
+    /// The live socket, its lists compressed (`LiveInflater`): a daemon
+    /// that predates compression ignores the query and sends text.
     func live(bearer: String) -> URLSessionWebSocketTask {
-        let url = URL(string: origin.replacingOccurrences(of: "https://", with: "wss://") + "/api/v2/live")
+        let url = URL(string: origin.replacingOccurrences(of: "https://", with: "wss://") + "/api/v2/live?compress=deflate")
         var request = URLRequest(url: url ?? URL(filePath: "/"))
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let task = session.webSocketTask(with: request)

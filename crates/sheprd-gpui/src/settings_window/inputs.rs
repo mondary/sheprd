@@ -23,6 +23,7 @@ pub(in crate::settings_window) enum NumberField {
     LongPasteLines,
     LongMessageChars,
     LongMessageLines,
+    WizzShake,
     EdgeLightWidth,
     EdgeLightTrail,
     Spacing(Spacing),
@@ -42,6 +43,7 @@ impl NumberField {
             Self::LongPasteLines => "chat-long-paste-lines-control",
             Self::LongMessageChars => "chat-long-message-chars-control",
             Self::LongMessageLines => "chat-long-message-lines-control",
+            Self::WizzShake => "chat-wizz-shake-control",
             Self::EdgeLightWidth => "edge-light-width-control",
             Self::EdgeLightTrail => "edge-light-trail-control",
             Self::Spacing(spacing) => spacing.control(),
@@ -69,6 +71,7 @@ impl NumberField {
                 let range = crate::config::chat::LONG_TEXT_LINES;
                 *range.start() as f32..=*range.end() as f32
             }
+            Self::WizzShake => 0.0..=f32::from(crate::config::chat::MAX_WIZZ_SHAKE),
             Self::EdgeLightWidth | Self::EdgeLightTrail => {
                 let range = if self == Self::EdgeLightWidth {
                     crate::config::EdgeLight::WIDTH
@@ -103,7 +106,6 @@ pub(in crate::settings_window) enum DropdownField {
     ClipboardEnabled,
     ClipboardPosition,
     Language,
-    ToastEnabled,
     ToastPosition,
     QuietHours,
     SpeechVoice,
@@ -117,7 +119,6 @@ impl DropdownField {
             Self::ClipboardEnabled => "general-copied-toast-control",
             Self::ClipboardPosition => "general-clipboard-position-control",
             Self::Language => "general-language-control",
-            Self::ToastEnabled => "notif-show-control",
             Self::ToastPosition => "notif-position-control",
             Self::SpeechVoice => "voice-choice",
             Self::QuietHours => "notif-quiet-hours-control",
@@ -217,7 +218,6 @@ impl SettingsWindow {
                     .and_then(|i| CLIPBOARD_POSITIONS.get(i))
                     .map(|(p, _)| *p),
             ),
-            DropdownField::ToastEnabled => Preference::NotificationEnabled(flag),
             DropdownField::ToastPosition => Preference::NotificationPosition(
                 local.and_then(|i| TOAST_POSITIONS.get(i)).map(|(p, _)| *p),
             ),
@@ -319,6 +319,7 @@ impl SettingsWindow {
                 if matches!(
                     field,
                     NumberField::ChatMaxWidth
+                        | NumberField::WizzShake
                         | NumberField::EdgeLightWidth
                         | NumberField::EdgeLightTrail
                         | NumberField::SoundVolume
@@ -356,6 +357,9 @@ impl SettingsWindow {
                 }
                 NumberField::LongMessageLines => {
                     self.save_preference(Preference::ChatLongMessageLines(value as u32), cx)
+                }
+                NumberField::WizzShake => {
+                    self.save_preference(Preference::ChatWizzShake(value as u8), cx)
                 }
                 NumberField::EdgeLightWidth => {
                     self.save_preference(Preference::EdgeLightWidth(value as u8), cx)

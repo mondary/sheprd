@@ -16,6 +16,8 @@ pub(crate) enum Preference {
     },
     /// `[chat] auto_convert`: whether new terminal agents move into chats.
     ChatAutoConvert(bool),
+    /// `[chat] auto_rename_spaces`: whether unnamed spaces are renamed in the background after an agent round trip (retrying up to 3 when context is insufficient).
+    ChatAutoRenameSpaces(bool),
     /// `[chat] code_line_numbers`: whether code blocks number their lines.
     ChatCodeLineNumbers(bool),
     /// `[chat] code_stripes`: whether code blocks alternate line backgrounds.
@@ -46,16 +48,22 @@ pub(crate) enum Preference {
     ChatLayout(ChatLayoutMode),
     /// `[chat] max_width`: the reading column, or zero for full width.
     ChatMaxWidth(u16),
+    /// `[chat] rail`: what draws the right-hand pane beside a chat.
+    ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
+    /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
+    ChatWizzShake(u8),
     ConfirmCloseTab(bool),
     /// `language`: `system` or the BCP 47 tag the windows show.
     Language(sheprd_i18n::Language),
     ConfirmClosePane(bool),
     ConfirmCloseWorkspace(bool),
     RemoveMergedWorktrees(bool),
+    /// `auto_pull`: periodically fetch remotes and fast-forward local branches.
+    AutoPull(bool),
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -80,6 +88,8 @@ pub(crate) enum Preference {
     StatusIcons(StatusIcons),
     /// `[tab_labels] agent_title`: unnamed tabs show their agent's title.
     TabAgentTitle(bool),
+    /// `[tab_labels] backend`: tabs draw their backend in a corner.
+    TabBackend(bool),
     /// `tab_layout`: how tab strips draw their tabs.
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
@@ -94,7 +104,12 @@ pub(crate) enum Preference {
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
-    NotificationEnabled(Option<bool>),
+    /// `[notifications] delivery`: Sheprd's own, never Herdr's shared
+    /// setting; `None` removes the key.
+    NotificationDelivery(Option<NotificationDelivery>),
+    /// `[notifications] when_closed`: whether `sheprd-notify` posts while no
+    /// window runs.
+    NotificationWhenClosed(bool),
     NotificationDelay(Option<u64>),
     NotificationPosition(Option<ToastHerdrPosition>),
     /// `[notifications] finished`: GUI-only, so there is no shared value to follow.
@@ -226,6 +241,9 @@ impl Config {
                 Preference::ChatAutoConvert(value) => {
                     (Some("chat"), "auto_convert", Some(value.into()))
                 }
+                Preference::ChatAutoRenameSpaces(value) => {
+                    (Some("chat"), "auto_rename_spaces", Some(value.into()))
+                }
                 Preference::ChatCodeLineNumbers(value) => {
                     (Some("chat"), "code_line_numbers", Some(value.into()))
                 }
@@ -275,10 +293,15 @@ impl Config {
                     chat::check_max_width(width)?;
                     (Some("chat"), "max_width", Some(i64::from(width).into()))
                 }
+                Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
+                Preference::ChatWizzShake(value) => {
+                    chat::check_wizz_shake(value)?;
+                    (Some("chat"), "wizz_shake", Some(i64::from(value).into()))
+                }
                 Preference::ConfirmCloseTab(value) => {
                     (None, "confirm_close_tab", Some(value.into()))
                 }
@@ -294,6 +317,7 @@ impl Config {
                 Preference::RemoveMergedWorktrees(value) => {
                     (None, "remove_merged_worktrees", Some(value.into()))
                 }
+                Preference::AutoPull(value) => (None, "auto_pull", Some(value.into())),
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))
@@ -362,6 +386,9 @@ impl Config {
                 Preference::TabAgentTitle(value) => {
                     (Some("tab_labels"), "agent_title", Some(value.into()))
                 }
+                Preference::TabBackend(value) => {
+                    (Some("tab_labels"), "backend", Some(value.into()))
+                }
                 Preference::TabLayout(mode) => (None, "tab_layout", Some(mode.name().into())),
                 Preference::UndoCloseTab(value) => {
                     (Some("undo_close_tab"), "enabled", Some(value.into()))
@@ -369,8 +396,13 @@ impl Config {
                 Preference::FocusFollowsMouse(value) => {
                     (None, "focus_follows_mouse", Some(value.into()))
                 }
-                Preference::NotificationEnabled(value) => {
-                    (Some("notifications"), "enabled", value.map(Into::into))
+                Preference::NotificationDelivery(value) => (
+                    Some("notifications"),
+                    "delivery",
+                    value.map(|value| value.name().into()),
+                ),
+                Preference::NotificationWhenClosed(value) => {
+                    (Some("notifications"), "when_closed", Some(value.into()))
                 }
                 Preference::NotificationDelay(value) => {
                     if value.is_some_and(|value| value > 3600) {

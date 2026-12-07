@@ -58,6 +58,9 @@ pub enum Command {
     /// Collapses every host in the sidebar, or expands them all when they
     /// all are.
     ToggleAllHosts,
+    /// Pauses every saved remote host (leaving Local connected), or resumes
+    /// them all when every one of them is already paused.
+    TogglePauseRemoteHosts,
     /// Moves keyboard focus to the next of the terminal, the title bar, the
     /// sidebar, and the status bar, where Tab moves between controls.
     FocusNextRegion,
@@ -79,6 +82,9 @@ pub enum Command {
     /// Moves the focused terminal agent into a chat, in the same pane and
     /// conversation.
     ConvertToChat,
+    /// Lists the focused chat's earlier sessions of its project, as a typed
+    /// `/resume` does, to continue one as a chat.
+    ResumeChat,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,
@@ -639,6 +645,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         message: "commands-toggle-all-hosts",
     },
     CommandInfo {
+        command: Command::TogglePauseRemoteHosts,
+        name: "toggle_pause_remote_hosts",
+        message: "commands-toggle-pause-remote-hosts",
+    },
+    CommandInfo {
         command: Command::FocusNextRegion,
         name: "focus_next_region",
         message: "commands-focus-next-region",
@@ -688,6 +699,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::ConvertToChat,
         name: "convert_to_chat",
         message: "commands-convert-to-chat",
+    },
+    CommandInfo {
+        command: Command::ResumeChat,
+        name: "resume_chat",
+        message: "commands-resume-chat",
     },
     CommandInfo {
         command: Command::IncreaseFontSize,

@@ -21,7 +21,18 @@ public struct NewOptions: Codable, Hashable, Sendable {
     /// Keeps the chosen agent when offered, otherwise selects the first
     /// available one. An empty list has no valid selection.
     public func agent(preferring id: String) -> AgentChoice? {
-        agents.first { $0.id == id } ?? agents.first
+        agent(preferring: [id])
+    }
+
+    /// Keeps the first offered agent named in `ids`, skipping empty and
+    /// `nil` entries, otherwise selects the first available one. An empty
+    /// list has no valid selection.
+    public func agent(preferring ids: [String?]) -> AgentChoice? {
+        for id in ids {
+            guard let id, !id.isEmpty else { continue }
+            if let match = agents.first(where: { $0.id == id }) { return match }
+        }
+        return agents.first
     }
 
     /// Every folder offered, recent ones first, once each.
@@ -245,5 +256,42 @@ public struct Created: Codable, Hashable, Sendable {
         pane = try c.decodeIfPresent(String.self, forKey: .pane)
         prompted = try c.decodeIfPresent(Bool.self, forKey: .prompted) ?? false
         started = try c.decodeIfPresent(Bool.self, forKey: .started)
+    }
+}
+
+/// What a background creation (`POST /api/v2/creations`) is doing, or how
+/// it ended. A step a newer computer adds reads as `.working`.
+public enum CreationStep: String, Codable, Hashable, Sendable {
+    case fetching
+    case checkingOut = "checking_out"
+    case opening
+    case startingChat = "starting_chat"
+    case done
+    case failed
+    case working
+
+    public init(from decoder: Decoder) throws {
+        self = CreationStep(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .working
+    }
+}
+
+/// What `POST /api/v2/creations` answers, at once.
+public struct CreationAccepted: Codable, Hashable, Sendable {
+    public var id: String
+    public var step: CreationStep
+}
+
+/// What `GET /api/v2/creations/{id}` answers.
+public struct CreationStatus: Codable, Hashable, Sendable {
+    public var step: CreationStep
+    public var elapsedMs: UInt64
+    /// Once `.done`.
+    public var created: Created?
+    /// Once `.failed`: what the form would have shown.
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case step, created, error
+        case elapsedMs = "elapsed_ms"
     }
 }

@@ -19,6 +19,7 @@ mod media;
 mod model;
 pub mod mux;
 pub mod naming;
+pub mod next_step;
 mod origin;
 pub mod picks;
 mod private;
@@ -37,7 +38,9 @@ pub use endpoint::{
     endpoint_dir_with, endpoint_path,
 };
 pub use error::{Error, Result};
-pub use frame::{MAX_FRAME_SIZE, encode_frame, read_frame, write_frame};
+pub use frame::{
+    MAX_FRAME_SIZE, encode_frame, encode_frame_into, read_frame, write_frame, write_frame_buffered,
+};
 pub use guest::{
     GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, MAX_GUEST_NAME, MAX_GUEST_PROMPT_SIZE,
     MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows_as_written,

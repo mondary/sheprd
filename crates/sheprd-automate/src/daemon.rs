@@ -18,7 +18,7 @@ use crate::{
 use jiff::Timestamp;
 use sheprd_automation::{
     Plan, Schedule, Source, due,
-    report::{ForEach, Reason, RunInput, RunState},
+    report::{InputKind, Reason, RunInput, RunState},
 };
 use std::{
     collections::HashMap,
@@ -26,7 +26,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -114,6 +114,9 @@ struct Daemon<'a> {
     log: Logbook,
     settings: Settings,
     drive: Drive,
+    /// Every drive driven since the daemon started, `drive` last, which the
+    /// sampler reads so agents of an earlier backend are still seen to end.
+    sampled: Arc<Mutex<Vec<Drive>>>,
     loaded: HashMap<String, Loaded>,
     live: HashMap<String, Live>,
     slots: Arc<Slots>,
@@ -140,10 +143,11 @@ pub fn serve(paths: &Paths) -> Result<()> {
     let drive = Drive::new(&settings);
     log.info(format!("driving {}", drive.terminals().name()));
     let stop_sampler = Arc::new(AtomicBool::new(false));
+    let sampled = Arc::new(Mutex::new(vec![drive.clone()]));
     let sampler = {
         let (paths, drive, log, stop) = (
             paths.clone(),
-            drive.clone(),
+            sampled.clone(),
             log.clone(),
             stop_sampler.clone(),
         );
@@ -156,6 +160,7 @@ pub fn serve(paths: &Paths) -> Result<()> {
         log,
         settings,
         drive,
+        sampled,
         loaded: HashMap::new(),
         live: HashMap::new(),
         slots: Arc::default(),
@@ -193,6 +198,16 @@ impl Daemon<'_> {
                     Err(error) => self
                         .log
                         .warn(format!("settings: {error}; keeping the previous ones")),
+                }
+                // A changed backend, here or in the desktop's settings,
+                // applies from the next run on.
+                if self.drive.follow(Drive::new(&self.settings)) {
+                    self.log
+                        .info(format!("driving {}", self.drive.terminals().name()));
+                    let mut sampled = self.sampled.lock().unwrap_or_else(PoisonError::into_inner);
+                    let terminals = self.drive.terminals();
+                    sampled.retain(|drive| drive.terminals() != terminals);
+                    sampled.push(self.drive.clone());
                 }
                 self.refresh(now)?;
                 next_scan = now + SCAN_EVERY;
@@ -604,22 +619,21 @@ pub(crate) fn manual_trigger(plan: &Plan, wanted: Option<&str>) -> Option<usize>
     }
 }
 
-/// The trigger a run with an input starts: one declared `for_each` of the
-/// input's kind (`pr` for a pane, `space` for spaces), by name or number
-/// when given, else the first such trigger.
+/// The trigger a run with an input starts: one accepting the input's kind
+/// (or `pr` when a single `--pane` targets a `pr` trigger), by name or number
+/// when given, else the first matching trigger.
 pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput) -> Option<usize> {
-    let kind = match input {
-        RunInput::Pane(_) => ForEach::Pr,
-        RunInput::Spaces(_) => ForEach::Space,
+    let find_for = |kind: InputKind| {
+        let index = match wanted {
+            Some(_) => manual_trigger(plan, wanted)?,
+            None => plan
+                .triggers
+                .iter()
+                .position(|trigger| trigger.for_each == Some(kind))?,
+        };
+        (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
     };
-    let index = match wanted {
-        Some(_) => manual_trigger(plan, wanted)?,
-        None => plan
-            .triggers
-            .iter()
-            .position(|trigger| trigger.for_each == Some(kind))?,
-    };
-    (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
+    find_for(input.kind).or_else(|| input.single_pane_id().and_then(|_| find_for(InputKind::Pr)))
 }
 
 #[cfg(all(test, unix))]

@@ -162,9 +162,25 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
                     } else {
                         "tools off"
                     };
+                    let card = match share.card {
+                        sheprd_remote_control::control::sharing::ShareCard::None => "",
+                        sheprd_remote_control::control::sharing::ShareCard::Activity => {
+                            " · activity card"
+                        }
+                        sheprd_remote_control::control::sharing::ShareCard::Transcript => {
+                            " · transcript card"
+                        }
+                    };
                     format!(
-                        "{}  pane={}  {} · {} · {} grant(s) · {}",
-                        share.share, share.pane, history, tools, share.grants, share.relay
+                        "{}  pane={}  {} · {}{} · {} grant(s) · {} watching · {}",
+                        share.share,
+                        share.pane,
+                        history,
+                        tools,
+                        card,
+                        share.grants,
+                        share.viewers,
+                        share.relay
                     )
                 })
                 .collect();
@@ -192,6 +208,12 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
         ),
         format!("Chats: {}", status.chats),
     ];
+    if let Some(holder) = &status.port_held_by {
+        lines.push(format!(
+            "Port {} is held by {holder}: phones reach this computer through its relays until it frees",
+            status.port
+        ));
+    }
     if !status.herdr {
         lines.push("Herdr is not running on this computer".to_owned());
     }

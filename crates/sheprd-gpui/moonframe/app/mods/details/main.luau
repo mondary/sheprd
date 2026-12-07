@@ -63,10 +63,9 @@ local function material_folder(name: string?, open: boolean, material: any): str
 	local folders = material and material.folders
 	if not folders then return nil end
 	local index = if name then folders.names[string.lower(name)] else nil
-	-- Only a folder the theme names gets its own icon; anything else falls
-	-- back to the plain folder glyph the rest of the UI draws.
-	local icons = if index then folders.styles[index] else nil
-	local icon = icons and icons[if open then 2 else 1]
+	local pair = if index then folders.styles[index] else folders.root
+	local icons = pair or folders.default or {}
+	local icon = icons[if open then 2 else 1]
 	return if icon then `{material.dir}/{icon}` else nil
 end
 
@@ -314,7 +313,7 @@ local function git_pane(focused, data, material, theme, active)
 	local git = if loaded then data.git else nil
 	local rows = {}
 	local provider = "provider:sheprd_details"
-	if loaded and #data.repos > 1 then
+	if loaded and #(data.repos or {}) > 1 then
 		for _, repo in data.repos do
 			table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
 		end

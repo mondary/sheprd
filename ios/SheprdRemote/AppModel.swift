@@ -34,9 +34,41 @@ enum Route: Codable, Hashable {
         }
     }
 
+    /// Whether this and `other` show the same pane (as chat or terminal),
+    /// under whatever title.
+    func showsSamePane(as other: Route) -> Bool {
+        switch (self, other) {
+        case let (.chat(one, _), .chat(two, _)),
+             let (.term(one, _), .term(two, _)),
+             let (.chat(one, _), .term(two, _)),
+             let (.term(one, _), .chat(two, _)):
+            one == two
+        default:
+            false
+        }
+    }
+
     /// Whether this shows the terminal of `pane`, under whatever title.
     func showsTerminal(_ pane: PaneKey) -> Bool {
         if case let .term(key, _) = self { key == pane } else { false }
+    }
+
+    /// Applies an incoming `pendingRoute` to a compact navigation stack:
+    /// drops a replaced terminal, pops back if the same tab is already in
+    /// the stack, replaces the top when switching a pane between its chat
+    /// and terminal views, and otherwise pushes.
+    static func navigate(_ route: Route, in path: inout [Route], replacing replaced: PaneKey? = nil) {
+        if let replaced { path.removeAll { $0.showsTerminal(replaced) } }
+        if path.last?.opensSameTab(as: route) == true { return }
+        if let index = path.lastIndex(where: { $0.opensSameTab(as: route) }) {
+            path.removeSubrange((index + 1)...)
+            return
+        }
+        if path.last?.showsSamePane(as: route) == true {
+            path[path.count - 1] = route
+            return
+        }
+        path.append(route)
     }
 }
 
@@ -73,6 +105,8 @@ final class AppModel {
     /// The workspace a tab on Home asked to go to; the root view shows it
     /// and clears it.
     var pendingWorkspace: WorkspaceKey?
+    /// A computer whose page the Workspaces tab opens, as an agent asked.
+    var pendingComputer: String?
     /// The computer of the workspace or tab last opened, which a new
     /// workspace starts on. Kept on this phone across launches.
     @ObservationIgnored var recentDevice = UserDefaults.standard.string(forKey: "recentDevice") {
@@ -116,11 +150,21 @@ final class AppModel {
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
+    /// New workspaces computers are making in the background.
+    var creations: [PendingCreation] = []
+    /// Counts every move between screens, so a workspace made in the
+    /// background knows whether the person moved since asking. Nothing
+    /// draws it.
+    @ObservationIgnored var navigations = 0
     /// The alert's title for `notice`, when it is not a send that failed.
     var noticeTitle: String?
     /// What each chat's composer held when the person left it, kept
     /// until they come back, for as long as the app runs.
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
+    /// The agent message whose suggested next message (`NextStep`) each
+    /// chat's composer no longer offers: dismissed, edited, or sent. Kept
+    /// for as long as the app runs.
+    var spentNextSteps: [PaneKey: EntryId] = [:]
 
     private static func savedStartChoices() -> [String: StartChoice] {
         UserDefaults.standard.data(forKey: "startChoices")
@@ -534,6 +578,17 @@ final class AppModel {
         }
     }
 
+    /// Whether the person is reading the chat or terminal of `pane` on the
+    /// computer whose CA has the hex fingerprint `computer`: a screen shows
+    /// it and the app lock does not cover it.
+    func shows(computer: String, pane: String) -> Bool {
+        guard !LockState.shared.hidesNames,
+              let fingerprint = Fingerprint(computer),
+              let device = computers.first(where: { $0.fingerprint == fingerprint })?.device
+        else { return false }
+        return fleet.shows(PaneKey(device: device, pane: pane))
+    }
+
     /// Opens a Live Activity's or notification's link in the app. When a
     /// question notification carried the full `question`, seeds it on the
     /// chat so the sheet shows at once before the computer answers.
@@ -547,23 +602,34 @@ final class AppModel {
             message = "\(link.computer.isEmpty ? "That computer" : link.computer) is not paired with this phone."
             return
         }
-        let key = PaneKey(device: computer.device, pane: link.pane)
         // An agent in a plain terminal alerts too, and opens its terminal,
-        // even before this phone has heard of a new one.
+        // even before this phone has heard of a new one. When the computer
+        // shows its conversation as a chat, links open the chat view even if
+        // an older daemon's alert or Live Activity carried `terminal: true`.
         let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
-        // Its conversation, when the computer shows the agent's as a chat.
-        if !link.terminal, let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
-            if let question { fleet.seedQuestion(question, for: key) }
-            pendingRoute = .chat(key, title: title)
-            return
+        let chat = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
+        let route = Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
+        if case let .chat(key, _) = route, let question {
+            fleet.seedQuestion(question, for: key)
         }
-        if link.terminal || terminal != nil {
-            pendingRoute = .term(key, title: terminal?.terminal.label ?? "Terminal")
-            return
+        pendingRoute = route
+    }
+
+    static func route(for link: ChatLink, device: String, terminal: TerminalItem?, chat: ChatItem?) -> Route {
+        let key = PaneKey(device: device, pane: link.pane)
+        if let terminal {
+            if terminal.terminal.opensAsChat(pane: link.pane) || !link.terminal {
+                let title = terminal.agent?.pane == link.pane
+                    ? terminal.title
+                    : terminal.terminal.panes.first { $0.pane == link.pane }?.label ?? terminal.terminal.label
+                return .chat(key, title: title)
+            }
+            return .term(key, title: terminal.terminal.label)
         }
-        if let question { fleet.seedQuestion(question, for: key) }
-        let title = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }?.chat.title
-        pendingRoute = .chat(key, title: title ?? "Chat")
+        if link.terminal {
+            return .term(key, title: "Terminal")
+        }
+        return .chat(key, title: chat?.chat.title ?? "Chat")
     }
 
     /// The computers nearby whose pairing dialog is open now, by

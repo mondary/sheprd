@@ -100,8 +100,9 @@ custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
 and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
 agent interaction cues too. The same values are available as
 `[edge_light] enabled`, `color`, `width` and `trail` in `config-gpui.toml`.
-It does not follow Reduce Motion: the explicit switch is the only thing that
-stops it.
+While macOS's **Reduce motion** (System Settings > Accessibility > Display)
+is on, it holds still: the edge keeps the status's steady color and drops the
+traveling light. Only the switch hides it entirely.
 
 ## Changing it
 
@@ -121,7 +122,7 @@ shows in the log when one appears: `unknown key` names it.
 
 | Field | Holds |
 | --- | --- |
-| `devices` | Each device the sidebar lists, in its order: `id`, `label`, `selected`, `connected`, `enabled`, `removing`, `collapsed`, `wash` (host tint as #rrggbbaa), `opacity` (row opacity for group-dim), `load` (its machine's load in the shape of `app.sheprd_load` below: `cpu` and `memory` while the load is shown, and `gpu`, with `busy` and `memory`, while the sidebar shows the GPU, with their `history` and `meter` once `sidebar_load = "detailed"`), `load_lines` (whether the load takes lines of its own under the name, as `sidebar_load` asks, rather than shares beside it), `search` (every workspace, folded or not, with `label`, `branch` and `note`, for the sidebar's search), and `workspaces`, its visible rows (fields as below, plus `endpoint`, `group`, `fold_glyph` and `collapsed` on a checkout that folds its worktrees, `note`, `muted`, `teleported`) |
+| `devices` | Each device the sidebar lists, in its order: `id`, `label`, `selected`, `connected`, `enabled`, `removing`, `collapsed`, `wash` (host tint as #rrggbbaa), `opacity` (row opacity for group-dim), `load_lines` (whether the load takes lines of its own under the name, as `sidebar_load` asks, rather than shares beside it), `search` (every workspace, folded or not, with `label`, `branch` and `note`, for the sidebar's search), and `workspaces`, its visible rows (fields as below, plus `endpoint`, `group`, `fold_glyph` and `collapsed` on a checkout that folds its worktrees, `note`, `muted`, `teleported`) |
 | `multi` | Whether several devices are listed, so each shows a header |
 | `device_picker` | The device picker: `footer` (`label`, `initials` beside the activity bar, `hosts`, `connected`, `adding`, `settings` (its tooltip, without the bar), `aria`, `shown`, `width`), `online` and `wash` (the connected dot's and the current line's colors), `open`, and while open `sheet`: `activity` (`heading`, `overview`, `working`, `blocked`, `bars` of `working` and `blocked`, or `false` before a step was seen, and their `peak`), `heading`, `hint`, `selected` (the line the keys are on), `lines` (each `kind`: `all`, `device`, `session`, `add`, `note` or `error`; the lines the keys reach have `ordinal`, `key`, `label`, `detail`, `checked`, `enabled`, and `online`, a device its session `chip` (`word`, `session`, `open`, `hint`), a session `delete` (whether it can be deleted now); a note or error its `text`), and `adding` (cloud machines still being added) |
 | `moonframe_tools` | Whether the stock layout shows the editor, worktree details control and chat turn timeline |
@@ -144,6 +145,7 @@ runs only the views that read them:
 
 | Provider | Holds |
 | --- | --- |
+| `app.sheprd_device_load` | Each listed device's load by its `id`, apart from `app.sheprd` so that a sample, every few seconds, runs only the views that show it: in the shape of `app.sheprd_load`, `cpu` and `memory` while the load is shown, and `gpu`, with `busy` and `memory`, while the sidebar shows the GPU, with their `history` and `meter` once `sidebar_load = "detailed"`. A device without a reading has no entry |
 | `app.sheprd_load` | The selected host's load as Sheprd's own status bar shows it, or `nil` while hidden: `cpu` and `memory` as percentages with `cpu_color` and `memory_color`, the labels `cpu_label` and `memory_label` in `label_color`, and while the bar is detailed `history` (the CPU sparkline, oldest first: `value` as a fraction and `color`, or `false` before it is sampled), `meter` (memory: `used`, `color`) and `track`; `unavailable` when the host never answered. While the GPU is shown and the host has a card, `gpu` holds its line, alone when CPU and memory are hidden: `busy` and `memory` (video memory) as percentages with `busy_color` and `memory_color`, the labels `busy_label` and `memory_label` in `label_color`, and while its detail is detailed `history` (of `busy`), `meter` (of `memory`) and `track` |
 | `app.sheprd_theme` | `accent`, `active`, `added` and `removed` (change counts), `background`, `danger`, `dirty` and `dirty_ink` (the uncommitted-work chip), `foreground`, `muted`, `on_accent` and `on_muted` (text over those), `sidebar`, `sidebar_size` (the named size nearest the sidebar font's size over the UI size), `status` (each agent status's color), `subtext`, `success`, `surface`, `warning` |
 

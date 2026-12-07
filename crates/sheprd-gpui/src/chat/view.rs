@@ -16,14 +16,17 @@ mod embeds;
 mod entries;
 mod files;
 pub(super) mod guest;
+mod history;
 mod jump;
 mod layout;
 mod loading;
+mod luau;
 mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod rail;
+pub(crate) mod rail;
+mod resume;
 mod rich;
 pub(crate) mod running;
 pub(crate) mod selection;
@@ -311,7 +314,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = place.bounds();
-        let rail_shows = Self::chat_rail_shows(chat, bounds);
+        let rail_shows = self.chat_rail_shows(chat, bounds);
         let theme = &self.theme;
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
@@ -452,9 +455,10 @@ impl SheprdWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when_some(Self::chat_wizz_shake(chat, cx), |view, (dx, dy)| {
-                        view.relative().left(px(dx)).top(px(dy))
-                    })
+                    .when_some(
+                        Self::chat_wizz_shake(chat, self.config.chat.wizz_shake, cx),
+                        |view, (dx, dy)| view.relative().left(px(dx)).top(px(dy)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -649,22 +653,18 @@ impl SheprdWindow {
     /// The check that asks for another frame when this chat's pages moved
     /// into or out of view; see [`super::page`].
     fn chat_pages_check(&self, chat: &ChatPane) -> Option<AnyElement> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            if chat.pages.is_empty() {
-                return None;
-            }
-            let ids = chat.pages.iter().map(|page| page.id).collect();
-            Some(
-                self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
-                    .into_any_element(),
-            )
+        if chat.pages.is_empty() {
+            return None;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = chat;
-            None
-        }
+        let pages = chat
+            .pages
+            .iter()
+            .map(|page| (page.id, page.height))
+            .collect();
+        Some(
+            self.chat_pages_settle(pages, self.chats.presented.clone())
+                .into_any_element(),
+        )
     }
 
     /// The terminal's background where no page shows, for the window's
@@ -777,6 +777,7 @@ impl SheprdWindow {
             let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
             let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
+            let viewers = crate::remote::Supervisor::pane_viewers(&share_key, cx).unwrap_or(0);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -791,10 +792,10 @@ impl SheprdWindow {
                         .size(px(12.))
                         .text_color(ink),
                 )
-                .child(if sharing {
-                    fl!("chat-sharing")
-                } else {
-                    fl!("chat-share")
+                .child(match (sharing, viewers) {
+                    (true, 0) => fl!("chat-sharing"),
+                    (true, count) => fl!("chat-sharing-watching", count = count),
+                    (false, _) => fl!("chat-share"),
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();

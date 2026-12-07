@@ -17,6 +17,14 @@ struct RootView: View {
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
+
+    /// Where the window stands, for `countsMoves`.
+    private struct Place: Equatable {
+        var tab: RootTab
+        var home: [Route]
+        var workspaces: NavigationPath
+        var selection: Route?
+    }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -53,6 +61,9 @@ struct RootView: View {
         .onChange(of: wide ? nil : compactFront, initial: true) { _, front in
             if let front { model.agents.front = front }
         }
+        // Any move counts, even within a tab's stack, so a workspace made
+        // in the background opens by itself only if the person stayed put.
+        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, selection: selection))
         // Folding or unfolding keeps the open chat or terminal open.
         .onChange(of: wide) { _, nowWide in
             if nowWide {
@@ -148,10 +159,7 @@ struct RootView: View {
                 workspacesPath.append(route)
             } else {
                 tab = .home
-                if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                if homePath.last?.opensSameTab(as: route) != true {
-                    homePath.append(route)
-                }
+                Route.navigate(route, in: &homePath, replacing: replaced)
             }
             model.pendingRoute = nil
         }
@@ -206,7 +214,7 @@ struct RootView: View {
                 .slidesTabBar(hidden: !homePath.isEmpty || !model.hasComputers)
                 .connectionToast(pairing: $window.pairing)
             }
-            .badge(model.fleet.waiting)
+            .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes() }
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
@@ -324,6 +332,8 @@ extension RootView {
             model.pendingRoute = .chat(.activitySample, title: "Rail on iOS")
         } else if defaults.string(forKey: "sampleChat") == "effects" {
             model.pendingRoute = .chat(.effectsSample, title: "Release checks")
+        } else if defaults.string(forKey: "sampleChat") == "bench" {
+            model.pendingRoute = .chat(.benchSample, title: "Scroll performance")
         } else if defaults.bool(forKey: "sampleChat") {
             model.pendingRoute = .chat(.sample, title: "Weather widget")
         }
@@ -334,6 +344,7 @@ extension RootView {
             }
         }
         await PullRequestsBench.runIfAsked(model: model)
+        await HomeBench.runIfAsked()
     }
 }
 #endif

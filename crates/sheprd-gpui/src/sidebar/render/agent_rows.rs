@@ -193,8 +193,15 @@ impl SheprdWindow {
         let name = tab_name.as_deref().unwrap_or(agent_name);
         let pane = agent.pane().filter(|pane| pane != name);
         let place = (!nested).then(|| agent.place()).flatten();
-        let status = status_text(agent.status());
-        let state = agent.state_label(&status);
+        // Working while its chat still runs something after the turn; the
+        // integration's own words name the status the daemon reported.
+        let shown = self.listed_status(index, &agent);
+        let status = status_text(shown);
+        let state = if shown == agent.status() {
+            agent.state_label(&status)
+        } else {
+            std::borrow::Cow::Borrowed(status.as_str())
+        };
         let spoken = crate::sidebar::accessibility::agent_name(
             agent_name,
             pane.as_deref(),
@@ -216,18 +223,32 @@ impl SheprdWindow {
         let star = self.agent_star(index, &agent, cx);
         let unread = self.unread_dot(index, &agent, cx);
         let draft = self.draft_pencil(index, &agent, unread.is_some());
-        // The text ends before the pencil rather than running under it.
+        // A shared agent's guest count sits before the pencil and the dot.
+        let marks = if draft.is_some() {
+            crate::sidebar::agents::drafted::draft_reserve(unread.is_some())
+        } else if unread.is_some() {
+            crate::sidebar::agents::drafted::draft_reserve(false)
+        } else {
+            0.
+        };
+        let watching = self.watching_mark(index, &agent, marks, cx);
+        // The text ends before the pencil and the count rather than running
+        // under them.
+        let reserve = if draft.is_some() { marks } else { 0. }
+            + if watching.is_some() {
+                crate::sidebar::agents::watching::WATCHING_SLOT
+            } else {
+                0.
+            };
         let narrowed;
-        let row_cx = match draft {
-            Some(_) => {
-                narrowed = RowContext {
-                    width: row_cx.width
-                        - crate::sidebar::agents::drafted::draft_reserve(unread.is_some()),
-                    ..*row_cx
-                };
-                &narrowed
-            }
-            None => row_cx,
+        let row_cx = if reserve > 0. {
+            narrowed = RowContext {
+                width: row_cx.width - reserve,
+                ..*row_cx
+            };
+            &narrowed
+        } else {
+            row_cx
         };
         Cell::new(
             rows,
@@ -235,7 +256,7 @@ impl SheprdWindow {
                 key: format!("agent-{id}"),
                 name,
                 icon,
-                status: agent.status(),
+                status: shown,
                 place,
                 pane,
                 status_text: self
@@ -254,6 +275,7 @@ impl SheprdWindow {
         .when_some(star, |row, star| row.relative().child(star))
         .when_some(unread, |row, dot| row.relative().child(dot))
         .when_some(draft, |row, pencil| row.relative().child(pencil))
+        .when_some(watching, |row, count| row.relative().child(count))
         .when(gap > 0., |row| row.mt(px(gap)))
         .id(SharedString::from(format!("agent-{endpoint_id}-{id}")))
         .role(Role::ListItem)

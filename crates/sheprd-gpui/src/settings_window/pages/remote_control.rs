@@ -7,7 +7,6 @@
 
 use super::{SettingsWindow, on_value, ui};
 use crate::direction::Logical;
-use crate::window::main_window::MainWindow;
 use crate::{
     config::{
         preferences::Preference,
@@ -340,6 +339,20 @@ impl SettingsWindow {
                 ui::button(theme, "remote-retry", fl!("settings-remote-retry"), !busy)
                     .on_click(cx.listener(|_, _, _, cx| Supervisor::retry(cx))),
             );
+        } else if enabled && matches!(health, Health::NotRunning(_)) {
+            switch_row = switch_row.control(
+                ui::button(
+                    theme,
+                    "remote-status-restart",
+                    fl!("settings-remote-restart-button"),
+                    !busy,
+                )
+                .when(!busy, |button| {
+                    button.on_click(cx.listener(|_, _, _, cx| {
+                        Supervisor::restart(cx);
+                    }))
+                }),
+            );
         }
         let files = self.remote.files || matches!(remote.certificate, Certificate::Files { .. });
         let certificate_note = match (files, status) {
@@ -562,14 +575,6 @@ impl SettingsWindow {
                 None,
             ))
             .child(devices_card)
-            .child(ui::section(theme, &fl!("settings-drill-fleet"), None))
-            .child(ui::card(theme).child(self.drill_row(
-                "remote-drill-fleet",
-                Section::Fleet,
-                None,
-                true,
-                cx,
-            )))
     }
 
     /// Pairing first, where it cannot be missed: what the page is for most
@@ -875,25 +880,13 @@ impl SettingsWindow {
             .children(rows)
     }
 
-    /// Opens the pairing dialog in the window these settings came from.
+    /// Opens the pairing window for the window these settings came from.
     fn pair_remote(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.source.upgrade() else {
             self.error = Some(fl!("settings-remote-pair-no-window"));
             cx.notify();
             return;
         };
-        let target = source.entity_id();
-        for handle in MainWindow::all(cx) {
-            let _ = handle.update(cx, |view, window, cx| {
-                if cx.entity_id() != target {
-                    return;
-                }
-                window.activate_window();
-                if !view.open_remote_pairing(window, cx) {
-                    view.local_error = Some(fl!("settings-remote-pair-dialog-open"));
-                    cx.notify();
-                }
-            });
-        }
+        source.update(cx, |view, cx| view.open_remote_pairing(cx));
     }
 }

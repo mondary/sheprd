@@ -356,7 +356,8 @@ impl SheprdWindow {
     ) {
         if self.menu.page.is_some() {
             // The palette and the devices rail read Ctrl-Tab themselves.
-            if command.is_recent_pane() {
+            if command.is_recent_pane() || command == Command::FocusNextRegion {
+                // The dialog also owns F6 when it offers a guarded confirmation.
                 cx.propagate();
             }
             return;
@@ -374,13 +375,9 @@ impl SheprdWindow {
         // A workspace the app keeps has no Herdr 1 panes: a pane command no
         // herdr-core pane took must not reach Herdr 1's focused one. A review
         // in front still searches its changes.
-        let searches_review = matches!(
-            command,
-            Command::Find | Command::FindNext | Command::FindPrevious
-        ) && self.focused_review(window, cx).is_some();
         if self.kept_in_front().is_some()
             && crate::core_terminals::acts_on_panes(command)
-            && !searches_review
+            && !self.searches_review(command, window, cx)
         {
             return;
         }
@@ -466,13 +463,14 @@ impl SheprdWindow {
                 return;
             }
             Command::ToggleAnnotate => {
-                #[cfg(any(target_os = "macos", windows))]
-                self.toggle_shown_annotating(window, cx);
-                #[cfg(not(any(target_os = "macos", windows)))]
-                self.show_flash(
-                    Flash::warning(fl!("window-notices-annotate-pages-unsupported")),
-                    cx,
-                );
+                if crate::browser::embedded() {
+                    self.toggle_shown_annotating(window, cx);
+                } else {
+                    self.show_flash(
+                        Flash::warning(fl!("window-notices-annotate-pages-unsupported")),
+                        cx,
+                    );
+                }
                 return;
             }
             Command::SplitEditor => {
@@ -496,7 +494,7 @@ impl SheprdWindow {
                 return;
             }
             Command::RemotePair => {
-                self.open_remote_pairing(window, cx);
+                self.open_remote_pairing(cx);
                 return;
             }
             Command::InstallBrowserSkill => {
@@ -564,6 +562,7 @@ impl SheprdWindow {
             // A new workspace starts where the one in front is.
             Command::Workspace if self.new_workspaces_use_core() => {
                 let cwd = self.front_workspace_cwd();
+                self.record_kept_space_backend(cx);
                 self.dismiss_menu(window, cx);
                 self.new_kept_workspace(None, cwd, cx);
                 return;
@@ -666,6 +665,10 @@ impl SheprdWindow {
                 self.toggle_all_devices(cx);
                 return;
             }
+            Command::TogglePauseRemoteHosts => {
+                self.toggle_remote_devices_paused(cx);
+                return;
+            }
             Command::ToggleZenMode => {
                 self.toggle_zen(window, cx);
                 return;
@@ -684,13 +687,21 @@ impl SheprdWindow {
             }
             Command::NewTmuxTerminal => {
                 #[cfg(feature = "tmux")]
-                self.new_provider_terminal(Some(crate::config::TerminalBackend::Tmux), window, cx);
+                {
+                    self.new_provider_terminal(
+                        Some(crate::config::TerminalBackend::Tmux),
+                        window,
+                        cx,
+                    );
+                    self.record_space_backend(crate::config::TerminalBackend::Tmux, cx);
+                }
                 #[cfg(not(feature = "tmux"))]
                 self.show_flash(Flash::warning(fl!("core-terminals-tmux-disabled")), cx);
                 return;
             }
             Command::NewCoreTerminal => {
                 self.new_provider_terminal(Some(crate::config::TerminalBackend::Core), window, cx);
+                self.record_space_backend(crate::config::TerminalBackend::Core, cx);
                 return;
             }
             // A herdr-core pane with the keyboard mirrors itself above.
@@ -702,6 +713,7 @@ impl SheprdWindow {
                 self.convert_to_chat_or_flash(window, cx);
                 return;
             }
+            Command::ResumeChat => return self.resume_chat_or_flash(window, cx),
             // A focused page zooms instead of the terminal font, and keeps
             // the keyboard if it held it.
             Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize
@@ -736,7 +748,7 @@ impl SheprdWindow {
             }
             Command::Reconnect => self.reconnect(cx),
             Command::Quit => {
-                cx.quit();
+                crate::machine::request_quit(cx);
                 return;
             }
             Command::RenameTab => {
@@ -840,6 +852,9 @@ impl SheprdWindow {
         if let Some(snapshot) = &self.live.snapshot
             && let Some((method, params)) = controls::request(command, snapshot)
         {
+            if method == sheprd_client::Method::WorkspaceCreate {
+                self.record_space_backend(crate::config::TerminalBackend::Herdr, cx);
+            }
             self.request_focus_change(method.as_str(), None, |handle, boot| {
                 handle.request(boot, method, params)
             });

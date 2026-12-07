@@ -12,6 +12,7 @@ use crate::{
     process::{self, Job},
     runner::Reservation,
     store::Store,
+    usage_gate,
 };
 use sheprd_automation::{PrValues, Resolved, Step};
 use sheprd_core_client::agent::Until;
@@ -48,6 +49,8 @@ pub enum Error {
     Herdr(#[from] crate::herdr::Error),
     #[error(transparent)]
     HerdrCore(#[from] crate::herdr_core::Error),
+    #[error(transparent)]
+    Tmux(#[from] crate::tmux::Error),
     #[error("worktree scripts need a Unix shell")]
     NeedsUnixShell,
     #[error("{} has no {name} script", path.display())]
@@ -68,6 +71,22 @@ pub enum Error {
         "a command that uses an earlier step's output needs a Unix shell; cmd cannot keep it from being read as commands"
     )]
     TokensNeedUnixShell,
+    #[error("{provider} is not a usage provider; use an id such as claude or codex")]
+    UnknownUsageProvider { provider: String },
+    #[error("could not read {provider} usage: {source}")]
+    Usage {
+        provider: String,
+        #[source]
+        source: sheprd_usage::Error,
+    },
+    #[error("{provider} has no sign-in on this host that can be read without asking")]
+    UsageNotSignedIn { provider: String },
+    #[error("could not start the usage read: {0}")]
+    UsageThread(#[source] std::io::Error),
+    #[error("the usage read was stopped on request")]
+    UsageStopped,
+    #[error("the usage read ran past the step's timeout")]
+    UsageTimedOut,
     #[error("the checkout is on {current}, not {wanted}; the step does not switch branches")]
     WrongBranch { current: String, wanted: String },
 }
@@ -156,6 +175,7 @@ pub fn execute(
             worktree,
             base,
             space,
+            cwd,
             wait,
         } => agents::execute_agent(
             context,
@@ -169,6 +189,7 @@ pub fn execute(
                 worktree: worktree.as_deref(),
                 base: base.as_deref(),
                 space: space.as_deref(),
+                cwd: cwd.as_deref(),
                 wait: wait.then_some(timeout),
             },
             until,
@@ -251,6 +272,12 @@ pub fn execute(
             wait_seconds.map(Duration::from_secs),
             until,
         ),
+        Step::UsageCheck {
+            provider,
+            window,
+            spare,
+            max_used,
+        } => usage_gate::execute(&log, provider, *window, *spare, *max_used, until),
     };
     match result {
         Ok(mut result) => {
@@ -453,9 +480,9 @@ fn worktree(
             let created = herdr.create_worktree(repo, name, base)?;
             (created.path, Some(created.pane))
         }
-        // herdr-core has no workspace to open a shell in; the checkout is
-        // what later steps use.
-        Drive::HerdrCore(_) => {
+        // herdr-core and tmux have no workspace to open a shell in; the
+        // checkout is what later steps use.
+        Drive::HerdrCore(_) | Drive::Tmux(_) => {
             let checkout = HerdrCore::create_worktree(repo, name, base, until)?;
             (checkout.to_string_lossy().into_owned(), None)
         }
@@ -475,7 +502,7 @@ fn notify(context: &StepContext<'_>, text: &str, until: Until<'_>) -> Outcome {
             herdr.ensure_server()?;
             herdr.notify(context.script_name, text)?;
         }
-        Drive::HerdrCore(_) => {
+        Drive::HerdrCore(_) | Drive::Tmux(_) => {
             crate::notify::show(context.script_name, text, || until.check().is_err())?
         }
     }

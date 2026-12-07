@@ -9,6 +9,8 @@ Engineering guidance for agents working in this repository. Read this alongside
 - Preserve user and other agents' changes. Never revert unrelated edits.
 - Prefer existing standard traits and generics over unnecessarily concrete APIs.
 - Protect protocol compatibility, bounded resource use, and UI responsiveness.
+- Every user action shows visible feedback within 50 ms, and never later than 200 ms, on desktop and iOS.
+  Work that can last over a second shows its steps or progress. Follow the [UI feedback rules](docs/engineering-guide.md#ui-feedback).
 - Add regression tests for changed behavior and report what was actually verified.
 - Never modify or patch Herdr itself. It is owned by an unrelated external team;
   sibling Herdr checkouts are read-only references. Propose an upstream PR only
@@ -50,7 +52,7 @@ Read the linked sections for the change you are making.
 
 Run relevant quick checks expected to take under 10 seconds each, including compilation. Leave longer checks to CI unless requested or needed to investigate a failure. For docs, review commands, paths, and links and run `git diff --check`.
 
-Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary.
+Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary. To build and send an over-the-air mobile build of this worktree to a paired phone, run `just ios-ota` (see [ios/README.md](ios/README.md#over-the-air-builds)) or `just android-ota` (see [android/README.md](android/README.md#over-the-air-builds)) and post the returned link in chat (e.g., `[Install with OTA](RETURNED_URL)`).
 
 ## Changelog
 

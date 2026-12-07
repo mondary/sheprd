@@ -196,6 +196,15 @@ impl Context {
         self.told.heard(note);
     }
 
+    /// The agent dropped its conversation, notes included: the next prompt
+    /// tells it everything again, recalled memory too.
+    pub(crate) fn forgot(&mut self) {
+        self.told = Told::default();
+        if let Some(recall) = &mut self.recall {
+            recall.forget();
+        }
+    }
+
     /// The chat switched to another agent, which the texts name from now.
     pub(crate) fn switched(&mut self, agent: &str) {
         agent.clone_into(&mut self.facts.agent);
@@ -311,6 +320,12 @@ impl Context {
         if let Some(guest) = &guest {
             body.push('\n');
             body.push_str(&note::guest(guest));
+        }
+        // Every message from a client that shows `::next` as a button, as
+        // the person may switch to one that does not at any message.
+        if origin.as_ref().is_some_and(|origin| origin.suggests) {
+            body.push('\n');
+            body.push_str(&self.part(Kind::Suggest, origin.clone()));
         }
         let spoken = origin.as_ref().is_some_and(|origin| origin.spoken);
         if spoken {

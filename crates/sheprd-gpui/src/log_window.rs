@@ -43,10 +43,12 @@ pub(crate) fn key_bindings() -> [KeyBinding; 5] {
 struct LogWindowHandle(Option<WindowHandle<LogWindow>>);
 impl Global for LogWindowHandle {}
 
+/// The appearance the app's secondary windows follow, kept by every change
+/// to the config or theme, previews included.
 #[derive(Clone, Default)]
-struct Appearance {
-    config: Config,
-    theme: Theme,
+pub(crate) struct Appearance {
+    pub(crate) config: Config,
+    pub(crate) theme: Theme,
 }
 impl Global for Appearance {}
 
@@ -771,7 +773,7 @@ impl Render for LogWindow {
                     .child(summary)
             });
         let border = theme.active;
-        crate::titlebar::frame(window, border, root)
+        crate::titlebar::frame(window, border, false, root)
     }
 }
 

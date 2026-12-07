@@ -89,7 +89,9 @@ pub fn answers(address: &Path, limit: Duration) -> bool {
 
 fn response_timeout(request: &Request) -> Duration {
     match request {
-        Request::ShareCreate { .. }
+        // Opening an install link may wait for a relay to start listening.
+        Request::InstallLink { .. }
+        | Request::ShareCreate { .. }
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
@@ -114,6 +116,17 @@ pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
         Response::Error { code, message } => Err(Error::Daemon { code, message }),
         response => Ok(response),
     }
+}
+
+/// A shared mobile app's install link, open on a relay for an hour: the
+/// page with its Install button, and the direct install URL (`itms-services`
+/// for iOS, `app.apk` for Android).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InstallLink {
+    pub page: String,
+    pub install: String,
+    pub title: String,
+    pub version: String,
 }
 
 /// A pairing in progress, named by the daemon.
@@ -387,6 +400,12 @@ pub enum Request {
     /// answers what came of each, within [`ASK_WAIT`]. An older daemon
     /// closes without answering.
     TestPush,
+    /// Opens the install link of the shared `.ipa` whose store key is
+    /// `file` (`sheprd://file/{file}`), on the nearest relay that serves
+    /// them, as a phone asking for it does: [`Response::InstallLink`].
+    InstallLink {
+        file: String,
+    },
     /// Agents driving a paired phone's app (`phone`): the phones that let
     /// them, or a drive, answered once the phone says what it did or
     /// [`ASK_WAIT`] passes. An older daemon closes without answering.
@@ -394,13 +413,19 @@ pub enum Request {
     /// Active read-only session shares on this host, without any secrets.
     ShareList,
     /// Runs the exact host-side allowlist projection for `pane` under the
-    /// chosen history/tool policy, without creating a share or grant.
+    /// chosen history/tool policy, without creating a share or grant, and
+    /// draws the card its link would show.
     SharePreview {
         pane: String,
         #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
+        /// How long the link would last, for the card's expiry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lifetime_secs: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoint: Option<sheprd_chat_protocol::EndpointId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +439,11 @@ pub enum Request {
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
+        /// The previewed card to publish ([`sharing::CardImage::token`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_token: Option<String>,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
@@ -438,6 +468,8 @@ pub enum Request {
 #[serde(rename_all = "snake_case", tag = "response")]
 pub enum Response {
     Status(Status),
+    /// An install link opened for a shared app.
+    InstallLink(InstallLink),
     Offer(Offer),
     Pairing(PairingState),
     /// A pairing link, and how long it may be claimed.
@@ -562,8 +594,11 @@ pub enum ErrorCode {
     Unsupported,
     /// Nearby pairing needs the pairing dialog open on the computer.
     NoPairing,
-    /// A pairing link needs this computer to listen on a relay.
+    /// A pairing link needs this computer to listen on a relay; an install
+    /// link, on one that serves them.
     NoRelays,
+    /// The shared file is not an iOS app that can be installed.
+    NotAnApp,
     /// The daemon could not write its state; nothing changed, and the
     /// same request may succeed later.
     Unsaved,
@@ -587,6 +622,11 @@ pub struct Status {
     pub version: String,
     /// The port HTTPS listens on.
     pub port: u16,
+    /// Who holds `port` while the daemon serves phones through its relays
+    /// alone, until the port frees; absent when it has the port, or the
+    /// daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_held_by: Option<String>,
     /// Every `https://` origin the certificate covers, Tailscale first, then LAN.
     pub addresses: Vec<String>,
     /// SHA-256 of the certificate authority, colon-separated hex.
@@ -610,6 +650,10 @@ pub struct Status {
     /// listens on none, or the daemon is older.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub relays: std::collections::BTreeMap<String, RelayStatus>,
+    /// Each pane this computer shares now, with how many guests read it;
+    /// absent when it shares none, or the daemon is older.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shares: std::collections::BTreeMap<String, usize>,
 }
 
 /// One relay as `sheprd remote status` shows it: where it stands, and the

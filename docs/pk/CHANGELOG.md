@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.03] - 2026-12-07
+
+### Changed
+
+- Sync `pk/app` onto upstream main `3689ee169` (594 commits) while keeping every PK profile and mod: Details, Spaces filters, Today, `used_today`, PK/official versions, theme, project groups and movable panes. Upstream fixes to Details, the sidebar, the status bar and releases are included.
+
 ## [2026.12.02] - 2026-12-07
 
 ### Changed

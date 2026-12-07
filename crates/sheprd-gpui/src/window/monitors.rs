@@ -37,10 +37,12 @@ impl SheprdWindow {
     }
 
     /// CPU, memory, GPU and disk space are sampled for every enabled host,
-    /// while they are shown, a Devices overview is open, or a host picker
-    /// ranks hosts by them.
+    /// while they are shown, recorded for the capacity history, a Devices
+    /// overview is open, or a host picker ranks hosts by them.
     pub(super) fn update_system_load(&mut self) -> bool {
+        crate::capacity::set_recording(self.config.record_capacity);
         if !self.config.show_system_load
+            && !self.config.record_capacity
             && !self.config.gpu_sampled()
             && !self.config.disk_shown()
             && !self.devices_overview_open()
@@ -206,12 +208,9 @@ impl SheprdWindow {
     pub(crate) fn update_port_forwards(&mut self, cx: &mut Context<Self>) {
         let endpoints = &self.endpoints;
         let mut changed = self.port_forwards.retain_hosts(|target| {
-            endpoints.iter().any(|endpoint| {
-                endpoint.enabled
-                    && endpoint
-                        .saved_ssh()
-                        .is_some_and(|(saved, _)| saved == target)
-            })
+            endpoints
+                .iter()
+                .any(|endpoint| endpoint.enabled && endpoint.all_ssh_targets().contains(&target))
         });
         let notices = self.port_forwards.poll();
         if let Some(notice) = notices.last() {
