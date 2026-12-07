@@ -21,6 +21,9 @@ const STATUS_GLYPH: f32 = 16.;
 /// the usage after it.
 const MODEL_WIDTH: f32 = 160.;
 
+/// Where the official app's update is explained, for the right-hand version.
+const OFFICIAL_RELEASES: &str = "https://github.com/sheprd-labs/sheprd/releases/latest";
+
 impl SheprdWindow {
     /// The bar's height, which grows with the UI font.
     pub(crate) fn status_bar_height(&self) -> f32 {
@@ -51,6 +54,16 @@ impl SheprdWindow {
             .flatten();
         let has_message = status.is_some() || operation.is_some();
         let items = self.config.status_bar;
+        let official_build = crate::APP_VERSION == "dev";
+        let compact_version = self.viewport_width < 640.;
+        let (official_version, official_update) = if official_build {
+            Self::official_version(compact_version)
+        } else {
+            (
+                crate::display_version().to_owned(),
+                self.updater.update_available(),
+            )
+        };
         let height = px(self.status_bar_height());
         let usage = self.render_usage(cx);
         let has_usage = usage.is_some();
@@ -213,10 +226,14 @@ impl SheprdWindow {
                         self.chrome_stop(crate::window::chrome_focus::Region::StatusBar, control)
                     })
                     .role(Role::Button)
-                    .aria_label(if self.updater.update_available() {
-                        fl!("status-bar-update-available")
+                    .aria_label(if official_update {
+                        format!(
+                            "{} — {}",
+                            official_version,
+                            fl!("status-bar-update-available")
+                        )
                     } else {
-                        fl!("status-bar-version", version = crate::display_version())
+                        fl!("status-bar-version", version = official_version.clone())
                     })
                     .flex_none()
                     .whitespace_nowrap()
@@ -225,20 +242,46 @@ impl SheprdWindow {
                     // A waiting update is the one status here worth
                     // interrupting for, so it takes the accent color
                     // the rest of the chrome reserves for chosen rows.
-                    .text_color(rgb(if self.updater.update_available() {
+                    .text_color(rgb(if official_update {
                         self.theme.primary()
                     } else {
                         self.theme.muted
                     }))
-                    .child(if self.updater.update_available() {
-                        fl!("status-bar-update-available")
-                    } else {
-                        crate::display_version().to_owned()
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_app_update(false, window, cx);
+                    .child(official_version.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if official_build {
+                            cx.open_url(OFFICIAL_RELEASES);
+                        } else {
+                            this.open_app_update(false, window, cx);
+                        }
                     })),
             )
+    }
+
+    /// The official Sheprd beside this local PK build: its installed version,
+    /// and the newer release its own check reports. A local build has no
+    /// official version of its own, so `Official —` stands until it is read.
+    #[cfg(target_os = "macos")]
+    fn official_version(compact: bool) -> (String, bool) {
+        let Some(status) = crate::official_app::status() else {
+            return ("Official —".to_owned(), false);
+        };
+        let update = status
+            .latest
+            .as_deref()
+            .is_some_and(|latest| latest != status.current);
+        let label = match status.latest.as_deref() {
+            Some(latest) if update && !compact => {
+                format!("Official {} → {latest}", status.current)
+            }
+            _ => format!("Official {}", status.current),
+        };
+        (label, update)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn official_version(_compact: bool) -> (String, bool) {
+        (crate::display_version().to_owned(), false)
     }
 
     /// The PK build's own version, short enough for the status bar.
@@ -254,6 +297,11 @@ impl SheprdWindow {
     /// release/update version at the right edge of the bar.
     #[cfg(feature = "moonframe")]
     fn render_pk_version(&self) -> Option<Stateful<Div>> {
+        // A very narrow window keeps its room for the controls that act on
+        // it; the normal bar always names the PK build and its version.
+        if (1. ..560.).contains(&self.viewport_width) {
+            return None;
+        }
         const PULL_REQUESTS: &str =
             "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
         let version = crate::luau_window::pk_version();

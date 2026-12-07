@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.02] - 2026-12-07
+
+### Changed
+
+- The status bar separates the two applications: the PK chip keeps the fork's version (2026.12.02), and the number on the right shows the installed official Sheprd version and the latest known release (20261201.1 → 20261205.1) when an update exists. Clicking opens the official releases.
+
 ## [2026.12.01] - 2026-12-07
 
 ### Added

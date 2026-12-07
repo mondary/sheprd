@@ -42,6 +42,11 @@ impl Stores {
         fn read<T: Default>(personal: bool, load: impl FnOnce() -> T) -> T {
             if personal { load() } else { T::default() }
         }
+        if personal {
+            // The official app beside this one, for the version shown at the
+            // status bar's right edge; it never writes that app's state.
+            crate::official_app::refresh();
+        }
         let browser_tabs = if personal {
             crate::browser::Store::load()?
         } else {

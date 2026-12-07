@@ -147,6 +147,7 @@ mod navigation;
 mod network_quality;
 mod notification_mutes;
 mod notifications;
+mod official_app;
 mod orchestrator;
 mod osc52;
 mod overview;
