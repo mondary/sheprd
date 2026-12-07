@@ -2,6 +2,16 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.11.66] - 2026-12-07
+
+### Changed
+
+- Spaces filters separate statuses from recent work: "Today · any status" shows sessions worked today whatever their state, picking a state clears Today, opening the panel no longer restores an old selection, and a group's dot follows the sessions shown.
+
+### Fixed
+
+- A filter no longer keeps the focused session when it does not match.
+
 ## [2026.11.65] - 2026-12-06
 
 ### Fixed

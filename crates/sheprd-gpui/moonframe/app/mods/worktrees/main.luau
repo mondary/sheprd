@@ -44,7 +44,7 @@ local function filter_button(active)
 	return ui.row {
 		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
 		align = "center", justify = "center", shrink = false,
-		msg = "filter", tooltip = "Toggle the last filter selection",
+		msg = "filter", tooltip = "Filter sessions by status or recent work",
 		ui.icon { name = "filter", size = "small" },
 	}
 end
@@ -77,12 +77,6 @@ end
 local function today_matches(row, wanted)
 	if not wanted then return true end
 	return row.worked_today == true
-end
-
--- The row the user has open stays in its group while a filter is active:
--- focusing it may settle its status, and losing the clicked row feels broken.
-local function kept_by_focus(row, filters)
-	return row.focused == true and #filters > 0
 end
 
 local function search_matches(row, query)
@@ -294,35 +288,25 @@ return mod {
 			collapsed = {},
 			leads = previous and previous.leads or {},
 			show_hidden = false,
-			last_filters = previous and previous.last_filters or { "working", "blocked" },
-			last_today = previous and previous.last_today or false,
 		}
 	end,
 	update = function(state, msg)
 		if msg == "filter" then
-			if #state.status_filters > 0 or state.today then
-				-- Defilter, but remember what was selected so the next click
-				-- restores it instead of starting over.
-				state.last_filters = state.status_filters
-				state.last_today = state.today
-				state.status_filters = {}
-				state.today = false
-				state.status_open = false
-				state.show_hidden = false
-			elseif state.status_open then
-				state.status_open = false
-			else
-				state.status_open = true
-				if state.last_filters then
-					state.status_filters = state.last_filters
-					state.today = state.last_today or false
-				end
-			end
+			-- Opening the panel changes nothing: the user picks a filter
+			-- there instead of finding yesterday's selection applied.
+			state.status_open = not state.status_open
+			state.show_hidden = false
 		elseif type(msg) == "table" and msg.today ~= nil then
-			state.today = msg.today
+			state.today = msg.today == true
+			if state.today then
+				-- Today is a preset: recent work, whatever the status.
+				state.status_filters = {}
+			end
+			state.status_open = true
 			state.show_hidden = false
 		elseif type(msg) == "table" and msg.status_filter then
-			if msg.status_filter == "all" then state.today = false end
+			-- A status is another choice, not something added to Today.
+			state.today = false
 			state.status_filters = toggle_status(state.status_filters, msg.status_filter)
 			state.status_open = true
 			state.show_hidden = false
@@ -466,8 +450,7 @@ return mod {
 			local name_match = state.query ~= "" and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
 			local matching = {}
 			for _, row in group.sessions do
-				local status_match = kept_by_focus(row, state.status_filters)
-					or status_matches(row, state.status_filters, agents_by_workspace)
+				local status_match = status_matches(row, state.status_filters, agents_by_workspace)
 				local row_match = status_match
 					and today_matches(row, state.today)
 					and search_matches(row, state.query)
@@ -487,6 +470,9 @@ return mod {
 					end
 				end
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
+				-- The group's dot says what the list shows: the worst status
+				-- among the matching sessions, never one the filter hid.
+				local group_status = if #matching > 0 then worst_status(matching) else worst_status(group.sessions)
 				-- One hue per folder, as the manual project groups colour theirs.
 				local color = group_color(group.folder)
 				local group_style = { gap = 4 }
@@ -504,12 +490,11 @@ return mod {
 					ui.text { count, size = "small", tone = "muted" },
 					if lead_row then ui.badge { "lead" } else false,
 					ui.spacer(),
-					status_dot { status = worst_status(group.sessions), theme = theme },
+					status_dot { status = group_status, theme = theme },
 				})
 				if not folded then
 					if lead_row then
-						local lead_matches = (kept_by_focus(lead_row, state.status_filters)
-							or status_matches(lead_row, state.status_filters, agents_by_workspace))
+						local lead_matches = status_matches(lead_row, state.status_filters, agents_by_workspace)
 							and today_matches(lead_row, state.today)
 							and search_matches(lead_row, state.query)
 						if lead_matches or (name_match and status_matches(lead_row, state.status_filters, agents_by_workspace) and today_matches(lead_row, state.today)) then
@@ -517,8 +502,7 @@ return mod {
 						end
 					end
 					for _, row in group.sessions do
-						local status_match = kept_by_focus(row, state.status_filters)
-							or status_matches(row, state.status_filters, agents_by_workspace)
+						local status_match = status_matches(row, state.status_filters, agents_by_workspace)
 						if row.id ~= lead
 							and status_match and today_matches(row, state.today)
 							and (name_match or search_matches(row, state.query)) then
@@ -542,14 +526,15 @@ return mod {
 
 		local status_rows = {}
 		if state.status_open then
-			-- One row of chips: a status dot per state and a star for Work
-			-- today, each named by its tooltip. The button itself clears.
+			-- Statuses are one choice; Today is the other: recent work,
+			-- whatever the status. Picking either clears the other, so the
+			-- list always matches what the chips say.
 			local chips = {}
 			table.insert(chips, ui.row {
 				class = if #state.status_filters == 0 and not state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
-				align = "center", justify = "center", shrink = false, width = 22, height = 20,
+				align = "center", gap = "small", shrink = false, height = 20,
 				msg = { status_filter = "all" }, tooltip = `All sessions — {all_count}`,
-				ui.icon { "filter", size = "small" },
+				ui.text { "All", size = "small" },
 			})
 			for _, status in { "working", "blocked", "done", "idle", "unknown" } do
 				table.insert(chips, ui.row {
@@ -561,14 +546,15 @@ return mod {
 					status_dot { status = status, theme = theme, height = 10 },
 				})
 			end
-			table.insert(chips, ui.row {
-				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
-				align = "center", justify = "center", shrink = false, width = 22, height = 20,
-				msg = { today = not state.today },
-				tooltip = "Work today — " .. tostring(today_count),
-				ui.icon { "calendar-days", size = "small" },
-			})
 			table.insert(status_rows, ui.row { align = "center", style = { gap = 4 }, table.unpack(chips) })
+			table.insert(status_rows, ui.row {
+				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
+				align = "center", gap = "small", shrink = false, height = 20,
+				msg = { today = not state.today },
+				tooltip = `Today — worked today or active now, any status ({today_count})`,
+				ui.icon { "calendar-days", size = "small" },
+				ui.text { "Today · any status", size = "small", truncate = true },
+			})
 		end
 
 		local any_collapsed = #visible_keys > 0

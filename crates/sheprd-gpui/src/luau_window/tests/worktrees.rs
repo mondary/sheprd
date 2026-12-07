@@ -188,7 +188,7 @@ fn a_state_filter_hides_groups_without_a_match() {
 }
 
 #[test]
-fn a_focused_session_stays_visible_under_a_filter() {
+fn a_filter_hides_the_focused_session_that_does_not_match() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let fixture = tempfile::tempdir().unwrap();
     let mods = fixture.path().join("mods/worktrees");
@@ -232,8 +232,9 @@ fn a_focused_session_stays_visible_under_a_filter() {
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let mut strings = Vec::new();
     texts(slot.view().unwrap(), &mut strings);
-    assert!(strings.contains(&"Macos"), "{strings:?}");
-    assert!(strings.contains(&"SheprdPK"), "{strings:?}");
+    assert!(!strings.contains(&"Macos"), "{strings:?}");
+    assert!(!strings.contains(&"SheprdPK"), "{strings:?}");
+    assert!(strings.contains(&"Ext B"), "{strings:?}");
 }
 
 #[test]
@@ -284,6 +285,102 @@ fn a_work_today_filter_keeps_only_groups_with_activity() {
     assert!(strings.contains(&"Chrome"), "{strings:?}");
     assert!(strings.contains(&"Ext A"), "{strings:?}");
     assert!(!strings.contains(&"Macos"), "{strings:?}");
+}
+
+#[test]
+fn opening_filters_changes_nothing_and_today_ignores_status() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap();
+    let mods = fixture.path().join("mods/worktrees");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::copy(
+        app.join("mods/worktrees/main.luau"),
+        mods.join("main.luau"),
+    )
+    .unwrap();
+    let mut workspace = Workspace::open(Roots::new([app, fixture.path().to_path_buf()]), true);
+    let rows = Data::List(vec![
+        today_session(
+            "ext-a",
+            "Ext A",
+            Some("/Users/me/PROJECTS/Chrome/ext-a"),
+            "idle",
+        ),
+        session(
+            "sheprd",
+            "SheprdPK",
+            Some("/Users/me/PROJECTS/Macos/Macos_SheprdPK"),
+            "working",
+        ),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("agents", Data::List(Vec::new())),
+            (
+                "devices",
+                Data::List(vec![Data::map([
+                    ("id", "local".into()),
+                    ("label", "Local".into()),
+                    ("selected", true.into()),
+                    ("workspaces", rows.clone()),
+                ])]),
+            ),
+            ("workspaces", rows),
+        ]),
+    );
+    workspace.flush();
+    let shown = |workspace: &Workspace| {
+        let slot = workspace.slot("worktrees").unwrap();
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let mut strings = Vec::new();
+        texts(slot.view().unwrap(), &mut strings);
+        strings.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let both = shown(&workspace);
+    assert!(both.contains(&"Ext A".to_owned()), "{both:?}");
+    assert!(both.contains(&"SheprdPK".to_owned()), "{both:?}");
+
+    // Opening the panel is not itself a filter: nothing the user had
+    // selected elsewhere comes back.
+    workspace.send("test", "worktrees", Data::String("filter".into()));
+    workspace.flush();
+    let open = shown(&workspace);
+    assert!(open.contains(&"Ext A".to_owned()), "{open:?}");
+    assert!(open.contains(&"SheprdPK".to_owned()), "{open:?}");
+
+    // Today is a preset of its own: the idle session worked today stays,
+    // the working one from another day goes, whatever its status.
+    workspace.send(
+        "test",
+        "worktrees",
+        Data::map([("today", true.into())]),
+    );
+    workspace.flush();
+    let today = shown(&workspace);
+    assert!(today.contains(&"Ext A".to_owned()), "{today:?}");
+    assert!(!today.contains(&"SheprdPK".to_owned()), "{today:?}");
+
+    // A status is another choice: it clears Today instead of combining.
+    workspace.send(
+        "test",
+        "worktrees",
+        Data::map([("status_filter", "working".into())]),
+    );
+    workspace.flush();
+    let working = shown(&workspace);
+    assert!(working.contains(&"SheprdPK".to_owned()), "{working:?}");
+    assert!(!working.contains(&"Ext A".to_owned()), "{working:?}");
+
+    workspace.send(
+        "test",
+        "worktrees",
+        Data::map([("status_filter", "all".into())]),
+    );
+    workspace.flush();
+    let all = shown(&workspace);
+    assert!(all.contains(&"Ext A".to_owned()), "{all:?}");
+    assert!(all.contains(&"SheprdPK".to_owned()), "{all:?}");
 }
 
 #[test]

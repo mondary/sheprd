@@ -72,36 +72,63 @@ fn fixture() -> Workspace {
 }
 
 #[test]
-fn filter_button_restores_the_last_combination_and_today_click_filters() {
+fn filter_choices_are_exclusive_and_opening_applies_nothing() {
     let mut workspace = fixture();
+    // Opening the panel shows every session: it does not bring back a
+    // selection from an earlier visit.
     click(&mut workspace, "filter".into());
-    assert!(!shown(&workspace).iter().any(|text| text == "Idle"));
+    let opened = shown(&workspace);
+    for session in ["Working", "Blocked", "Idle"] {
+        assert!(opened.iter().any(|text| text == session), "{opened:?}");
+    }
     click(&mut workspace, "filter".into());
     assert!(shown(&workspace).iter().any(|text| text == "Idle"));
+
+    // A status and Today are two exclusive choices: picking one clears the
+    // other, so the list never combines them by accident.
     click(&mut workspace, "filter".into());
-    assert!(!shown(&workspace).iter().any(|text| text == "Idle"));
-    // Default selection is working + blocked. Add idle, then suspend it.
     click(
         &mut workspace,
-        Data::map([("status_filter", "idle".into())]),
+        Data::map([("status_filter", "working".into())]),
     );
-    assert!(shown(&workspace).iter().any(|text| text == "Idle"));
-    click(&mut workspace, "filter".into());
-    assert!(shown(&workspace).iter().any(|text| text == "Idle"));
-    click(&mut workspace, "filter".into());
-    assert!(shown(&workspace).iter().any(|text| text == "Idle"));
-    click(&mut workspace, Data::map([("today", true.into())]));
-    let strings = shown(&workspace);
-    assert!(strings.iter().any(|text| text == "Working"));
+    let working = shown(&workspace);
+    assert!(working.iter().any(|text| text == "Working"), "{working:?}");
     assert!(
-        !strings
+        !working
             .iter()
-            .any(|text| text == "Blocked" || text == "Idle")
+            .any(|text| text == "Blocked" || text == "Idle"),
+        "{working:?}"
     );
-    click(&mut workspace, "filter".into());
-    assert!(shown(&workspace).iter().any(|text| text == "Blocked"));
-    click(&mut workspace, "filter".into());
-    assert!(!shown(&workspace).iter().any(|text| text == "Blocked"));
+
+    click(&mut workspace, Data::map([("today", true.into())]));
+    let today = shown(&workspace);
+    assert!(today.iter().any(|text| text == "Working"), "{today:?}");
+    assert!(
+        !today.iter().any(|text| text == "Blocked" || text == "Idle"),
+        "{today:?}"
+    );
+
+    click(
+        &mut workspace,
+        Data::map([("status_filter", "blocked".into())]),
+    );
+    let blocked = shown(&workspace);
+    assert!(blocked.iter().any(|text| text == "Blocked"), "{blocked:?}");
+    assert!(
+        !blocked
+            .iter()
+            .any(|text| text == "Working" || text == "Idle"),
+        "{blocked:?}"
+    );
+
+    click(
+        &mut workspace,
+        Data::map([("status_filter", "all".into())]),
+    );
+    let all = shown(&workspace);
+    for session in ["Working", "Blocked", "Idle"] {
+        assert!(all.iter().any(|text| text == session), "{all:?}");
+    }
 }
 
 #[test]
@@ -123,38 +150,25 @@ fn a_pinned_lead_does_not_bypass_the_today_filter() {
 }
 
 #[test]
-fn status_chips_share_one_non_wrapping_row() {
-    fn find(node: &Node) -> bool {
-        let Node::Stack(stack) = node else {
-            return false;
-        };
-        let chips: Vec<_> = stack
-            .children
-            .iter()
-            .filter_map(|child| {
-                let Node::Stack(child) = child else {
-                    return None;
-                };
-                child.action.as_ref().and_then(|action| match action {
-                    Action::Send { msg, .. }
-                        if msg.get("status_filter").is_some() || msg.get("today").is_some() =>
-                    {
-                        Some(child)
-                    }
-                    _ => None,
-                })
-            })
-            .collect();
-        if chips.len() == 7 {
-            assert!(!stack.wrap);
-            assert!(chips.iter().all(|chip| chip.frame.width == Some(22.)));
-            return true;
-        }
-        stack.children.iter().any(find)
-    }
+fn filters_name_the_all_and_today_choices() {
     let mut workspace = fixture();
     click(&mut workspace, "filter".into());
-    assert!(find(workspace.slot("worktrees").unwrap().view().unwrap()));
+    let strings = shown(&workspace);
+    assert!(strings.iter().any(|text| text == "All"), "{strings:?}");
+    assert!(
+        strings.iter().any(|text| text == "Today · any status"),
+        "{strings:?}"
+    );
+    // Today is its own labelled row, not one more status dot whose meaning
+    // only the tooltip explains.
+    assert_eq!(
+        strings
+            .iter()
+            .filter(|text| *text == "Today · any status")
+            .count(),
+        1,
+        "{strings:?}"
+    );
 }
 
 #[test]
