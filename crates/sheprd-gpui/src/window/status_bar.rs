@@ -371,10 +371,9 @@ impl SheprdWindow {
     /// The PK build's own version, short enough for the status bar.
     #[cfg(feature = "moonframe")]
     pub(crate) fn pk_version_label() -> String {
-        let version = crate::luau_window::pk_version();
-        version
-            .strip_prefix("20")
-            .map_or_else(|| format!("PK {version}"), |short| format!("PK {short}"))
+        // The whole CalVer, month and patch included: `2026.12.03`, never
+        // shortened to `26.12.3`.
+        format!("PK {}", crate::luau_window::pk_version())
     }
 
     /// The PK build's own version and PR list, separate from Sheprd's

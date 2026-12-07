@@ -8,6 +8,10 @@ Local fork versions; upstream release notes are generated separately.
 
 - Sync `pk/app` onto upstream main `3689ee169` (594 commits) while keeping every PK profile and mod: Details, Spaces filters, Today, `used_today`, PK/official versions, theme, project groups and movable panes. Upstream fixes to Details, the sidebar, the status bar and releases are included.
 
+### Fixed
+
+- The PK chip shows the whole CalVer `2026.12.03`, never `26.12.3`; the official app is updated to `20261205.1`, which the right-hand chip now reports.
+
 ## [2026.12.02] - 2026-12-07
 
 ### Changed
