@@ -868,7 +868,6 @@ impl Render for SettingsWindow {
         crate::titlebar::frame(window, border, false, root)
     }
 }
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
