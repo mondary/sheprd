@@ -18,6 +18,11 @@ use std::{
 
 /// How long a measured size stays good before another scan starts.
 const FRESH: Duration = Duration::from_secs(120);
+/// How long a path stays wanted after the UI last asked for it. The sidebar
+/// refreshes every couple of seconds, so a scan stops shortly after the pane
+/// hides or focus moves away; two windows asking for different paths both
+/// keep their scans.
+const WANT_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Entry {
@@ -28,32 +33,35 @@ struct Entry {
 
 static SIZES: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
 static SCAN_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The checkout the UI last asked about: a scan for another one stops.
-static WANTED: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+/// The checkouts the UI asked about recently: a scan for a path no window
+/// asks about anymore stops.
+static WANTED: OnceLock<Mutex<HashMap<PathBuf, Instant>>> = OnceLock::new();
 
 fn sizes() -> &'static Mutex<HashMap<PathBuf, Entry>> {
     SIZES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn wanted() -> &'static Mutex<Option<PathBuf>> {
-    WANTED.get_or_init(|| Mutex::new(None))
+fn wanted() -> &'static Mutex<HashMap<PathBuf, Instant>> {
+    WANTED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Whether `root` is still the checkout the UI asks about; no request at all
-/// means yes, as when the tests scan directly.
+/// Whether the UI asked for `root` within the grace period.
 fn still_wanted(root: &Path) -> bool {
-    wanted().lock().map_or(true, |wanted| {
-        wanted.as_deref().is_none_or(|asked| asked == root)
+    wanted().lock().is_ok_and(|wanted| {
+        wanted
+            .get(root)
+            .is_some_and(|asked| asked.elapsed() <= WANT_GRACE)
     })
 }
 
 /// The last known size of `path` in bytes. Starts a background scan when no
 /// measurement is fresh; never blocks the caller.
 pub(crate) fn of(path: &Path) -> Option<u64> {
-    if let Ok(mut wanted) = wanted().lock() {
-        *wanted = Some(path.to_owned());
-    }
     let now = Instant::now();
+    if let Ok(mut wanted) = wanted().lock() {
+        wanted.retain(|_, asked| now.duration_since(*asked) <= WANT_GRACE);
+        wanted.insert(path.to_owned(), now);
+    }
     let mut cache = sizes().lock().ok()?;
     let entry = cache.entry(path.to_owned()).or_default();
     if entry
@@ -161,6 +169,17 @@ mod tests {
         let root = tempfile::tempdir()?;
         fs::write(root.path().join("a"), b"12345")?;
         assert_eq!(scan_until(root.path(), || false), None);
+        Ok(())
+    }
+
+    #[test]
+    fn another_windows_request_keeps_a_scan_wanted() -> anyhow::Result<()> {
+        let first = tempfile::tempdir()?;
+        let second = tempfile::tempdir()?;
+        let _ = of(first.path());
+        let _ = of(second.path());
+        assert!(still_wanted(first.path()));
+        assert!(still_wanted(second.path()));
         Ok(())
     }
 }
