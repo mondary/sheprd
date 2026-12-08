@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.06] - 2026-12-08
+
+### Fixed
+
+- The **Details** pane (Files, Git, Sessions) resizes from its inner edge like the sidebar: its width stays between 240 and 640 px, it keeps the chosen size when the window changes, and each position (left or right) has its own divider and keeps its width instead of being locked at 300 px.
+
 ## [2026.12.05] - 2026-12-08
 
 ### Changed

@@ -11,6 +11,12 @@ end
 local AGENTS_LEAST = 60
 local WORKTREES_LEAST = 120
 
+-- Details' width bounds. The opening width is 300; 240 keeps the tabs and
+-- the Reveal button legible, and 640 leaves the terminals room to work.
+local DETAILS_WIDTH = 300
+local DETAILS_MIN = 240
+local DETAILS_MAX = 640
+
 -- Share the space between the title and footer, excluding the divider.
 local function lists_height(state: any): number
 	return math.max(state.height - (state.menu_bar or 0) - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
@@ -235,9 +241,17 @@ return mod {
 					grow = true,
 					gap = "none",
 					ui.hsplit {
-						id = "body",
-						divider = false,
-						if details and sheprd.details_left then ui.pane { size = 300, min = 300, max = 300, fixed = true, ui.mount "details" } else false,
+						-- The side remembers its own split, so moving Details
+						-- left or right keeps each side's dragged width.
+						id = if sheprd.details_left then "body-left" else "body-right",
+						divider = true,
+						-- Details resizes from the edge facing the terminals,
+						-- like the sidebar. It keeps its width while the window
+						-- resizes; 240 keeps the tabs and Reveal legible.
+						if details and sheprd.details_left then ui.pane {
+							size = DETAILS_WIDTH, min = DETAILS_MIN, max = DETAILS_MAX, fixed = true,
+							ui.mount "details",
+						} else false,
 						ui.pane {
 							ui.column {
 								grow = true,
@@ -272,7 +286,7 @@ return mod {
 						},
 						-- Opened by the toggle that ends Sheprd's title bar.
 						if details and not sheprd.details_left then ui.pane {
-							size = 300, min = 300, max = 300, fixed = true,
+							size = DETAILS_WIDTH, min = DETAILS_MIN, max = DETAILS_MAX, fixed = true,
 							ui.column {
 								grow = true, gap = "none",
 								ui.mount "details",
