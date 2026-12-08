@@ -28,6 +28,15 @@
         android:name="android.hardware.camera"
         android:required="false" />
     <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
@@ -67,12 +76,13 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Android Share Target: receive text, URLs, or up to 4 images into any chat -->
+        <!-- Android Share Target: receive text, URLs, or up to 4 images into a new worktree or chat -->
         <activity
             android:name=".system.ShareTargetActivity"
             android:exported="true"
             android:label="@string/share_label"
-            android:theme="@style/Theme.Sheprd">
+            android:theme="@style/Theme.Sheprd"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
