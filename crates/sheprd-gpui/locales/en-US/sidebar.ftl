@@ -28,7 +28,6 @@ sidebar-no-matching-agents = no matching agents
 
 # The footer's buttons, lowercase like the headings, and their names for
 # screen readers and tooltips.
-sidebar-new = new
 sidebar-new-workspace = New workspace
 sidebar-menu = menu
 sidebar-menu-label = Menu

@@ -10,7 +10,6 @@ sidebar-expand-all-hosts = 展开所有主机
 sidebar-no-agents = 暂无智能体
 sidebar-no-matching-agents = 没有匹配的智能体
 
-sidebar-new = 新建
 sidebar-new-workspace = 新建工作区
 sidebar-menu = 菜单
 sidebar-menu-label = 菜单

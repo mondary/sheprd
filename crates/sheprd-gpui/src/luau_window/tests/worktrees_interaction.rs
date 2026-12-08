@@ -121,10 +121,7 @@ fn filter_choices_are_exclusive_and_opening_applies_nothing() {
         "{blocked:?}"
     );
 
-    click(
-        &mut workspace,
-        Data::map([("status_filter", "all".into())]),
-    );
+    click(&mut workspace, Data::map([("status_filter", "all".into())]));
     let all = shown(&workspace);
     for session in ["Working", "Blocked", "Idle"] {
         assert!(all.iter().any(|text| text == session), "{all:?}");

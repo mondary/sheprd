@@ -44,6 +44,17 @@ status-bar-lens-tools = Tools
 status-bar-update-available = Update available
 # A screen reader's name for the version button; $version is the app's.
 status-bar-version = Version { $version }
+# The official app beside a local PK build; $version is its installed version.
+status-bar-official = { $version }
+# The official app and a newer release it can install.
+status-bar-official-update = { $version } → { $latest }
+# The official app when its bundle has not been read yet.
+status-bar-official-unknown = —
+# A screen reader's name for the official app's version button.
+status-bar-official-label = Official Sheprd { $version }
+# The PK build's own version, and what clicking it opens.
+status-bar-pk-version = SheprdPK { $version }; open upstream pull requests
+status-bar-pk-open-prs = Open upstream PRs
 # The focused agent's model; $model is the agent's own name for it.
 status-bar-model = Model { $model }
 status-bar-change-model = Change model

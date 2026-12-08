@@ -192,10 +192,12 @@ impl SheprdWindow {
             (!kinds.is_empty())
                 .then(|| self.render_overflow_chip(&kinds, on_shelf, height, window, cx)),
         );
+        // The PK chip shrinks before any upstream status item leaves the bar:
+        // its slot takes no room in the overflow budget, and the chip itself
+        // truncates to the space left.
         push(
-            Slot::Fixed,
-            self.render_pk_version()
-                .map(IntoElement::into_any_element),
+            Slot::Elastic(px(0.)),
+            self.render_pk_version().map(IntoElement::into_any_element),
         );
         push(
             Slot::Fixed,
@@ -317,6 +319,8 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(if update {
                 format!("{version} — {}", fl!("status-bar-update-available"))
+            } else if official_build {
+                fl!("status-bar-official-label", version = version.clone())
             } else {
                 fl!("status-bar-version", version = version.clone())
             })
@@ -348,17 +352,19 @@ impl SheprdWindow {
     #[cfg(target_os = "macos")]
     fn official_version(compact: bool) -> (String, bool) {
         let Some(status) = crate::official_app::status() else {
-            return ("Official —".to_owned(), false);
+            return (fl!("status-bar-official-unknown"), false);
         };
         let update = status
             .latest
             .as_deref()
             .is_some_and(|latest| latest != status.current);
         let label = match status.latest.as_deref() {
-            Some(latest) if update && !compact => {
-                format!("Official {} → {latest}", status.current)
-            }
-            _ => format!("Official {}", status.current),
+            Some(latest) if update && !compact => fl!(
+                "status-bar-official-update",
+                version = status.current,
+                latest = latest
+            ),
+            _ => fl!("status-bar-official", version = status.current),
         };
         (label, update)
     }
@@ -389,14 +395,15 @@ impl SheprdWindow {
             "https://github.com/sheprd-labs/sheprd/pulls?q=is%3Apr+author%3Amondary";
         let version = crate::luau_window::pk_version();
         let label = Self::pk_version_label();
-        let accessible = format!("SheprdPK {version}; open upstream pull requests");
+        let accessible = fl!("status-bar-pk-version", version = version);
         Some(
             div()
                 .id("status-pk-version")
                 .debug_selector(|| "status-pk-version".into())
                 .role(Role::Button)
                 .aria_label(accessible)
-                .flex_none()
+                .flex_shrink_1()
+                .min_w_0()
                 .px(px(8.))
                 .rounded(px(crate::config::corners::SMALL))
                 .bg(rgb(self.theme.palette[3]))
@@ -405,8 +412,8 @@ impl SheprdWindow {
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(self.theme.primary())))
-                .tooltip(self.hint(format!("{label} · Open upstream PRs")))
-                .child(label)
+                .tooltip(self.hint(format!("{label} · {}", fl!("status-bar-pk-open-prs"))))
+                .child(div().truncate().child(label))
                 .on_click(|_, _, cx| cx.open_url(PULL_REQUESTS)),
         )
     }

@@ -274,6 +274,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(
             &path,
+            // i18n: data
             "theme = 'Nord'\n[terminal]\nfamily = 'Monaco'\n[features]\nqa_menu = true\n",
         )?;
         Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Hidden)?;
@@ -321,6 +322,7 @@ mod tests {
         Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)?;
         // The user switches to a light theme while PK stays applied, then
         // presses Apply again: the snapshot must still hold monocode.
+        // i18n: data
         fs::write(&path, "theme = 'Catppuccin Latte'\n")?;
         Config::apply_pk_profile_path(&path, crate::preferences::DetailsPosition::Right)?;
         Config::restore_pk_profile_path(&path)?;
@@ -335,6 +337,7 @@ mod tests {
     fn invalid_table_does_not_partially_write_the_profile() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.toml");
+        // i18n: data
         let original = "theme = 'Nord'\nfeatures = false\n";
         fs::write(&path, original)?;
         assert!(

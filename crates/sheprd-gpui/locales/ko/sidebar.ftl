@@ -13,7 +13,6 @@ sidebar-expand-all-hosts = 모든 호스트 펼치기
 sidebar-no-agents = 에이전트 없음
 sidebar-no-matching-agents = 맞는 에이전트 없음
 
-sidebar-new = 새로 만들기
 sidebar-new-workspace = 새 워크스페이스
 sidebar-menu = 메뉴
 sidebar-menu-label = 메뉴

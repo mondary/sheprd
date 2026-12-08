@@ -61,9 +61,10 @@ fn local_midnight_ms() -> u64 {
     now.date_naive()
         .and_hms_opt(0, 0, 0)
         .and_then(|midnight| Local.from_local_datetime(&midnight).earliest())
-        .map_or_else(|| now.timestamp_millis().max(0) as u64, |midnight| {
-            midnight.timestamp_millis().max(0) as u64
-        })
+        .map_or_else(
+            || now.timestamp_millis().max(0) as u64,
+            |midnight| midnight.timestamp_millis().max(0) as u64,
+        )
 }
 
 impl WorkspaceUsage {
@@ -101,15 +102,16 @@ impl WorkspaceUsage {
             newest.truncate(MAX_ENTRIES);
             used = newest.into_iter().collect();
         }
-        let writer = path.and_then(|path| {
-            match crate::state_file::Writer::start("workspace-usage", path) {
-                Ok(writer) => Some(writer),
-                Err(error) => {
-                    tracing::warn!(%error, "Cannot start the workspace usage worker");
-                    None
-                }
-            }
-        });
+        let writer =
+            path.and_then(
+                |path| match crate::state_file::Writer::start("workspace-usage", path) {
+                    Ok(writer) => Some(writer),
+                    Err(error) => {
+                        tracing::warn!(%error, "Cannot start the workspace usage worker");
+                        None
+                    }
+                },
+            );
         Self {
             used: RefCell::new(used),
             writer,
@@ -170,10 +172,7 @@ impl WorkspaceUsage {
     }
 
     fn used_since(&self, key: &str, since: u64) -> bool {
-        self.used
-            .borrow()
-            .get(key)
-            .is_some_and(|at| *at >= since)
+        self.used.borrow().get(key).is_some_and(|at| *at >= since)
     }
 
     fn save(&self) {

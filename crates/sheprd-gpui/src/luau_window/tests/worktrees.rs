@@ -308,11 +308,7 @@ fn opening_filters_changes_nothing_and_today_ignores_status() {
     let fixture = tempfile::tempdir().unwrap();
     let mods = fixture.path().join("mods/worktrees");
     std::fs::create_dir_all(&mods).unwrap();
-    std::fs::copy(
-        app.join("mods/worktrees/main.luau"),
-        mods.join("main.luau"),
-    )
-    .unwrap();
+    std::fs::copy(app.join("mods/worktrees/main.luau"), mods.join("main.luau")).unwrap();
     let mut workspace = Workspace::open(Roots::new([app, fixture.path().to_path_buf()]), true);
     let rows = Data::List(vec![
         today_session(
@@ -366,11 +362,7 @@ fn opening_filters_changes_nothing_and_today_ignores_status() {
 
     // Today is a preset of its own: the idle session worked today stays,
     // the working one from another day goes, whatever its status.
-    workspace.send(
-        "test",
-        "worktrees",
-        Data::map([("today", true.into())]),
-    );
+    workspace.send("test", "worktrees", Data::map([("today", true.into())]));
     workspace.flush();
     let today = shown(&workspace);
     assert!(today.contains(&"Ext A".to_owned()), "{today:?}");

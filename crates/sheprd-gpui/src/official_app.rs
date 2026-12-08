@@ -61,8 +61,7 @@ fn official_bin() -> Option<std::path::PathBuf> {
     )];
     if let Some(home) = std::env::var_os("HOME") {
         candidates.push(
-            std::path::PathBuf::from(home)
-                .join("Applications/Sheprd.app/Contents/MacOS/sheprd"),
+            std::path::PathBuf::from(home).join("Applications/Sheprd.app/Contents/MacOS/sheprd"),
         );
     }
     candidates.into_iter().find(|path| path.is_file())

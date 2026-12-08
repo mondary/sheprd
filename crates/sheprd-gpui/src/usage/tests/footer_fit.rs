@@ -58,7 +58,9 @@ fn the_footer_fits_more_than_two_and_follows_resize_in_both_directions(cx: &mut 
         view.usage = super::super::Usage::showing(super::super::Host::Local, readings());
         view
     });
-    cx.simulate_resize(size(px(1800.), px(600.)));
+    // Wide enough for every service beside the PK version chip, which the
+    // upstream bar does not carry.
+    cx.simulate_resize(size(px(2100.), px(600.)));
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert_eq!(visible(cx), SERVICES);
 
@@ -101,7 +103,9 @@ fn the_footer_fits_more_than_two_and_follows_resize_in_both_directions(cx: &mut 
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(visible(cx).len() > narrow.len());
 
-    cx.simulate_resize(size(px(1800.), px(600.)));
+    // Wide enough for every service beside the PK version chip, which the
+    // upstream bar does not carry.
+    cx.simulate_resize(size(px(2100.), px(600.)));
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert_eq!(visible(cx), SERVICES);
     let position = cx.debug_bounds("usage-cursor").unwrap().center();
