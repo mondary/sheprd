@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.05] - 2026-12-08
+
+### Changed
+
+- Synced `pk/app` onto upstream main `b3dffdd83` (82 commits): cloud deploy, demo, teleport, mobile and security hardening, with every PK mod kept (status bar, Details, Spaces, Today, `used_today`, theme, project groups and panes).
+
 ## [2026.12.04] - 2026-12-07
 
 ### Changed
