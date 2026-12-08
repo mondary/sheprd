@@ -86,6 +86,7 @@ mod sent_notes;
 mod session;
 mod shared_drafts;
 mod shortcuts;
+mod space_title;
 mod start;
 mod start_background;
 mod start_brief;
@@ -301,6 +302,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         since,
         version: VERSION,
         drafts: false,
+        auth: false,
     }
 }
 
