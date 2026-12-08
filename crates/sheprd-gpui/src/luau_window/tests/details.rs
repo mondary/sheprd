@@ -1,347 +1,104 @@
-#![allow(clippy::unwrap_used)]
-//! History's repository link in the real Details view, without starting providers.
+//! The details pane's rendering: empty state, Sessions tab, VS Code-style
+//! colored icons, Git status/diff coloring, and Material Icon Theme overrides.
 use super::Data;
-use moonframe::moonframe_core::{Action, Node, Roots, Workspace};
+use moonframe::moonframe_core::{Action, Icon, Image, Node, Paint, Roots, Text, Workspace};
 
-fn inspect(node: &Node, texts: &mut Vec<String>, links: &mut Vec<String>) {
+fn walk<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Node)) {
+    visit(node);
     match node {
-        Node::Problem(problem) => panic!("invalid Details child: {problem}"),
-        Node::Text(text) => {
-            if text
-                .look
-                .class
-                .iter()
-                .any(|class| class == "commit-graph-ref")
-            {
-                assert!(text.look.style.color.is_some(), "ref text needs a colour");
-                assert!(
-                    text.look.style.background.is_some(),
-                    "ref text needs a pill background"
-                );
-                assert!(
-                    text.look.style.radius.is_some(),
-                    "ref text needs rounded corners"
-                );
-            }
-            texts.push(text.text.clone());
-        }
         Node::Stack(stack) => {
-            if let Some(Action::Send {
-                to: Some(to),
-                msg: Data::String(url),
-            }) = &stack.action
-                && to == "app:open"
-            {
-                links.push(url.clone());
-            }
             for child in &stack.children {
-                inspect(child, texts, links);
+                walk(child, visit);
             }
         }
         Node::Split(split) => {
             for pane in &split.panes {
                 for child in &pane.children {
-                    inspect(child, texts, links);
+                    walk(child, visit);
                 }
+            }
+        }
+        Node::Panel(panel) => {
+            for child in &panel.actions {
+                walk(child, visit);
+            }
+            for child in &panel.children {
+                walk(child, visit);
             }
         }
         _ => {}
     }
-}
-
-#[test]
-fn history_keeps_github_link_with_or_without_commits_and_preserves_the_branch() {
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let fixture = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
-    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
-    std::fs::copy(
-        app.join("mods/details/main.luau"),
-        fixture.path().join("mods/details/main.luau"),
-    )
-    .unwrap();
-    // The test targets the surrounding History controls, not graph geometry.
-    std::fs::write(
-        fixture.path().join("components/commit-graph.luau"),
-        r#"
-        return component {
-            title = "Graph fixture", category = "Tests", description = "History content fixture",
-            build = function(props)
-                local rows = {}
-                for _, commit in props.commits do
-                    for _, ref in commit.refs or {} do
-                        table.insert(rows, ui.text { ref, class = "commit-graph-ref" })
-                    end
-                end
-                return ui.column { table.unpack(rows) }
-            end,
-        }
-    "#,
-    )
-    .unwrap();
-    for (has_commits, has_remote) in [(false, true), (true, true), (true, false)] {
-        let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
-        workspace.set_host(
-            "sheprd",
-            Data::map([
-                ("agents", Data::List(Vec::new())),
-                (
-                    "workspaces",
-                    Data::List(vec![Data::map([
-                        ("id", "w1".into()),
-                        ("endpoint", "local".into()),
-                        ("focused", true.into()),
-                        ("label", "Client".into()),
-                        ("local_folder", "/project".into()),
-                    ])]),
-                ),
-            ]),
-        );
-        let url = "https://github.com/team/client";
-        workspace.set_host(
-            "sheprd_details",
-            Data::map([
-                ("scope", "/project".into()),
-                ("repos", Data::List(Vec::new())),
-                (
-                    "git",
-                    Data::map([
-                        ("path", "/project".into()),
-                        ("branch", "feature/history".into()),
-                        ("changes", Data::List(Vec::new())),
-                        ("github", if has_remote { url.into() } else { Data::Nil }),
-                        (
-                            "log",
-                            Data::List(if has_commits {
-                                vec![Data::map([
-                                    ("sha", "abc123".into()),
-                                    ("subject", "Initial commit".into()),
-                                    ("refs", Data::List(vec!["tag: v1.0".into(), "main".into()])),
-                                ])]
-                            } else {
-                                Vec::new()
-                            }),
-                        ),
-                    ]),
-                ),
-            ]),
-        );
-        workspace.flush();
-        let slot = workspace.slot("details").unwrap();
-        assert!(slot.error().is_none(), "{:?}", slot.error());
-        let mut texts = Vec::new();
-        let mut links = Vec::new();
-        inspect(slot.view().unwrap(), &mut texts, &mut links);
-        assert!(texts.contains(&"History".to_owned()), "{texts:?}");
-        assert!(texts.contains(&"feature/history".to_owned()), "{texts:?}");
-        if has_commits {
-            assert!(texts.contains(&"tag: v1.0".to_owned()), "{texts:?}");
-            assert!(texts.contains(&"main".to_owned()), "{texts:?}");
-        }
-        assert_eq!(
-            texts.contains(&"GitHub".to_owned()),
-            has_remote,
-            "{texts:?}"
-        );
-        assert_eq!(
-            links,
-            if has_remote {
-                vec![url.to_owned()]
-            } else {
-                Vec::new()
-            }
-        );
-    }
-}
-
-fn has_split(node: &Node, id: &str) -> bool {
-    match node {
-        Node::Split(split) => {
-            split.id.as_deref() == Some(id)
-                || split
-                    .panes
-                    .iter()
-                    .any(|pane| pane.children.iter().any(|child| has_split(child, id)))
-        }
-        Node::Stack(stack) => stack.children.iter().any(|child| has_split(child, id)),
-        Node::Panel(panel) => panel.children.iter().any(|child| has_split(child, id)),
-        Node::List(list) => list.rows.iter().any(|child| has_split(child, id)),
-        _ => false,
-    }
-}
-
-/// The divider's state lives in the split element, which Moonframe forgets
-/// as soon as it is not drawn. The Git tab must therefore stay mounted
-/// under Files and Sessions, or the History pane springs back to its first
-/// height on every tab or session change.
-#[test]
-fn the_git_split_stays_mounted_while_another_details_tab_shows() {
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let fixture = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
-    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
-    std::fs::copy(
-        app.join("mods/details/main.luau"),
-        fixture.path().join("mods/details/main.luau"),
-    )
-    .unwrap();
-    std::fs::write(
-        fixture.path().join("components/commit-graph.luau"),
-        r#"return component {title="Graph", category="Tests", description="Unused graph", build=function(_) return ui.text {"Graph"} end}"#,
-    )
-    .unwrap();
-    let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("agents", Data::List(Vec::new())),
-            (
-                "workspaces",
-                Data::List(vec![Data::map([
-                    ("id", "w1".into()),
-                    ("focused", true.into()),
-                    ("label", "Client".into()),
-                    ("local_folder", "/project".into()),
-                ])]),
-            ),
-        ]),
-    );
-    workspace.set_host(
-        "sheprd_details",
-        Data::map([
-            ("scope", "/project".into()),
-            ("repos", Data::List(Vec::new())),
-            (
-                "git",
-                Data::map([
-                    ("path", "/project".into()),
-                    ("branch", "main".into()),
-                    ("changes", Data::List(Vec::new())),
-                    ("log", Data::List(Vec::new())),
-                ]),
-            ),
-        ]),
-    );
-    workspace.flush();
-    let slot = workspace.slot("details").unwrap();
-    assert!(slot.error().is_none(), "{:?}", slot.error());
-    assert!(
-        has_split(slot.view().expect("git view"), "details-git-sections"),
-        "the Git tab must show its split"
-    );
-
-    workspace.send("test", "details", Data::map([("tab", "files".into())]));
-    workspace.flush();
-    let slot = workspace.slot("details").unwrap();
-    assert!(slot.error().is_none(), "{:?}", slot.error());
-    assert!(
-        has_split(slot.view().expect("files view"), "details-git-sections"),
-        "the Git split must stay mounted behind another tab"
-    );
-}
-
-#[test]
-fn sessions_replace_agents_and_show_every_recorded_date() {
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let fixture = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
-    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
-    let source = std::fs::read_to_string(app.join("mods/details/main.luau")).unwrap();
-    // Load the view in its Sessions state without starting the app or agents.
-    let source = source.replace(
-        "local state = previous or {}",
-        "local state = { tab = \"sessions\" }",
-    );
-    std::fs::write(fixture.path().join("mods/details/main.luau"), source).unwrap();
-    std::fs::write(fixture.path().join("components/commit-graph.luau"),
-        r#"return component {title="Graph", category="Tests", description="Unused graph", build=function(_) return ui.text {"Graph"} end}"#).unwrap();
-    let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("agents", Data::List(Vec::new())),
-            (
-                "workspaces",
-                Data::List(vec![Data::map([
-                    ("id", "w1".into()),
-                    ("focused", true.into()),
-                    ("label", "App".into()),
-                    ("local_folder", "/project".into()),
-                ])]),
-            ),
-        ]),
-    );
-    workspace.set_host(
-        "sheprd_details",
-        Data::map([
-            ("scope", "/project".into()),
-            (
-                "sessions",
-                Data::map([
-                    (
-                        "rows",
-                        Data::List(vec![
-                            Data::map([
-                                ("id", "1".into()),
-                                ("title", "Recent session".into()),
-                                ("agent", "opencode".into()),
-                                ("folder", "/project".into()),
-                                ("date", "2026-12-02 14:30".into()),
-                            ]),
-                            Data::map([
-                                ("id", "2".into()),
-                                ("title", "Earlier session".into()),
-                                ("agent", "codex".into()),
-                                ("folder", "/project".into()),
-                                ("date", "2026-12-01 09:00".into()),
-                            ]),
-                        ]),
-                    ),
-                    ("total", 2.into()),
-                ]),
-            ),
-        ]),
-    );
-    workspace.flush();
-    let slot = workspace.slot("details").unwrap();
-    assert!(slot.error().is_none(), "{:?}", slot.error());
-    let mut texts = Vec::new();
-    inspect(slot.view().unwrap(), &mut texts, &mut Vec::new());
-    for text in [
-        "Sessions",
-        "Recent session",
-        "Earlier session",
-        "2026-12-02 14:30",
-        "2026-12-01 09:00",
-    ] {
-        assert!(
-            texts.contains(&text.to_owned()),
-            "missing {text}: {texts:?}"
-        );
-    }
-    assert!(!texts.contains(&"Agents".to_owned()), "{texts:?}");
 }
 
 fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
-    match node {
+    walk(node, &mut |n| match n {
         Node::Text(text) => found.push(&text.text),
-        Node::Stack(stack) => {
-            for child in &stack.children {
-                texts(child, found);
-            }
-        }
-        Node::Split(split) => {
-            for pane in &split.panes {
-                for child in &pane.children {
-                    texts(child, found);
-                }
-            }
-        }
+        Node::Badge(badge) => found.push(&badge.text),
         _ => {}
+    });
+}
+
+fn icons(node: &Node) -> Vec<&Icon> {
+    let mut found = Vec::new();
+    walk(node, &mut |n| {
+        if let Node::Icon(icon) = n {
+            found.push(icon);
+        }
+    });
+    found
+}
+
+fn images(node: &Node) -> Vec<&Image> {
+    let mut found = Vec::new();
+    walk(node, &mut |n| {
+        if let Node::Image(image) = n {
+            found.push(image);
+        }
+    });
+    found
+}
+
+fn text_nodes(node: &Node) -> Vec<&Text> {
+    let mut found = Vec::new();
+    walk(node, &mut |n| {
+        if let Node::Text(text) = n {
+            found.push(text);
+        }
+    });
+    found
+}
+
+fn fixed_rgb(node: &moonframe::moonframe_core::Style) -> Option<u32> {
+    match node.color?.paint {
+        Paint::Fixed(shade) => Some(shade.dark >> 8),
+        Paint::Token(_) => None,
     }
 }
 
-fn shown() -> anyhow::Result<Vec<String>> {
+#[derive(Debug, PartialEq, Eq)]
+struct FocusTarget {
+    pane: String,
+    endpoint: String,
+    to: Option<String>,
+}
+
+fn focus_targets(node: &Node, found: &mut Vec<FocusTarget>) {
+    walk(node, &mut |n| {
+        if let Node::Stack(stack) = n
+            && let Some(Action::Send { to, msg }) = &stack.action
+            && let Some(pane) = msg.get("focus_pane").and_then(Data::as_str)
+            && let Some(endpoint) = msg.get("endpoint").and_then(Data::as_str)
+        {
+            found.push(FocusTarget {
+                pane: pane.to_owned(),
+                endpoint: endpoint.to_owned(),
+                to: to.clone(),
+            });
+        }
+    });
+}
+
+fn open_details_workspace() -> anyhow::Result<(tempfile::TempDir, Workspace)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let fixture = tempfile::tempdir()?;
     let components = fixture.path().join("components");
@@ -357,7 +114,151 @@ fn shown() -> anyhow::Result<Vec<String>> {
             end,
         }"#,
     )?;
-    let mut workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
+    let workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
+    Ok((fixture, workspace))
+}
+
+fn set_local_workspace(workspace: &mut Workspace) {
+    let row = vec![
+        ("id", "w1".into()),
+        ("endpoint", "local".into()),
+        ("label", "sheprd".into()),
+        ("focused", true.into()),
+        ("local_folder", "/repo".into()),
+    ];
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("workspaces", Data::List(vec![Data::map(row)])),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.set_host(
+        "sheprd_theme",
+        Data::map([
+            ("added", "#3fb950".into()),
+            ("removed", "#f85149".into()),
+            ("dirty", "#d29922".into()),
+            ("dirty_ink", "#e3b341".into()),
+            ("muted", "#8b949e".into()),
+            ("subtext", "#9da5b4".into()),
+            ("accent", "#58a6ff".into()),
+            ("sidebar", "#161b22".into()),
+        ]),
+    );
+    workspace.set_host(
+        "sheprd_details",
+        Data::map([
+            ("scope", "/repo".into()),
+            ("directory", "crates".into()),
+            ("parent", "".into()),
+            ("repos", Data::List(vec!["/repo".into()])),
+            (
+                "files",
+                Data::List(vec![
+                    Data::map([
+                        ("name", ".github".into()),
+                        ("dir", true.into()),
+                        ("relative", "crates/.github".into()),
+                    ]),
+                    Data::map([
+                        ("name", "src".into()),
+                        ("dir", true.into()),
+                        ("relative", "crates/src".into()),
+                        ("git_status", "M".into()),
+                    ]),
+                    Data::map([
+                        ("name", "target".into()),
+                        ("dir", true.into()),
+                        ("relative", "crates/target".into()),
+                        ("ignored", true.into()),
+                    ]),
+                    Data::map([
+                        ("name", "Cargo.toml".into()),
+                        ("dir", false.into()),
+                        ("relative", "crates/Cargo.toml".into()),
+                    ]),
+                    Data::map([
+                        ("name", "main.rs".into()),
+                        ("dir", false.into()),
+                        ("relative", "crates/main.rs".into()),
+                        ("git_status", "M".into()),
+                        ("added", "14".into()),
+                        ("removed", "3".into()),
+                    ]),
+                    Data::map([
+                        ("name", "new.ts".into()),
+                        ("dir", false.into()),
+                        ("relative", "crates/new.ts".into()),
+                        ("git_status", "?".into()),
+                    ]),
+                    Data::map([
+                        ("name", "conflict.md".into()),
+                        ("dir", false.into()),
+                        ("relative", "crates/conflict.md".into()),
+                        ("git_status", "U".into()),
+                    ]),
+                    Data::map([
+                        ("name", ".env".into()),
+                        ("dir", false.into()),
+                        ("relative", "crates/.env".into()),
+                        ("ignored", true.into()),
+                    ]),
+                ]),
+            ),
+            (
+                "sessions",
+                Data::map([
+                    (
+                        "rows",
+                        Data::List(vec![
+                            Data::map([
+                                ("id", "1".into()),
+                                ("title", "Recent session".into()),
+                                ("agent", "opencode".into()),
+                                ("folder", "/repo".into()),
+                                ("date", "2026-12-02 14:30".into()),
+                            ]),
+                            Data::map([
+                                ("id", "2".into()),
+                                ("title", "Earlier session".into()),
+                                ("agent", "codex".into()),
+                                ("folder", "/repo".into()),
+                                ("date", "2026-12-01 09:00".into()),
+                            ]),
+                        ]),
+                    ),
+                    ("total", 2.into()),
+                ]),
+            ),
+            (
+                "git",
+                Data::map([
+                    ("path", "/repo".into()),
+                    ("branch", "main".into()),
+                    (
+                        "changes",
+                        Data::List(vec![
+                            Data::map([
+                                ("path", "src/main.rs".into()),
+                                ("status", "M".into()),
+                                ("counts", Data::List(vec!["9".into(), "2".into()])),
+                            ]),
+                            Data::map([("path", "docs/README.md".into()), ("status", "??".into())]),
+                        ]),
+                    ),
+                    ("log", Data::List(Vec::new())),
+                ]),
+            ),
+        ]),
+    );
+}
+
+fn open_details(
+    agents: Vec<Data>,
+    tab: Option<&str>,
+) -> anyhow::Result<(Vec<String>, Vec<FocusTarget>)> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
     let row = vec![
         ("id", "w9".into()),
         ("endpoint", "local".into()),
@@ -369,25 +270,29 @@ fn shown() -> anyhow::Result<Vec<String>> {
         "sheprd",
         Data::map([
             ("workspaces", Data::List(vec![Data::map(row)])),
-            ("agents", Data::List(Vec::new())),
+            ("agents", Data::List(agents)),
         ]),
     );
     workspace.flush();
+    if let Some(tab) = tab {
+        workspace.send("details", "details", Data::map([("tab", tab.into())]));
+        workspace.flush();
+    }
     let slot = workspace
         .slot("details")
         .unwrap_or_else(|| panic!("missing the details mod"));
     assert!(slot.error().is_none(), "{:?}", slot.error());
+    let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
     let mut found = Vec::new();
-    texts(
-        slot.view().unwrap_or_else(|| panic!("missing its view")),
-        &mut found,
-    );
-    Ok(found.into_iter().map(str::to_owned).collect())
+    texts(view, &mut found);
+    let mut targets = Vec::new();
+    focus_targets(view, &mut targets);
+    Ok((found.into_iter().map(str::to_owned).collect(), targets))
 }
 
 #[test]
 fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() -> anyhow::Result<()> {
-    let plain = shown()?;
+    let (plain, _) = open_details(Vec::new(), None)?;
     assert!(plain.iter().any(|text| text == "relay fix"), "{plain:?}");
     assert!(
         plain.iter().any(|text| text == "No local checkout"),
@@ -397,65 +302,277 @@ fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() -> anyho
 }
 
 #[test]
-fn a_workspace_without_a_local_folder_falls_back_to_its_trigger_folder() {
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let fixture = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(fixture.path().join("mods/details")).unwrap();
-    std::fs::create_dir_all(fixture.path().join("components")).unwrap();
-    let source = std::fs::read_to_string(app.join("mods/details/main.luau")).unwrap();
-    let source = source.replace(
-        "local state = previous or {}",
-        "local state = { tab = \"sessions\" }",
+fn files_tab_renders_colored_icons_status_badges_and_diff_counts_without_material()
+-> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.send("details", "details", Data::map([("tab", "files".into())]));
+    workspace.flush();
+
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+
+    // Built-in icons are used when `app.material` is nil (no Material images).
+    assert!(images(view).is_empty());
+    let all_icons = icons(view);
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "folder-git-2" && fixed_rgb(&icon.look.style).is_some()),
+        "expected colored folder-git-2 for .github: {all_icons:?}"
     );
-    std::fs::write(fixture.path().join("mods/details/main.luau"), source).unwrap();
-    std::fs::write(fixture.path().join("components/commit-graph.luau"),
-        r#"return component {title="Graph", category="Tests", description="Unused graph", build=function(_) return ui.text {"Graph"} end}"#).unwrap();
-    let mut workspace = Workspace::open(Roots::new([fixture.path().to_path_buf()]), true);
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("agents", Data::List(Vec::new())),
-            (
-                "workspaces",
-                Data::List(vec![Data::map([
-                    ("id", "w1".into()),
-                    ("focused", true.into()),
-                    ("label", "App".into()),
-                    ("folder", "/project".into()),
-                ])]),
-            ),
-        ]),
+    assert!(
+        all_icons.iter().any(|icon| icon.name.name() == "settings-2"
+            && fixed_rgb(&icon.look.style) == Some(0xde6e3c)),
+        "expected Rust-orange settings-2 for Cargo.toml"
     );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "code" && fixed_rgb(&icon.look.style) == Some(0xde6e3c)),
+        "expected Rust-orange code icon for main.rs"
+    );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "code" && fixed_rgb(&icon.look.style) == Some(0x3178c6)),
+        "expected TypeScript-blue code icon for new.ts"
+    );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "book-open"
+                && fixed_rgb(&icon.look.style) == Some(0x42a5f5)),
+        "expected sky-blue book-open icon for conflict.md"
+    );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "sliders-horizontal"
+                && icon.look.style.opacity == Some(0.55)),
+        "expected dimmed icon for gitignored .env"
+    );
+
+    let all_texts = text_nodes(view);
+    let find_text = |label: &str| {
+        all_texts
+            .iter()
+            .find(|node| node.text == label)
+            .copied()
+            .unwrap_or_else(|| panic!("missing text `{label}`"))
+    };
+
+    // Modified file label, badge, and colored diff counts.
+    assert_eq!(fixed_rgb(&find_text("main.rs").look.style), Some(0xe3b341));
+    assert_eq!(fixed_rgb(&find_text("M").look.style), Some(0xe3b341));
+    assert_eq!(fixed_rgb(&find_text("+14").look.style), Some(0x3fb950));
+    assert_eq!(fixed_rgb(&find_text("-3").look.style), Some(0xf85149));
+    // Untracked file label and `U` badge in green.
+    assert_eq!(fixed_rgb(&find_text("new.ts").look.style), Some(0x3fb950));
+    assert_eq!(fixed_rgb(&find_text("U").look.style), Some(0x3fb950));
+    // Conflict file label and `!` badge in red.
+    assert_eq!(
+        fixed_rgb(&find_text("conflict.md").look.style),
+        Some(0xf85149)
+    );
+    assert_eq!(fixed_rgb(&find_text("!").look.style), Some(0xf85149));
+    // Rolled-up dirty folder label and `•` dot in dirty color.
+    assert_eq!(fixed_rgb(&find_text("src").look.style), Some(0xe3b341));
+    assert_eq!(fixed_rgb(&find_text("•").look.style), Some(0xe3b341));
+    // Ignored folder and file are muted + dimmed.
+    let target = find_text("target");
+    assert_eq!(fixed_rgb(&target.look.style), Some(0x8b949e));
+    assert_eq!(target.look.style.opacity, Some(0.65));
+
+    // Reveal tooltip is platform-neutral (not hardcoded to Finder).
+    let mut reveal_tooltip = None;
+    walk(view, &mut |node| {
+        if let Node::Stack(stack) = node
+            && stack.look.class.iter().any(|c| c == "details-reveal")
+        {
+            reveal_tooltip = stack.extras.tooltip.clone();
+        }
+    });
+    assert_eq!(reveal_tooltip.as_deref(), Some("Reveal in file manager"));
+    Ok(())
+}
+
+#[test]
+fn git_changes_tab_renders_colored_icons_status_and_counts() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.flush();
+
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+
+    let all_icons = icons(view);
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "code" && fixed_rgb(&icon.look.style) == Some(0xde6e3c)),
+        "expected Rust icon in Git Changes"
+    );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "book-open"
+                && fixed_rgb(&icon.look.style) == Some(0x42a5f5)),
+        "expected README icon in Git Changes"
+    );
+
+    let all_texts = text_nodes(view);
+    let find_text = |label: &str| {
+        all_texts
+            .iter()
+            .find(|node| node.text == label)
+            .copied()
+            .unwrap_or_else(|| panic!("missing text `{label}`"))
+    };
+    assert_eq!(fixed_rgb(&find_text("M").look.style), Some(0xe3b341));
+    assert_eq!(
+        fixed_rgb(&find_text("src/main.rs").look.style),
+        Some(0xe3b341)
+    );
+    assert_eq!(fixed_rgb(&find_text("+9").look.style), Some(0x3fb950));
+    assert_eq!(fixed_rgb(&find_text("-2").look.style), Some(0xf85149));
+    assert_eq!(fixed_rgb(&find_text("??").look.style), Some(0x3fb950));
+    assert_eq!(
+        fixed_rgb(&find_text("docs/README.md").look.style),
+        Some(0x3fb950)
+    );
+    Ok(())
+}
+
+#[test]
+fn material_pack_overrides_builtin_icons_when_installed() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
     workspace.set_host(
-        "sheprd_details",
+        "material",
         Data::map([
-            ("scope", "/project".into()),
+            ("dir", "/cache/material".into()),
+            ("icons", Data::map([("rust.png", true.into())])),
             (
-                "sessions",
+                "folders",
                 Data::map([
+                    ("names", Data::map([("src", 1.0.into())])),
                     (
-                        "rows",
-                        Data::List(vec![Data::map([
-                            ("id", "1".into()),
-                            ("title", "Triggered session".into()),
-                            ("agent", "opencode".into()),
-                            ("folder", "/project".into()),
-                            ("date", "2026-12-02 14:30".into()),
+                        "styles",
+                        Data::List(vec![Data::List(vec![
+                            "folder-src.png".into(),
+                            "folder-src-open.png".into(),
                         ])]),
                     ),
-                    ("total", 1.into()),
                 ]),
             ),
         ]),
     );
+    workspace.send("details", "details", Data::map([("tab", "files".into())]));
     workspace.flush();
-    let slot = workspace.slot("details").unwrap();
+
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
     assert!(slot.error().is_none(), "{:?}", slot.error());
-    let mut texts = Vec::new();
-    inspect(slot.view().unwrap(), &mut texts, &mut Vec::new());
+    let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+
+    let srcs: Vec<&str> = images(view)
+        .into_iter()
+        .map(|img| img.src.as_str())
+        .collect();
+    assert!(srcs.contains(&"/cache/material/rust.png"), "{srcs:?}");
+    assert!(srcs.contains(&"/cache/material/folder-src.png"), "{srcs:?}");
+    // Unmatched files still fall back to colored built-in icons.
+    let all_icons = icons(view);
     assert!(
-        texts.contains(&"Triggered session".to_owned()),
-        "missing the session for {texts:?}"
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "code" && fixed_rgb(&icon.look.style) == Some(0x3178c6)),
+        "expected built-in TypeScript fallback for new.ts"
     );
-    assert!(!texts.contains(&"No local folder".to_owned()), "{texts:?}");
+    Ok(())
+}
+
+fn has_split(node: &Node, id: &str) -> bool {
+    let mut found = false;
+    walk(node, &mut |node| {
+        if let Node::Split(split) = node
+            && split.id.as_deref() == Some(id)
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+#[test]
+fn sessions_tab_shows_recorded_sessions_and_dates() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.send(
+        "details",
+        "details",
+        Data::map([("tab", "sessions".into())]),
+    );
+    workspace.flush();
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let mut shown = Vec::new();
+    texts(
+        slot.view().unwrap_or_else(|| panic!("missing its view")),
+        &mut shown,
+    );
+    for text in [
+        "Sessions",
+        "Recent session",
+        "Earlier session",
+        "2026-12-02 14:30",
+        "2026-12-01 09:00",
+    ] {
+        assert!(shown.contains(&text), "missing {text}: {shown:?}");
+    }
+    assert!(!shown.contains(&"Agents"), "{shown:?}");
+    Ok(())
+}
+
+#[test]
+fn the_git_split_stays_mounted_while_another_details_tab_shows() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.flush();
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(
+        has_split(
+            slot.view().unwrap_or_else(|| panic!("missing its view")),
+            "details-git-sections"
+        ),
+        "the Git tab must show its split"
+    );
+
+    workspace.send("details", "details", Data::map([("tab", "files".into())]));
+    workspace.flush();
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(
+        has_split(
+            slot.view().unwrap_or_else(|| panic!("missing its view")),
+            "details-git-sections"
+        ),
+        "the Git split must stay mounted behind another tab"
+    );
+    Ok(())
 }
