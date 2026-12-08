@@ -36,7 +36,12 @@ pub(in crate::settings_window) use configuration::open_path;
 /// Reveals `path` in Finder or the system file manager.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn reveal_path(path: std::path::PathBuf, cx: &mut App) {
+    // Tests assert the action is offered and the menu settles; launching the
+    // real file manager there would wait on the desktop session and hang CI.
+    #[cfg(not(test))]
     open_path(true, path, cx);
+    #[cfg(test)]
+    let _ = (path, cx);
 }
 
 /// The text on an override dropdown: the local choice, or what Herdr says.

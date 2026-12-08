@@ -323,9 +323,21 @@ impl SheprdWindow {
                     .items_start()
                     .gap(px(8.))
                     .child(names)
-                    .children(items.iter().filter(|(action, _)| action.in_header()).map(
-                        |&(action, label)| self.render_workspace_header_action(action, label, cx),
-                    )),
+                    // The reveal action lives in the detail line; the header
+                    // row keeps only the mute toggle, so it is drawn once.
+                    .children(
+                        items
+                            .iter()
+                            .filter(|(action, _)| {
+                                matches!(
+                                    action,
+                                    WorkspaceMenuAction::Mute | WorkspaceMenuAction::Unmute
+                                )
+                            })
+                            .map(|&(action, label)| {
+                                self.render_workspace_header_action(action, label, cx)
+                            }),
+                    ),
             );
         }
         if self

@@ -362,6 +362,9 @@ pub(crate) fn check_menu_interactions(
             Some(WorkspaceMenuAction::Dialog(action)) => {
                 assert!(opened == Some(super::Page::Dialog(action)))
             }
+            // Revealing a folder leaves the menu where it is.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Some(WorkspaceMenuAction::RevealInFileManager) => assert!(opened == Some(page)),
             Some(_) => assert!(opened != Some(page), "the second action did not run"),
             None => assert!(opened == Some(super::Page::Keybinds)),
         }
