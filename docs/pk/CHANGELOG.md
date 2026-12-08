@@ -2,6 +2,16 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.07] - 2026-12-08
+
+### Changed
+
+- Synced `pk/app` onto upstream main `580b8278c` (211 commits): December 8 release fixes, richer Details, Git icons, sharing, cloud and hardening, keeping every PK mod (Details/Sessions, project size, graph, GitHub link, Spaces, Today, `used_today`, theme, groups, panes and status bar).
+
+### Fixed
+
+- The Details merge keeps the Sessions tab, GitHub link, commit graph and size pill while taking upstream's Git icons, colours and status badges; the Git split stays mounted across tabs.
+
 ## [2026.12.06] - 2026-12-08
 
 ### Fixed
