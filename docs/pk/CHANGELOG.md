@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.09] - 2026-12-10
+
+### Added
+
+- The Details pane shows the focused project's `icon.png` at its foot. The gitcounts provider already copies the checkout's icon (or the repository/main worktree's when a linked worktree has none) into the image cache; the pane now draws it, letterboxed on the sidebar colour.
+
 ## [2026.12.08] - 2026-12-09
 
 ### Added

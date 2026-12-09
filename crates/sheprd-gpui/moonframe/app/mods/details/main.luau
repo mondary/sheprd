@@ -201,6 +201,52 @@ local function size_pill(bytes, scale)
 	return ui.text { text, class = "details-size", style = style }
 end
 
+-- The gitcounts provider's entry for the focused checkout, preferring the one
+-- that carries changed files and keeping an icon it found under an alias.
+local function counts_for(focused: any, root: string?, gitcounts: any): any
+	local all = gitcounts and gitcounts.counts
+	if type(all) ~= "table" then
+		return nil
+	end
+	local best, icon
+	local function consider(value: any)
+		if type(value) ~= "table" then
+			return
+		end
+		if best == nil then
+			best = value
+		end
+		if type(value.changes) == "table" and #value.changes > 0 then
+			best = value
+		end
+		if icon == nil and type(value.icon) == "string" then
+			icon = value.icon
+		end
+	end
+	if root then
+		consider(all[root])
+	end
+	if type(focused.label) == "string" then
+		for key, value in all do
+			if type(key) == "string" and string.match(key, "([^/]+)$") == focused.label then
+				consider(value)
+			end
+		end
+	end
+	if best == nil then
+		return nil
+	end
+	if best.icon == nil and icon ~= nil then
+		local merged = {}
+		for key, value in best do
+			merged[key] = value
+		end
+		merged.icon = icon
+		return merged
+	end
+	return best
+end
+
 local function file_row(file, material, theme)
 	local row = list_row()
 	row.class = "details-file-row"
@@ -623,7 +669,7 @@ local function agents_pane(agents: { any }, focused: any, theme: any)
 end
 
 return mod {
-	subscribe = { "provider/sheprd_details", "provider/material" },
+	subscribe = { "provider/gitcounts", "provider/files", "provider/sheprd_details", "provider/material" },
 	init = function(previous)
 		local state = previous or {}
 		if state.tab == "agents" then state.tab = "sessions" end
@@ -648,6 +694,22 @@ return mod {
 		if not focused then
 			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
 		end
+		-- The checkout whose icon the gitcounts provider copies into the
+		-- image cache; a plain folder falls back to the files provider.
+		local root = nil
+		if type(focused.repo_key) == "string" then
+			root = string.match(focused.repo_key, "^(.*)/%.git$") or focused.repo_key
+		end
+		if not root then
+			root = focused.local_folder or focused.folder
+		end
+		if not root then
+			local files = app.files
+			if files and files.available and type(files.path) == "string" then
+				root = files.path
+			end
+		end
+		local local_counts = counts_for(focused, root, app.gitcounts)
 		return ui.column {
 			class = "sheprd-right",
 			grow = true,
@@ -687,6 +749,26 @@ return mod {
 					}
 				else false,
 			},
+			-- The project's own icon, at the column's foot, when its
+			-- checkout has an icon.png. The row paints the sidebar behind
+			-- the image, so the letterbox around a non-square icon is not
+			-- black.
+			if local_counts and local_counts.icon
+				then ui.row {
+					class = "details-icon",
+					justify = "center",
+					align = "center",
+					shrink = false,
+					style = { background = theme.sidebar, padding = { x = 8, y = 8 } },
+					ui.image {
+						src = local_counts.icon,
+						fit = "contain",
+						width = 220,
+						height = 80,
+						class = "details-icon-image",
+					},
+				}
+				else false,
 		}
 	end,
 }

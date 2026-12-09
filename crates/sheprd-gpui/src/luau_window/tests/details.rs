@@ -576,3 +576,27 @@ fn the_git_split_stays_mounted_while_another_details_tab_shows() -> anyhow::Resu
     );
     Ok(())
 }
+
+#[test]
+fn details_show_the_project_icon_at_the_ir_foot() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.set_host(
+        "gitcounts",
+        Data::map([(
+            "counts",
+            Data::map([("/repo", Data::map([("icon", "/cache/icon.png".into())]))]),
+        )]),
+    );
+    workspace.flush();
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let images = images(slot.view().unwrap_or_else(|| panic!("missing its view")));
+    assert!(
+        images.iter().any(|image| image.src == "/cache/icon.png"),
+        "missing the project icon at the details foot: {images:?}"
+    );
+    Ok(())
+}
