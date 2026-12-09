@@ -329,6 +329,22 @@ fn a_link_modifier_click_opens_a_printed_file_that_exists(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn a_link_modifier_click_renders_a_printed_html_page(cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("report.html"), "<p>ok</p>").unwrap();
+    let (view, cx) = window("see report.html", root.path(), cx);
+    let position = at(&view, cx, 7);
+    modifier_click(cx, position, crate::keymap::secondary_key());
+    let real = real_path(&root.path().join("report.html")).unwrap();
+    let expected = url::Url::from_file_path(real).unwrap();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some(expected.as_str()),
+        "an HTML page opens rendered, not in the editor"
+    );
+}
+
+#[gpui::test]
 fn a_pane_on_an_ssh_host_has_no_file_links(cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("a.txt"), "a").unwrap();

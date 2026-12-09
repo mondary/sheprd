@@ -6,8 +6,13 @@ use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
+    sync::Mutex,
     time::Duration,
 };
+
+/// Logs the layer's status and the app's motion switch once per change, so a
+/// frozen perimeter is told apart from a hidden one in the app's own log.
+static SEEN: std::sync::OnceLock<Mutex<Option<(String, bool)>>> = std::sync::OnceLock::new();
 
 // Fitted to the macOS window mask in logical pixels (including its tapered ends).
 const WINDOW_RADIUS: f32 = 18.;
@@ -90,6 +95,14 @@ impl Render for Layer {
             AgentStatus::Idle => (6400, 10., 0x90a5bb, 0x97b4cb, 0.4),
             AgentStatus::Unknown => return Empty.into_any_element(),
         };
+        let reduce = cx.reduce_motion();
+        if let Ok(mut seen) = SEEN.get_or_init(|| Mutex::new(None)).lock() {
+            let key = (format!("{:?}", self.status), reduce);
+            if *seen != Some(key.clone()) {
+                tracing::info!(status = ?self.status, reduce, lap_ms = ms, "edge light state");
+                *seen = Some(key);
+            }
+        }
         let frame = Paint {
             status: self.status,
             track: rgb(self.settings.color.unwrap_or(tint)).into(),

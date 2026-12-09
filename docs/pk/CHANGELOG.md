@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.08] - 2026-12-09
+
+### Added
+
+- A cmd-click on a printed HTML page (`report.html`) opens it rendered in the system's browser instead of showing code in the editor; URLs already opened.
+
 ## [2026.12.07] - 2026-12-08
 
 ### Changed

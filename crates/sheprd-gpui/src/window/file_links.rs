@@ -156,6 +156,18 @@ fn real_path(path: &Path) -> Result<PathBuf, Unresolved> {
     Ok(resolved)
 }
 
+/// Whether `path` is an HTML page, which a browser renders rather than an
+/// editor showing as code.
+fn renders_html(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref(),
+        Some("html") | Some("htm")
+    )
+}
+
 /// What a click on `path` opens, once symlinks are resolved: a plain folder
 /// or a document itself, and otherwise the nearest folder holding it that
 /// is not itself a bundle the system would launch. `None` when the path
@@ -292,6 +304,8 @@ impl SheprdWindow {
     /// in the terminal editor beside its pane when `in_editor` and the file
     /// is one an editor shows, and otherwise with the system's default
     /// application, or the folder holding it when it is not a known document.
+    /// An HTML page always opens with the system's application, whose
+    /// browser renders it rather than showing code.
     pub(crate) fn open_file_link(
         &mut self,
         link: FileLink,
@@ -311,6 +325,7 @@ impl SheprdWindow {
                 Err(_) => return None,
             };
             if in_editor
+                && !renders_html(&real)
                 && std::fs::metadata(&real)
                     .is_ok_and(|metadata| EditorTarget::editable(&real, &metadata))
             {
