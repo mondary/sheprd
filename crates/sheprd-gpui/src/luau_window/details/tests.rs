@@ -379,3 +379,20 @@ fn details_snapshot_with_256_enriched_files_stays_within_budget() {
     assert!(snapshot["files"][1].get("git_status").is_none());
     assert!(snapshot["files"][1].get("ignored").is_none());
 }
+
+#[test]
+fn a_project_icon_is_copied_to_the_image_cache() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::write(root.path().join("icon.png"), b"icon")?;
+    let cache = tempfile::tempdir()?;
+    let icon = project_icon(
+        root.path(),
+        Instant::now() + Duration::from_secs(2),
+        cache.path(),
+    )
+    .ok_or_else(|| anyhow::anyhow!("missing icon"))?;
+    let icon = Path::new(&icon);
+    assert!(icon.starts_with(cache.path()), "{icon:?}");
+    assert!(icon.is_file(), "{icon:?}");
+    Ok(())
+}

@@ -540,6 +540,10 @@ return mod {
 		if not focused then
 			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
 		end
+		local icon = app.sheprd_details and app.sheprd_details.icon
+		if type(icon) ~= "string" or icon == "" then
+			icon = nil
+		end
 		return ui.column {
 			class = "sheprd-right",
 			grow = true,
@@ -553,6 +557,23 @@ return mod {
 			if state.tab == "agents"
 				then agents_pane(sheprd.agents or {}, focused, theme)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
+			-- The project's own icon, at the pane's foot, when its checkout
+			-- has an icon.png. The row paints the sidebar behind the image,
+			-- so the letterbox around a non-square icon is not black.
+			if icon then ui.row {
+				class = "details-icon",
+				justify = "center",
+				align = "center",
+				shrink = false,
+				style = { background = theme.sidebar, padding = { x = 8, y = 8 } },
+				ui.image {
+					src = icon,
+					fit = "contain",
+					width = 160,
+					height = 64,
+					class = "details-icon-image",
+				},
+			} else false,
 		}
 	end,
 }

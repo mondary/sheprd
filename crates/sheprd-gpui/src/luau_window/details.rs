@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 pub(super) type Scope = Arc<Mutex<Option<String>>>;
@@ -546,6 +547,71 @@ fn files(
     )
 }
 
+/// The largest project icon copied into the cache; a huge file is not an
+/// icon and would only waste the cache.
+const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The app's image cache: where `ui.image` may read pictures, and where a
+/// project icon is copied. It follows Moonframe's folders: the app's name
+/// under the cache directory.
+fn image_cache() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join("AppData").join("Local"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    base.join(super::NAME).join("images")
+}
+
+/// The focused checkout's `icon.png`, copied into the app's image cache, as
+/// an absolute path a `ui.image` may show. The checkout's own icon comes
+/// first; a linked worktree without one falls back to the repository's top
+/// level and then its main worktree.
+fn project_icon(root: &Path, deadline: Instant, cache: &Path) -> Option<String> {
+    let mut candidates = vec![root.join("icon.png")];
+    if let Some(top) = git(root, &["rev-parse", "--show-toplevel"], deadline) {
+        let top = top.trim();
+        if !top.is_empty() {
+            candidates.push(Path::new(top).join("icon.png"));
+        }
+    }
+    if let Some(common) = git(root, &["rev-parse", "--git-common-dir"], deadline) {
+        let common = common.trim();
+        if !common.is_empty() {
+            let common = if Path::new(common).is_absolute() {
+                PathBuf::from(common)
+            } else {
+                root.join(common)
+            };
+            if let Some(main) = common.parent() {
+                candidates.push(main.join("icon.png"));
+            }
+        }
+    }
+    let source = candidates.into_iter().find(|path| path.is_file())?;
+    let metadata = fs::metadata(&source).ok()?;
+    if metadata.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    metadata.len().hash(&mut hasher);
+    if let Ok(modified) = metadata.modified()
+        && let Ok(since) = modified.duration_since(UNIX_EPOCH)
+    {
+        since.as_nanos().hash(&mut hasher);
+    }
+    let dest = cache.join(format!("project-icon-{:016x}.png", hasher.finish()));
+    fs::create_dir_all(cache).ok()?;
+    if !dest.is_file() {
+        fs::copy(&source, &dest).ok()?;
+    }
+    dest.to_str().map(str::to_owned)
+}
+
 fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
     let root = Path::new(scope);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -580,8 +646,10 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         files_repo.map(PathBuf::as_path),
         files_data,
     );
+    let icon_root = selected.map_or(root, PathBuf::as_path);
+    let icon = project_icon(icon_root, deadline, &image_cache());
     json!({ "scope": scope, "repos": repos, "git": git, "files": files,
-        "directory": directory, "parent": Path::new(directory).parent() })
+        "directory": directory, "parent": Path::new(directory).parent(), "icon": icon })
 }
 
 #[cfg(test)]
