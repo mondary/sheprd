@@ -679,3 +679,37 @@ fn the_project_icon_is_drawn_at_the_details_foot() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_previous_projects_icon_is_hidden() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    set_local_workspace(&mut workspace);
+    workspace.set_host(
+        "sheprd_details",
+        Data::map([
+            ("directory", "".into()),
+            ("icon", "/cache/icon.png".into()),
+            ("scope", "/other".into()),
+            ("repos", Data::List(vec!["/repo".into()])),
+            (
+                "git",
+                Data::map([
+                    ("path", "/repo".into()),
+                    ("branch", "main".into()),
+                    ("changes", Data::List(Vec::new())),
+                    ("log", Data::List(Vec::new())),
+                ]),
+            ),
+        ]),
+    );
+    workspace.flush();
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(
+        images(slot.view().unwrap_or_else(|| panic!("missing its view"))).is_empty(),
+        "the previous project's icon must not show"
+    );
+    Ok(())
+}

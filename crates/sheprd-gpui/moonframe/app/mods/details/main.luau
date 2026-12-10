@@ -540,7 +540,11 @@ return mod {
 		if not focused then
 			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
 		end
-		local icon = app.sheprd_details and app.sheprd_details.icon
+		local icon = nil
+		local details = app.sheprd_details
+		if details and details.scope == (focused.local_folder or focused.folder) then
+			icon = details.icon
+		end
 		if type(icon) ~= "string" or icon == "" then
 			icon = nil
 		end

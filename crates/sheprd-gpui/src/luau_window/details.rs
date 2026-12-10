@@ -550,6 +550,9 @@ fn files(
 /// The largest project icon copied into the cache; a huge file is not an
 /// icon and would only waste the cache.
 const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+/// How many copied project icons stay in the cache; older ones are removed
+/// as new names are written.
+const MAX_CACHED_ICONS: usize = 32;
 
 /// The app's image cache: where `ui.image` may read pictures, and where a
 /// project icon is copied. It follows Moonframe's folders: the app's name
@@ -566,36 +569,81 @@ fn image_cache() -> PathBuf {
     base.join(super::NAME).join("images")
 }
 
+/// A candidate icon only when it is a regular file: a symlink could name a
+/// file outside the checkout, and a directory is not an icon.
+fn regular_icon(path: &Path) -> Option<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    metadata.file_type().is_file().then_some(metadata)
+}
+
+/// Removes the oldest copied icons past [`MAX_CACHED_ICONS`], keeping `kept`.
+fn prune_icons(cache: &Path, kept: &Path) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    let mut icons: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            (name.starts_with("project-icon-") && name.ends_with(".png")).then(|| entry.path())
+        })
+        .collect();
+    if icons.len() <= MAX_CACHED_ICONS {
+        return;
+    }
+    icons.sort_by_key(|path| {
+        fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    });
+    let excess = icons.len() - MAX_CACHED_ICONS;
+    for path in icons.into_iter().filter(|path| path != kept).take(excess) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// The focused checkout's `icon.png`, copied into the app's image cache, as
-/// an absolute path a `ui.image` may show. The checkout's own icon comes
-/// first; a linked worktree without one falls back to the repository's top
-/// level and then its main worktree.
-fn project_icon(root: &Path, deadline: Instant, cache: &Path) -> Option<String> {
-    let mut candidates = vec![root.join("icon.png")];
-    if let Some(top) = git(root, &["rev-parse", "--show-toplevel"], deadline) {
+/// an absolute path a `ui.image` may show. The focused folder comes first,
+/// then its repository, the repository's top level, and finally the main
+/// worktree. A linked worktree without an icon of its own therefore keeps
+/// the one its repository has.
+fn project_icon(
+    folder: &Path,
+    repo: Option<&Path>,
+    deadline: Instant,
+    cache: &Path,
+) -> Option<String> {
+    let base = repo.unwrap_or(folder);
+    let mut candidates = vec![folder.join("icon.png")];
+    if let Some(repo) = repo
+        && repo != folder
+    {
+        candidates.push(repo.join("icon.png"));
+    }
+    if let Some(top) = git(base, &["rev-parse", "--show-toplevel"], deadline) {
         let top = top.trim();
         if !top.is_empty() {
             candidates.push(Path::new(top).join("icon.png"));
         }
     }
-    if let Some(common) = git(root, &["rev-parse", "--git-common-dir"], deadline) {
+    if let Some(common) = git(base, &["rev-parse", "--git-common-dir"], deadline) {
         let common = common.trim();
         if !common.is_empty() {
             let common = if Path::new(common).is_absolute() {
                 PathBuf::from(common)
             } else {
-                root.join(common)
+                base.join(common)
             };
             if let Some(main) = common.parent() {
                 candidates.push(main.join("icon.png"));
             }
         }
     }
-    let source = candidates.into_iter().find(|path| path.is_file())?;
-    let metadata = fs::metadata(&source).ok()?;
-    if metadata.len() > MAX_ICON_BYTES {
-        return None;
-    }
+    let (source, metadata) = candidates.into_iter().find_map(|path| {
+        let metadata = regular_icon(&path)?;
+        (metadata.len() <= MAX_ICON_BYTES).then_some((path, metadata))
+    })?;
     let mut hasher = DefaultHasher::new();
     source.hash(&mut hasher);
     metadata.len().hash(&mut hasher);
@@ -607,8 +655,20 @@ fn project_icon(root: &Path, deadline: Instant, cache: &Path) -> Option<String> 
     let dest = cache.join(format!("project-icon-{:016x}.png", hasher.finish()));
     fs::create_dir_all(cache).ok()?;
     if !dest.is_file() {
-        fs::copy(&source, &dest).ok()?;
+        // Write beside the final name and rename only once the whole file is
+        // there, so a copy interrupted by a full disk or an exit is never
+        // mistaken for a complete icon.
+        let temp = cache.join(format!(".project-icon-{:016x}.tmp", hasher.finish()));
+        if fs::copy(&source, &temp).is_err() {
+            let _ = fs::remove_file(&temp);
+            return None;
+        }
+        if fs::rename(&temp, &dest).is_err() {
+            let _ = fs::remove_file(&temp);
+            return None;
+        }
     }
+    prune_icons(cache, &dest);
     dest.to_str().map(str::to_owned)
 }
 
@@ -646,8 +706,12 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         files_repo.map(PathBuf::as_path),
         files_data,
     );
-    let icon_root = selected.map_or(root, PathBuf::as_path);
-    let icon = project_icon(icon_root, deadline, &image_cache());
+    let icon = project_icon(
+        root,
+        selected.map(PathBuf::as_path),
+        deadline,
+        &image_cache(),
+    );
     json!({ "scope": scope, "repos": repos, "git": git, "files": files,
         "directory": directory, "parent": Path::new(directory).parent(), "icon": icon })
 }

@@ -387,6 +387,7 @@ fn a_project_icon_is_copied_to_the_image_cache() -> anyhow::Result<()> {
     let cache = tempfile::tempdir()?;
     let icon = project_icon(
         root.path(),
+        None,
         Instant::now() + Duration::from_secs(2),
         cache.path(),
     )
@@ -394,5 +395,43 @@ fn a_project_icon_is_copied_to_the_image_cache() -> anyhow::Result<()> {
     let icon = Path::new(&icon);
     assert!(icon.starts_with(cache.path()), "{icon:?}");
     assert!(icon.is_file(), "{icon:?}");
+    Ok(())
+}
+
+#[test]
+fn a_focused_folders_icon_wins_over_its_repository() -> anyhow::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let repo = tempfile::tempdir()?;
+    fs::write(folder.path().join("icon.png"), b"folder")?;
+    fs::write(repo.path().join("icon.png"), b"repo")?;
+    let cache = tempfile::tempdir()?;
+    let icon = project_icon(
+        folder.path(),
+        Some(repo.path()),
+        Instant::now() + Duration::from_secs(2),
+        cache.path(),
+    )
+    .ok_or_else(|| anyhow::anyhow!("missing icon"))?;
+    assert_eq!(fs::read(icon)?, b"folder");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_icon_is_not_copied() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::NamedTempFile::new()?;
+    std::os::unix::fs::symlink(outside.path(), root.path().join("icon.png"))?;
+    let cache = tempfile::tempdir()?;
+    assert!(
+        project_icon(
+            root.path(),
+            None,
+            Instant::now() + Duration::from_secs(2),
+            cache.path(),
+        )
+        .is_none(),
+        "a symlinked icon must not escape the checkout"
+    );
     Ok(())
 }
