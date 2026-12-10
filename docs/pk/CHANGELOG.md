@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.10] - 2026-12-11
+
+### Fixed
+
+- The Details pane loads its commit graph again: the toolkit `commit-graph` component was missing after the Moonframe sync, so the Files/Git/Sessions pane failed to mount. A copy now ships in the app's components and resolves locally.
+
 ## [2026.12.09] - 2026-12-10
 
 ### Added
