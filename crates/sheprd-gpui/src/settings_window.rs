@@ -16,7 +16,7 @@ mod launch_at_login;
 mod layouts;
 mod navigation;
 mod open;
-mod pages;
+pub(crate) mod pages;
 mod providers;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use open::open;
