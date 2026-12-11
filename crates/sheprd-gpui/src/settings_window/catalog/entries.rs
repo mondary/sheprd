@@ -304,6 +304,18 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-suggestions",
+        "settings-status-suggestions",
+        "settings-status-suggestions-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-device-tags",
+        "settings-status-device-tags",
+        "settings-status-device-tags-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
@@ -387,14 +399,15 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::CloudRailway),
     #[cfg(feature = "sprites")]
     feature(Feature::CloudSprites),
-    #[cfg(feature = "greptile")]
-    feature(Feature::Greptile),
     #[cfg(feature = "mcp")]
     feature(Feature::Mcp),
     feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
+    feature(Feature::OnboardingTour),
     feature(Feature::QaMenu),
+    #[cfg(feature = "reviews")]
+    feature(Feature::ReviewServices),
     #[cfg(feature = "rex")]
     feature(Feature::Rex),
     feature(Feature::SidebarHoverMenu),
@@ -564,6 +577,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-pi-program",
+        "settings-chat-pi-program",
+        "settings-chat-pi-program-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-launcher",
         "settings-chat-launcher",
         "settings-chat-launcher-description",
@@ -599,6 +618,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-chat-wizz-shake-description",
     )
     .only(Availability::MessageEffects),
+    entry(
+        Section::Chat,
+        "chat-component-look",
+        "settings-chat-component-look",
+        "settings-chat-component-look-description",
+    ),
     entry(
         Section::Chat,
         "chat-agent-modals",
@@ -701,14 +726,14 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-providers-tab-azure",
         "settings-providers-azure-section",
     ),
-    #[cfg(feature = "greptile")]
+    #[cfg(feature = "reviews")]
     entry(
         Section::Providers,
-        "providers-tab-greptile",
-        "settings-providers-tab-greptile",
-        "settings-providers-greptile-not-signed-in",
+        "providers-tab-reviews",
+        "settings-providers-tab-reviews",
+        "settings-providers-reviews-search",
     )
-    .only(Availability::Greptile),
+    .only(Availability::ReviewServices),
     entry(
         Section::Notifications,
         "notif-delivery",
@@ -732,6 +757,30 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "notif-quiet-hours",
         "settings-notif-quiet-hours",
         "settings-notif-quiet-hours-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-enabled",
+        "settings-suggestions-enabled",
+        "settings-suggestions-enabled-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-away",
+        "settings-suggestions-away",
+        "settings-suggestions-away-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-usage",
+        "settings-suggestions-usage",
+        "settings-suggestions-usage-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-commands",
+        "settings-suggestions-commands",
+        "settings-suggestions-commands-description",
     ),
     entry(
         Section::Notifications,
@@ -856,6 +905,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "remote-push-relay",
         "settings-push-relay-title",
         "settings-push-relay-description",
+    ),
+    entry(
+        Section::RemoteControl,
+        "remote-web-share",
+        "settings-web-share-title",
+        "settings-web-share-description",
     ),
     entry(
         Section::RemoteControl,

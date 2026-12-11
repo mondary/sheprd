@@ -26,16 +26,36 @@ extension View {
 
 /// A round glass button holding one glyph, as the composer's attach, mic,
 /// send, and stop are: `Tokens.Size.iconCircle` across, its glyph never
-/// smaller than body text, and at least `Tokens.Size.tapTarget` to tap.
+/// smaller than body text, and at least `Tokens.Size.tapTargetIOS` to tap.
 struct IconCircleButton: View {
     let systemImage: String
     let label: String
     var prominent = false
     /// The prominent fill, such as red for stop; the accent otherwise.
     var tint: Color?
+    /// A plain symbol with no circle, inside a field that draws the glass,
+    /// such as the composer's capsule.
+    var inline = false
+    /// An inline symbol in the secondary colour, such as the mic.
+    var muted = false
     let action: () -> Void
 
     var body: some View {
+        if inline {
+            Button(action: action) {
+                Image(systemName: systemImage).font(.title3)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(muted ? .secondary : .primary)
+            .accessibilityLabel(label)
+        } else {
+            circle
+        }
+    }
+
+    private var circle: some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.body.bold())
@@ -44,9 +64,29 @@ struct IconCircleButton: View {
         .buttonKind(prominent ? .prominent : .secondary)
         .buttonBorderShape(.circle)
         .tint(tint)
-        .frame(minWidth: Tokens.Size.tapTarget, minHeight: Tokens.Size.tapTarget)
+        .frame(minWidth: Tokens.Size.tapTargetIOS, minHeight: Tokens.Size.tapTargetIOS)
         .contentShape(.circle)
         .accessibilityLabel(label)
+    }
+}
+
+/// The composer's filled circle at the end of its capsule: voice, send,
+/// stop. Ink on a solid disc, the label's colour by default so it reads
+/// in light and dark, with the 44 pt capsule height to hit.
+struct ComposerCircleStyle: ButtonStyle {
+    var fill = Color(uiColor: .label)
+    var ink = Color(uiColor: .systemBackground)
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.bold))
+            .foregroundStyle(ink)
+            .frame(width: Tokens.Size.iconCircle, height: Tokens.Size.iconCircle)
+            .background(fill, in: .circle)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
+            .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
+            .contentShape(.rect)
     }
 }
 
@@ -104,7 +144,7 @@ struct SectionHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: Tokens.Size.tapTarget)
+        .frame(minHeight: Tokens.Size.tapTargetIOS)
         .contentShape(.rect)
     }
 
