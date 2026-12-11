@@ -59,8 +59,8 @@ struct Composer: View {
     /// typed goes to the agent's terminal.
     private var readOnly: Bool { transcript.readOnly && destination == .chat }
 
-    /// The agent's suggested next message, offered while the composer is
-    /// empty and the person neither dictates nor put it away.
+    /// The agent's suggested next messages, offered while the composer is
+    /// empty and the person neither dictates nor put them away.
     private var nextStep: NextStep.Offer? {
         guard destination == .chat, draft.isEmpty, pictures.isEmpty, !dictation.active else { return nil }
         return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
@@ -69,10 +69,10 @@ struct Composer: View {
     var body: some View {
         VStack(spacing: 8) {
             if let nextStep {
-                NextStepPill(
-                    text: nextStep.text,
-                    send: { sendNext(nextStep) },
-                    edit: { editNext(nextStep) },
+                NextStepCard(
+                    texts: nextStep.texts,
+                    send: { sendNext($0) },
+                    edit: { editNext($0, of: nextStep) },
                     dismiss: { model.spentNextSteps[key] = nextStep.entry }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -84,16 +84,19 @@ struct Composer: View {
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            // One capsule holds it all: + at its start, then the text, then
+            // dictation and the voice, send, or stop circle at its end.
+            HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
                 ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.leading, 2).padding(.vertical, 11)
                 trailingButton
             }
+            .padding(2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
@@ -161,6 +164,7 @@ struct Composer: View {
             saveDraft()
             model.fleet.composerClosed(id, in: key)
         }
+        .onChange(of: store.components.results, initial: true) { takeComponentResults() }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) { shareDraftSoon() }
@@ -198,29 +202,29 @@ struct Composer: View {
             Button {
                 Task { await dictation.stop() }
             } label: {
-                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.circle.fill")
-                    .font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.fill")
                     .symbolEffect(.pulse, isActive: dictation.phase == .listening)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.red)
+            .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
         } else if draft.isEmpty && pictures.isEmpty && !stopping {
             Button {
                 beforeDictation = draft
                 Task { await dictation.start() }
             } label: {
-                Image(systemName: "mic.fill").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
             if destination == .chat {
                 Button {
                     talking = true
                 } label: {
-                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                    Image(systemName: "waveform")
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .buttonStyle(ComposerCircleStyle())
                 .disabled(readOnly)
                 .accessibilityLabel("Talk with \(transcript.agent)")
             }
@@ -237,9 +241,9 @@ struct Composer: View {
                     send(.cancel)
                 }
             } label: {
-                Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: stopping ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .buttonStyle(ComposerCircleStyle())
             .disabled(readOnly)
             .accessibilityLabel(stopping ? "Stop" : "Send")
         }
@@ -374,6 +378,15 @@ struct Composer: View {
         model.fleet.save(draft: saved, for: key, by: id)
     }
 
+    /// Puts what a component in the chat sent after what is typed, for the
+    /// person to read, change, and send.
+    private func takeComponentResults() {
+        guard destination == .chat, !store.components.results.isEmpty else { return }
+        let results = store.components.takeResults()
+        guard !readOnly else { return }
+        draft = ([draft].filter { !$0.isEmpty } + results).joined(separator: "\n\n")
+    }
+
     // MARK: Shared draft
 
     /// Takes the chat's shared draft into the composer when another client
@@ -444,16 +457,16 @@ struct Composer: View {
         }
     }
 
-    /// Sends the agent's suggested next message as the send button would.
-    private func sendNext(_ offer: NextStep.Offer) {
-        draft = offer.text
+    /// Sends one of the agent's suggested next messages as the send button would.
+    private func sendNext(_ text: String) {
+        draft = text
         sendPrompt()
     }
 
-    /// Puts the suggested next message in the field to change first.
-    private func editNext(_ offer: NextStep.Offer) {
+    /// Puts one of `offer`'s suggested next messages in the field to change first.
+    private func editNext(_ text: String, of offer: NextStep.Offer) {
         model.spentNextSteps[key] = offer.entry
-        draft = offer.text
+        draft = text
         focused = true
     }
 
@@ -633,7 +646,7 @@ private struct AttachMenu: View {
         StableMenu(
             systemImage: "plus",
             accessibilityLabel: "Add a picture or shortcut",
-            look: .glassCircle(diameter: 36),
+            look: .inline(side: 44),
             isDisabled: readOnly,
             entries: entries
         )
