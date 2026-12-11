@@ -558,9 +558,15 @@ return mod {
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
 			shared_notice(focused),
 			ci_block(sheprd.main_ci, theme),
-			if state.tab == "agents"
-				then agents_pane(sheprd.agents or {}, focused, theme)
-				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
+			-- Takes the room left even when the tab is only a line of text, so
+			-- the icon stays at the foot.
+			ui.column {
+				grow = true,
+				gap = "none",
+				if state.tab == "agents"
+					then agents_pane(sheprd.agents or {}, focused, theme)
+					else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
+			},
 			-- The project's own icon, at the pane's foot, when its checkout
 			-- has an icon.png. The row paints the sidebar behind the image,
 			-- so the letterbox around a non-square icon is not black.

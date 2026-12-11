@@ -713,3 +713,38 @@ fn a_previous_projects_icon_is_hidden() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn the_project_icon_stays_at_the_foot_of_an_empty_tab() -> anyhow::Result<()> {
+    for (tab, empty) in [("git", "No checkout found"), ("agents", "No agents here")] {
+        let (_fixture, mut workspace) = open_details_workspace()?;
+        set_local_workspace(&mut workspace);
+        workspace.set_host(
+            "sheprd_details",
+            Data::map([
+                ("directory", "".into()),
+                ("icon", "/cache/icon.png".into()),
+                ("scope", "/repo".into()),
+                ("repos", Data::List(Vec::new())),
+            ]),
+        );
+        workspace.send("details", "details", Data::map([("tab", tab.into())]));
+        workspace.flush();
+        let slot = workspace
+            .slot("details")
+            .unwrap_or_else(|| panic!("missing the details mod"));
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let Some(Node::Stack(pane)) = slot.view() else {
+            panic!("the pane is not a column");
+        };
+        let [.., Node::Stack(content), icon] = pane.children.as_slice() else {
+            panic!("{tab}: nothing holds the room above the icon");
+        };
+        assert_eq!(images(icon).len(), 1, "{tab}: the icon is not last");
+        assert!(content.frame.grow, "{tab}: the icon is not at the foot");
+        let mut shown = Vec::new();
+        texts(&pane.children[pane.children.len() - 2], &mut shown);
+        assert_eq!(shown, [empty], "{tab}");
+    }
+    Ok(())
+}
