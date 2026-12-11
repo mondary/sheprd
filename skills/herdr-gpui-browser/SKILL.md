@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one when full, wait with progress, run installs and tests, take screenshots, control guest UI without touching the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, sidebar progress, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout. Use machine commands to reserve shared virtual Macs, borrow one when full, run installs and tests, take screenshots, control guest UI without touching the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, chat files, agent and worktree labels for iOS, worktree notes, sidebar progress, panels and buttons in a chat's context pane (right sidebar), checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -136,10 +136,12 @@ offers **Add result to message**, and the person's click puts it in their
 message box for them to send. Do not promise a page runs
 inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
 
-For a small live control in Sheprd's own look that works on every desktop
-platform, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
+To show a table to pick from, a chart, a diagram, a plan, or a form in Sheprd's
+own look on every desktop platform, call the `show` tool when you have it: its
+description lists the elements, it returns your mistakes before the person
+sees anything, and the same `id` updates the view in place. Without it, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
 the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
-`ui.toggle`, `ui.meter`, ...), sends button and toggle messages to its
+`ui.table`, `ui.chart`, ...), sends control messages to its
 `update`, and can return `herdr.send(summary, data)` as an effect after a
 click (not from a timer). It sees no
 app state and cannot run app commands. See `docs/rich-chat.md`.
@@ -527,6 +529,65 @@ unless they ask for another:
   (`ps -o args= -p $PPID` from your shell usually shows your command line),
   with `herdr`.
 
+## Adding a panel to the context pane
+
+The context pane is the panel at the right of a Sheprd chat, beside pull
+requests and the plan. The user may call it the right pane, right sidebar, or
+rail. Put there what they will want to glance at while the chat moves on: how
+far a long job is, findings to work through, a checklist, or buttons for the
+likely next steps. Do not repeat your reply there, or the plan and pull
+requests, which show on their own.
+
+**In a Sheprd chat with the `sheprd-rail` tools**, use `rail_upsert`, whose
+schema lists every part; `"scope": "worktree"` shows the panel in every chat
+of the worktree. **Anywhere else** (a terminal, a script, a Git hook, or to
+reach another agent's chat), use the command, which makes the same panels:
+
+```sh
+sheprd chat rail add tests --title "Test run" --badge "accent:running" \
+  --progress "Suites=3/5" --done "Unit" --todo "Integration" \
+  --item "danger:auth::expired_token failed" \
+  --button "Fix it=send:Fix the failing auth::expired_token test" \
+  --button "Open CI=https://github.com/OWNER/REPO/actions"
+```
+
+Say whose pane with one of these; without any it is your own chat's:
+
+- `--cwd PATH`: every chat in that folder's worktree, also ones opened later.
+  It needs no running chat, so prefer it in scripts and hooks.
+- `--worktree`: every chat in your own worktree.
+- `--pane ID`: the one chat in that pane (`sheprd chat` lists them). Exit 5
+  means none was found; a chat in tmux is named by its
+  `SHEPRD_CHAT_ENDPOINT` value instead.
+
+A button is `LABEL=ACTION`: `send:PROMPT` shows the prompt and sends it to
+the agent once the person confirms,
+`draft:PROMPT` fills the composer, `copy:TEXT`, an `https://` address, or
+`merge:PR_URL`. No button runs a command; have `send:` ask the agent to run
+it. Write each prompt so it makes sense alone, as it may be clicked much
+later, in another chat of the worktree. `--when` after a button shows it only
+while the pull request is in that state, also once you stopped:
+
+```sh
+PR=https://github.com/OWNER/REPO/pull/7
+sheprd chat rail add ship --title "Ship #7" \
+  --button "success:Merge=merge:$PR" --when "pr_ready:$PR" \
+  --button "danger:Fix CI=send:Fix the failing checks on $PR" --when "checks_failed:$PR"
+```
+
+- **Update in place**: run `add` with the same ID and the whole panel; it
+  replaces the old one. Do not make a new ID per step: a chat and a worktree
+  hold eight panels each.
+- **Clean up**: `sheprd chat rail remove ID`, with the same target, once it no
+  longer matters. Never leave a badge on `running` after the work ended. Leave
+  panels you did not add alone; `sheprd chat rail list` shows what is there.
+- **More parts**: `sheprd chat --help` lists the flags and colors. Tables,
+  metrics, and groups need panel JSON: `sheprd chat rail add - < panel.json`.
+- Never put secrets or private output in a panel.
+
+To show how far your work is on the workspace's row instead, use
+`sheprd progress`.
+
 ## Coordinating edits with file locks
 
 When multiple tabs work inside the same checkout, use `sheprd lock` to prevent conflicting file edits and `.git/index` races:
@@ -561,6 +622,7 @@ what Sheprd shows or keeps.
 | Find what earlier agents learned about this repository, before a task | `sheprd memory index`, `sheprd memory search WORDS` |
 | See which chats the person started lately on this computer (often related work) | `sheprd memory recent --hours 6` |
 | Leave what you learned for the next agent in any worktree or tab | `sheprd memory add --kind gotcha TEXT` (`--branch` for this branch only) |
+| Find a picture, page, file, or link sent in any earlier chat | `sheprd library search WORDS`, then `sheprd library path ITEM` |
 | Keep a note on this worktree (repository and branch) | `sheprd notes set waiting on CI` |
 | Silence this worktree's notifications | `sheprd worktree mute` |
 | Show how far long work has come on your space's sidebar row, as it moves | `sheprd progress 15 --label "Running tests"`, `sheprd progress busy`, then `sheprd progress done` (or `failed`, `clear`) |
@@ -569,6 +631,7 @@ what Sheprd shows or keeps.
 | Create a new Sheprd space in the background (picks Herdr 1, Herdr 2, or tmux — whichever you used last or most) | `sheprd space create [DIR] [--label NAME] [--backend herdr\|herdr-core\|tmux] [--focus] --json` |
 | Make a new worktree Sheprd shows in its sidebar, without disturbing your checkout (picks your last- or most-used backend) | `sheprd worktree create BRANCH --base main --yes --json`, then work in the `path` it prints (never `git worktree add`) |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
+| Close another space Sheprd keeps (Herdr 2, tmux, worktree), ending its terminals; never your own, a busy one only with `--force` | `sheprd space list --json` for IDs (every kept space, Git or not), then `sheprd space close ID... --dry-run`, then `sheprd space close ID...` (Herdr 1: `herdr workspace close`) |
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Silence a whole host's notifications | `sheprd host mute studio` |
 | Keep a host, a tag group, or all remote hosts listed but stop connecting, then reconnect | `sheprd host pause studio`, `sheprd host resume studio`, `sheprd host pause --tag work`, `sheprd host resume --tag work`, `sheprd host pause --all`, `sheprd host resume --all` |
@@ -582,6 +645,7 @@ what Sheprd shows or keeps.
 | Show the user an alert's or a vulnerability report's page in Sheprd | `sheprd security open OWNER/NAME 42` or `... GHSA-xxxx-xxxx-xxxx` |
 | Ask the user to approve an automation script you wrote (the app shows its plan; the user approves) | `sheprd automation approve .herdr/automations/nightly.luau` |
 | Show the Automations section: every host's scripts and runs | `sheprd ui panel automations` |
+| Suggest the person a next step outside any chat, in the status bar's suggestions chip and their next Welcome back card (they take, hide, or dismiss it) | `sheprd suggest add "Review the deploy" --key deploy --reason "It finished" --prompt "Check the deploy logs"` or `--open usage`; `sheprd suggest` lists them |
 | Show the user one coordinator's sessions in the agents panel, or list the groups | `sheprd ui agent-group demo`, `sheprd ui agent-group` |
 | Open a dev server in a tab, forwarded when you run on an SSH host | `sheprd ports open 3000` |
 | See every port this computer listens on, with the process, directory, and workspace behind it | `sheprd ports all --json` |
@@ -592,7 +656,8 @@ what Sheprd shows or keeps.
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
 | Inspect available ACP providers and models for your chat, or switch its provider/agent or model (switches take effect at turn end when changing agents mid-turn) | `sheprd chat switch` lists providers and models; `sheprd chat switch claude`, `sheprd chat switch claude --model opus`, `sheprd chat switch --model MODEL` |
 | List a pull request you changed without `gh` in your chat's side rail (`gh pr` commands show there on their own) | `sheprd chat pr add https://github.com/OWNER/REPO/pull/N`; `sheprd chat pr` lists them |
-| Add, update, list, or remove structured right-sidebar panels (for this tab or shared across the worktree, e.g. security findings or progress) | `sheprd chat rail upsert [--worktree] [--cwd PATH] JSON\|-\|@FILE`; `sheprd chat rail list [--worktree]`; `sheprd chat rail remove [--worktree] ID` |
+| Put a panel with progress, findings, or buttons in a chat's context pane (right sidebar), and update or remove it (see [Adding a panel to the context pane](#adding-a-panel-to-the-context-pane)) | `sheprd chat rail add ID --title TEXT --progress 3/5 --button "LABEL=send:PROMPT"`, `sheprd chat rail list`, `sheprd chat rail remove ID` |
+| Run tests or other checks so the user sees them live in the right sidebar, green or red, with the tests that failed (output and exit status pass through) | `sheprd chat rail run --name "client tests" -- cargo test -p client`; one `run` per check, all in the same panel |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
 | Continue an earlier agent session of this project as a chat (a session a chat already runs is not started twice) | `sheprd chat resume` lists them, `sheprd chat resume SESSION` continues one |
 | Render existing Linux Codex/Claude conversations in their current panes | `sheprd config set chat.render_existing true` (needs `features.acp_chats`, on by default); `chat status --json` reports the session and input mode |

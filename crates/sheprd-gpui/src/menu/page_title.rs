@@ -99,6 +99,7 @@ impl Page {
             Self::PrReview => fl!("menu-page-pull-request"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
+            Self::PurgeLibrary => fl!("menu-page-purge-library"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),
             Self::RemoveDevice => fl!("menu-page-remove-device"),
             Self::RemoveMerged => fl!("menu-page-remove-merged"),
@@ -115,6 +116,7 @@ impl Page {
             Self::Themes => fl!("menu-page-themes"),
             Self::Usage(provider) => fl!("menu-page-usage", provider = provider.name()),
             Self::VersionMismatch => fl!("menu-page-version-mismatch"),
+            Self::WelcomeBack => fl!("menu-page-welcome-back"),
             Self::Workspace => fl!("menu-page-workspace"),
             Self::WorktreeScript => fl!("menu-page-trust-worktree-script"),
         })

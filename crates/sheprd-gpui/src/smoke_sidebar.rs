@@ -128,8 +128,16 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
         crate::usage::activity::native::start(handle, cx);
         return;
     }
+    if std::env::var_os("HERDR_TEST_SUGGESTIONS_ONLY").is_some() {
+        crate::suggestions::native::start(handle, cx);
+        return;
+    }
     if std::env::var_os("HERDR_TEST_MEMORY_ONLY").is_some() {
         crate::memory::native::start(handle, cx);
+        return;
+    }
+    if std::env::var_os("HERDR_TEST_LIBRARY_ONLY").is_some() {
+        crate::library::native::start(handle, cx);
         return;
     }
     if std::env::var_os("HERDR_TEST_OVERVIEW_ONLY").is_some() {

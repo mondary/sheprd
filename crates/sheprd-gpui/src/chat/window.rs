@@ -131,8 +131,15 @@ impl SheprdWindow {
             .unwrap_or_default();
         let core = enabled.then(|| self.core_chat_targets());
         let known = super::core_pane::with_core(targets, core.unwrap_or_default());
+        let known = self.with_background_host_chats(known, enabled);
         let resting_known = self.resting_known_chat_targets(enabled, &known);
-        let targets = discovery::bounded(known.clone(), rank);
+        let targets = discovery::bounded_targets(known.clone(), |target| {
+            if target.surface == super::Surface::Herdr && route.as_ref() != Some(&target.route) {
+                u8::MAX
+            } else {
+                rank(&target.pane_id)
+            }
+        });
         if enabled {
             self.locate_chat_program(cx);
             self.probe_chat_agents(cx);
@@ -141,16 +148,19 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let monitors = self.running_monitor_counts();
+        self.chats.set_selected_route(route.clone());
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
-        let mut changed = self.chats.reconcile_prioritized(
-            targets,
-            &resting_known,
-            |pane| on_screen.iter().any(|shown| shown == pane),
-            now,
-            connect,
-        ) || discovered;
+        self.chats
+            .set_rail_starts_closed(!self.config.chat.rail_starts_open);
+        let painted = self.chat_turns.panes();
+        let shown_target = |target: &super::Target| {
+            super::background::is_shown_target(target, route.as_ref(), &on_screen, &painted)
+        };
+        let mut changed =
+            self.chats
+                .reconcile_prioritized(targets, &resting_known, now, shown_target, connect)
+                || discovered;
         self.dispatch_chat_cache_loads(cx);
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
@@ -164,16 +174,15 @@ impl SheprdWindow {
             changed |= self.chats.rediagram(self.config.features.chat_diagrams);
         }
         changed |= self.chats.relocale(crate::i18n::shown_locale());
-        for pane in self.chats.panes_mut() {
+        for pane in self.chats.all_panes_mut() {
             if pane.effects.set_enabled(self.config.chat.message_effects) {
                 pane.list.remeasure();
                 changed = true;
             }
         }
         // Painted chats, the host layout's among them, prepare their views.
-        let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
-        changed |= self.chats.poll(now, shown);
+        changed |= self.chats.poll_targets(now, shown_target);
         self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();
         if !flushed_uses.is_empty() {
@@ -340,10 +349,12 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
         changed |= self.poll_chat_rail(window, cx);
-        // Running-monitor counts feed the cached sidebar's workspace rows,
+        // The cached sidebar and the tab strip show where each chat stands,
         // which a terminal-only redraw deliberately skips.
-        if self.running_monitor_counts() != monitors {
-            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        let marks = self.chat_marks_stamp();
+        if self.chats.marks != marks {
+            self.chats.marks = marks;
+            cx.notify();
         }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
@@ -381,18 +392,19 @@ impl SheprdWindow {
         // would; Herdr's focused pane has no say over it.
         let holding = self
             .chats
-            .panes()
+            .all_panes()
             .filter(|pane| pane.target.surface == super::Surface::Herdr)
             .find_map(|pane| {
                 let focus = pane.focused_handle(window, cx)?;
-                Some((focus, &pane.target.pane_id))
+                Some((focus, &pane.target))
             });
         // A click or a selection in another chat gives it the keyboard at
         // once and asks Herdr to focus its pane. Until Herdr answers, its
         // focused pane is still the old one: keep the keyboard where the user
         // put it, or Cmd-C would go to the old pane's composer.
-        if let Some((_, pane_id)) = &holding
-            && self.chat_focus_landing(pane_id)
+        if let Some((_, target)) = &holding
+            && self.chats.is_foreground_target(target)
+            && self.chat_focus_landing(&target.pane_id)
         {
             return;
         }
@@ -427,13 +439,14 @@ impl SheprdWindow {
     /// Whether a chat owns the keyboard, so its hidden terminal cannot act
     /// on a keystroke bubbling out of the overlay or one of its fields.
     pub(crate) fn chat_focused(&self, window: &Window, cx: &App) -> bool {
-        self.chats.panes().any(|pane| {
+        self.chats.all_panes().any(|pane| {
             pane.focused_handle(window, cx).is_some()
                 || pane
                     .menu_search
                     .as_ref()
                     .is_some_and(|(search, _)| search.read(cx).focus.is_focused(window))
                 || pane.widgets.focused(window, cx)
+                || self.mods.kit.focused(&pane.target.pane_id, window, cx)
         })
     }
 
@@ -569,7 +582,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        if pane.widgets.focused(window, cx) {
+        if pane.widgets.focused(window, cx) || self.mods.kit.focused(pane_id, window, cx) {
             return;
         }
         match pane.input() {
@@ -656,7 +669,9 @@ impl SheprdWindow {
             return;
         }
         if self.chats.pane(pane_id).is_some_and(|pane| {
-            pane.widgets.focused(window, cx) || pane.input() != ChatInput::Composer
+            pane.widgets.focused(window, cx)
+                || self.mods.kit.focused(pane_id, window, cx)
+                || pane.input() != ChatInput::Composer
         }) {
             return;
         }

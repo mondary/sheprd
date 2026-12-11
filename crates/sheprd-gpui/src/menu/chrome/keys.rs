@@ -417,6 +417,9 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::AgentSkill) => {
                 self.install_browser_skill(window, cx);
             }
+            "enter" if self.menu.page == Some(Page::WelcomeBack) => {
+                self.take_first_suggestion(window, cx);
+            }
             "enter" if self.menu.page == Some(Page::AppRename) => {
                 self.confirm_app_rename(window, cx);
             }
@@ -460,6 +463,9 @@ impl SheprdWindow {
                     && self.menu.shortcut_editor.is_none() =>
             {
                 self.dismiss_menu(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::PurgeLibrary) => {
+                self.confirm_library_purge(window, cx);
             }
             "enter"
                 if self.menu.page == Some(Page::RevokeDevice)

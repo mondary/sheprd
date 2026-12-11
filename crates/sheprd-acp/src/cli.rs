@@ -9,6 +9,7 @@ use std::{
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
 mod display;
+mod library;
 mod session_helpers;
 mod traces;
 
@@ -95,6 +96,8 @@ pub(crate) enum Parsed {
         json: bool,
     },
     Session(crate::session_helpers::Command),
+    /// What this host's chats sent, for the computers that read it.
+    Library(crate::library::Command),
     /// This host's index of agent sessions.
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
@@ -126,6 +129,10 @@ pub(crate) struct Options {
     /// prompt reaches this one.
     pub choose: bool,
     pub cwd: Option<PathBuf>,
+    /// A file holding a search that found nothing and what its client
+    /// knows, which this program reads, removes, and looks with; the chat
+    /// is temporary.
+    pub find_file: Option<PathBuf>,
     /// Run without the in-pane chat view.
     pub headless: bool,
     /// The agent's session to continue instead of starting a new one.
@@ -155,6 +162,7 @@ impl Options {
             brief_from: None,
             choose: false,
             cwd: None,
+            find_file: None,
             headless: false,
             load: None,
             mcp_servers: Vec::new(),
@@ -263,11 +271,23 @@ Usage:
   sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
                         Tokens and estimated API cost by agent, model, machine,
                         and project, with the previous range for comparison.
+  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
+                        Your prompts, estimated hours, streaks, and the app's
+                        own counts, from every session the index holds; --card
+                        writes the share card as a PNG.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange
                         One bounded replication request on stdin and reply on stdout;
                         used by connected Sheprd hosts over authenticated transport.
+  sheprd-acp library export [--after N] [--replica ID]
+                        One page of what this host's chats sent, as JSON; used by
+                        connected Sheprd hosts over authenticated transport.
+  sheprd-acp library fetch ITEM
+                        Write an item's kept copy to stdout.
+  sheprd-acp library purge --before UNIX_MS [--dry-run]
+                        Remove the kept copies of what was sent before a time,
+                        or count them; their captions and thumbnails stay.
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
@@ -331,6 +351,9 @@ Options:
                  agent's brief, then remove FILE (sheprd chat new --prompt)
   --brief-from AGENT
                  The agent that wrote the brief
+  --find-file FILE
+                 Look for what a search in FILE did not find, then remove
+                 FILE; the chat ends by itself after 30 idle minutes
   --headless     Draw nothing; clients such as Sheprd drive the session
   --no-attach    Do not listen for Sheprd
   -h, --help     Show this help
@@ -424,6 +447,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return mirror(args);
         }
+        Some("library") => {
+            args.next();
+            return library::parse(args);
+        }
         Some("traces") => {
             args.next();
             return traces::parse(args);
@@ -488,6 +515,13 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 options.brief_file = Some(
                     args.next()
                         .ok_or(Error::MissingValue("--brief-file"))?
+                        .into(),
+                );
+            }
+            Some("--find-file") => {
+                options.find_file = Some(
+                    args.next()
+                        .ok_or(Error::MissingValue("--find-file"))?
                         .into(),
                 );
             }

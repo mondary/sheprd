@@ -76,8 +76,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -85,6 +87,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleStartEffect
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -92,6 +96,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
@@ -100,6 +105,7 @@ import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Tool
@@ -109,11 +115,14 @@ import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.chat.component.ChatComponents
+import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -140,6 +149,7 @@ fun ChatScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onOpenRoute: (AgentRoute) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -185,6 +195,8 @@ fun ChatScreen(
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
+    // The agent picked while this chat's agent answered, switched to once that turn ends.
+    val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
@@ -194,11 +206,19 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
-    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet,
+    // and a link to a screen of this app opens there.
     val openChatLink: (String) -> Unit = { url ->
         val shared = SharedFileLink.parse(url)
-        if (shared != null) activeSharedFile = shared
-        else openWebLink(context, url, settings.linkOpening)
+        val screen = ScreenLink.parse(url)
+        when {
+            shared != null -> activeSharedFile = shared
+            screen != null -> when (val opening = ChatLinkOpening.of(screen, key.device, fleet.state.value.machines)) {
+                is ChatLinkOpening.Opens -> onOpenRoute(opening.route)
+                is ChatLinkOpening.Refused -> fleet.notify(opening.message)
+            }
+            else -> openWebLink(context, url, settings.linkOpening)
+        }
     }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
@@ -207,12 +227,15 @@ fun ChatScreen(
     var draft by draftText
     var pickedImages by draftImages
     var sending by remember { mutableStateOf(false) }
+    // A copied photo is still being read; nothing is sent until it has joined the message.
+    var pasting by remember(key) { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val ribbonThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
-    val ribbonScrollConnection = remember(ribbonThresholdPx) {
+    val ribbonScrollConnection = remember(ribbonThresholdPx, keyboard, focusManager) {
         object : NestedScrollConnection {
             private var accumulated = 0f
 
@@ -226,6 +249,10 @@ fun ChatScreen(
                 }
                 if (accumulated >= ribbonThresholdPx) {
                     hideSessionRibbon = true
+                    // Scrolling back through the chat puts the keyboard away, as in
+                    // Messages; clearing focus lets a tap on the composer bring it back.
+                    keyboard?.hide()
+                    focusManager.clearFocus()
                     accumulated = 0f
                 } else if (accumulated <= -ribbonThresholdPx) {
                     hideSessionRibbon = false
@@ -266,19 +293,39 @@ fun ChatScreen(
             } else {
                 sendError = err
             }
+            ClipboardPictures.discard(context, uris - pickedImages.toSet())
             sending = false
         }
     }
 
     val dismissedNext = NextStepDismissals.of(key)
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
-    val nextStep = remember(transcript, composerEmpty, dismissedNext) {
-        NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
+    val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
+    val composerIdle = composerEmpty && !dictation.active
+    val nextStep = remember(transcript, composerIdle, dismissedNext) {
+        NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
     }
 
     val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4),
-    ) { uris -> if (uris.isNotEmpty()) pickedImages = uris }
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
+    ) { uris -> if (uris.isNotEmpty()) pickedImages = withPictures(pickedImages, uris) }
+
+    fun pastePhotos() {
+        if (pasting) return
+        pasting = true
+        sendError = null
+        scope.launch {
+            try {
+                val pasted = ClipboardPictures.paste(context, MAX_CHAT_PICTURES - pickedImages.size)
+                pickedImages = withPictures(pickedImages, pasted)
+                ClipboardPictures.discard(context, pasted - pickedImages.toSet())
+            } catch (e: IOException) {
+                sendError = e.message
+            } finally {
+                pasting = false
+            }
+        }
+    }
 
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
@@ -304,6 +351,23 @@ fun ChatScreen(
                     listState.animateScrollToItem(target)
                 }
             }
+        }
+    }
+
+    // Components whose message went stop; "prompts only" hides them without ending them.
+    LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
+        heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
+    }
+    // Their timers only run while the chat shows.
+    LifecycleStartEffect(key) {
+        ChatComponents.store.enter(key)
+        onStopOrDispose { ChatComponents.store.leave(key) }
+    }
+    // A result a component put in the message box is the person's to send.
+    LaunchedEffect(key) {
+        ChatComponents.offered(key).collect {
+            composerFocus.requestFocus()
+            keyboard?.show()
         }
     }
 
@@ -532,15 +596,19 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 
                                     is ChatListItem.ButtonRow -> ActionButtonRow(row.buttons, openChatLink)
 
-                                    is ChatListItem.InteractionRow -> AgentInteractionCard(row.interaction) { reply ->
-                                        scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
-                                    }
+                                    is ChatListItem.InteractionRow -> AgentInteractionCard(
+                                        interaction = row.interaction,
+                                        onQuickReply = { reply -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) } },
+                                        secretCard = { secret ->
+                                            SecretRequestCard(fleet, key, row.id, row.interaction, secret, activity, settings.requireBiometricLock)
+                                        },
+                                    )
 
                                     is ChatListItem.ReplayEffectRow -> {
                                         TextButton(onClick = { activeScreenEffect = row.effect }) {
@@ -650,27 +718,28 @@ fun ChatScreen(
                 )
             }
 
-            // Composer bar (Material 3 expressive)
+            // Composer bar: on the chat's own background, like iOS, so only the
+            // message card stands out rather than a tinted band down to the edge.
             Surface(
-                tonalElevation = 3.dp,
+                color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null) {
-                        NextStepPill(
-                            text = shownNext.text,
-                            onSend = {
+                        NextStepSuggestions(
+                            suggestions = shownNext.suggestions,
+                            onSend = { text ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
                                 }
-                                submit(shownNext.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
                             },
-                            onEdit = {
-                                draft = shownNext.text
+                            onEdit = { text ->
+                                draft = text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -678,9 +747,11 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    ChatComposerCard(
+                    ChatComposer(
                         draft = draft,
                         onDraftChange = { next ->
+                            // Typing takes over from the voice, which would overwrite it.
+                            dictation.cancel()
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -695,19 +766,60 @@ fun ChatScreen(
                                 next
                             }
                         },
-                        placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
-                        imageCount = pickedImages.size,
-                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
-                        canSend = !sending && !composerEmpty,
+                        placeholder = when {
+                            dictation.active -> "Listening…"
+                            transcript?.readOnly == true -> "Send to terminal"
+                            else -> "Message ${transcript?.agent ?: "agent"}"
+                        },
+                        images = pickedImages,
+                        pasting = pasting,
+                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
+                        canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        onClearImages = { pickedImages = emptyList() },
-                        onSend = {
-                            submit(draft.trim(), pickedImages) {
-                                draft = ""
-                                pickedImages = emptyList()
+                        onPaste = ::pastePhotos,
+                        shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
+                        onUseShortcut = { shortcut ->
+                            dictation.cancel()
+                            scope.launch {
+                                fleet.repository.updateSettings { s ->
+                                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
+                                }
+                            }
+                            // Sent at once into an empty, idle composer; otherwise added, so typed words and
+                            // photos go with it. The draft was never touched, so nothing is cleared after the
+                            // send: words typed while it is in flight stay.
+                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending && !pasting) {
+                                submit(shortcut.expansion, emptyList()) {}
+                            } else {
+                                draft = shortcut.appendedTo(draft)
+                                composerFocus.requestFocus()
                             }
                         },
-                        onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
+                        onRemoveImage = { uri ->
+                            pickedImages = pickedImages - uri
+                            // A send under way may still be reading it; it discards it itself.
+                            if (!sending) ClipboardPictures.discard(context, listOf(uri))
+                        },
+                        onAction = {
+                            when (composerAction(transcript?.answering == true, composerEmpty, dictation.phase)) {
+                                ComposerAction.DICTATE -> {
+                                    sendError = null
+                                    dictate()
+                                }
+                                ComposerAction.STOP_DICTATING -> dictation.finish()
+                                ComposerAction.FINISH_DICTATING -> Unit
+                                ComposerAction.STOP -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) }
+                                ComposerAction.SEND -> {
+                                    // Clears only what was sent: words and pictures added meanwhile stay.
+                                    val sentDraft = draft
+                                    val sentImages = pickedImages
+                                    submit(sentDraft.trim(), sentImages) {
+                                        draft = draft.removePrefix(sentDraft)
+                                        pickedImages = pickedImages - sentImages.toSet()
+                                    }
+                                }
+                            }
+                        },
                         focusRequester = composerFocus,
                     )
                 }
@@ -725,6 +837,8 @@ fun ChatScreen(
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
+            nextAgent = nextAgents[key]?.waiting(transcript),
+            onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
         )
     }
 
@@ -734,6 +848,7 @@ fun ChatScreen(
         }.collectAsState(initial = fleet.state.value.pullRequests)
         AgentActivitySheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
             onOpenPullRequest = { pull ->

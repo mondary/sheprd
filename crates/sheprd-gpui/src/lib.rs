@@ -13,6 +13,7 @@ mod agent_notes;
 mod agent_read;
 mod agent_skill;
 mod ago;
+mod announcements;
 mod app;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
@@ -84,14 +85,14 @@ mod fan_out;
 #[cfg(any(target_os = "linux", test))]
 mod file_manager;
 mod find;
+mod finder;
 mod fleet;
 mod font_picker;
 mod fonts;
 mod github;
-#[cfg(feature = "greptile")]
-mod greptile;
 mod group_menu;
 mod group_terminals;
+mod habits;
 mod herdr_settings;
 mod host_build;
 mod host_feed;
@@ -107,6 +108,7 @@ mod keymap;
 #[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod lenient;
+mod library;
 mod link;
 mod link_handlers;
 mod links;
@@ -165,6 +167,8 @@ mod reorder;
 mod repo_items;
 mod restart_manager;
 mod review;
+#[cfg(feature = "reviews")]
+mod reviews;
 mod scrollback;
 mod search_input;
 mod security;
@@ -185,6 +189,7 @@ mod stagger;
 mod state;
 mod state_file;
 mod storage_warning;
+mod suggestions;
 mod system_load;
 mod tab_layout;
 mod tab_menu;

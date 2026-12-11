@@ -12,6 +12,8 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 - **Home, Chats & Rich Effects:** Attention-first sorting, inline `AnswerCard` approvals (`BiometricPrompt` for `allow_always`), Document-style turns, Markdown + `:big[...]` text sizes, bubble effects (`slam`, `loud`, `gentle`, `ink`), full-screen Compose `Canvas` effects (`confetti`, `fireworks`, `lasers`, `balloons`, `love`, `spotlight`, `echo`, `celebration`, `wizz`, `zap`), Agent Activity panel, a "Next" pill that sends the agent's suggested next message (`::next`), Session Settings sheet, slash commands, text shortcuts, and photo attachments.
 - **Always-Dark Terminal:** High-FPS ANSI cell renderer with pinch-to-zoom, swipe history scroll, customizable 2-row sticky Ctrl/Alt/Esc/Arrow key bar, pane chips, clipboard paste, photo/file upload, and Sheprd actions (Split, Zoom, Move Agent into Chat, Close).
 - **Workspaces, Changes & GitHub PRs:** Collapsible computer cards with CPU/MEM gauges and tags, Herdr session groups, repository worktrees, Uncommitted/Branch diff viewer, PR checks with "Send failing log to agent", New Project / New Workspace / New Chat sheets, and direct GitHub GraphQL/REST Pull Requests tab.
+- **Ratings & Feedback:** The `play` flavor asks Google Play for its rating prompt when a regular user returns to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`); Google Play decides whether it shows. Settings › Feedback links to the store page and to a public GitHub form (`mobile_report.yml`). Never ask for an opinion before the prompt: Google Play forbids it.
+- **Dictation:** The chat composer's microphone types what you say, through the phone's own speech service and in its language.
 - **Voice Commands & TTS:** Android `SpeechRecognizer` live transcription + real-time rule-based `VoiceParser`, `VoicePlan` confirmation card, and on-device `TextToSpeech` / cloud voice provider settings.
 - **Android System Integrations:**
   - **Zero-Knowledge Sealed Push Notifications (FCM HTTP v1 + `sheprd-push-relay`):** Hardware-attested Android Keystore P-256 credentials (`POST /v1/attest/android`), locally sealed FCM handles (`platform: "fcm"`), per-computer P-256 `NotifyKeyStore` (ECDH + HKDF-SHA256 + AES-256-GCM verified byte-for-byte against Rust fixtures), data-only FCM decryption (`SheprdFirebaseMessagingService`), inline Question Answer buttons, Direct Reply, the agent's suggested next message (`↑ <suggestion>`), Open PR actions, Wizz vibration, clear/dedup handling, Self-Test Push, and Computer Test Push.
@@ -35,6 +37,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 | `core-github/` | Direct GitHub GraphQL/REST client, Device Flow sign-in, leased token support, PR filtering/sorting/search. |
 | `core-voice/` | Real-time rule-based `VoiceParser`, `VoicePlan`, and speech provider configuration. |
 | `core-fleet-log/` | Kotlin/JNI bridge to `crates/sheprd-fleet-ffi` (`tools/build-fleet-ffi.sh`). |
+| `core-luau/` | Runs the Luau components agents show in chats (`docs/rich-chat.md`): Luau's own C++ (`tools/vendor-luau.sh`), its JNI bridge, `design/components/kit.luau`, and their worker thread. No app, Compose, or chat dependencies. `--es sampleChat components` opens one in a debug build, and the catalog's Agent views page shows each look. Needs the NDK and CMake named in `gradle/libs.versions.toml`. |
 | `app/` | Jetpack Compose Material 3 Android application, Pinned TLS, Android Keystore, Glance widget, Quick Settings tile, Share target, and Live Progress notifications. |
 
 ## Build & Test
@@ -85,7 +88,7 @@ To enable live FCM delivery in a release APK, place your Firebase `google-servic
 
 ## Installing & CI Releases
 
-`.github/workflows/android.yml` builds and tests Android on pull requests and publishes installable GitHub prereleases (`android-v<YYYYMMDD>.<run>`) from `main`:
+`.github/workflows/android.yml` tests Android, builds the debug APK, and checks the release manifests on pull requests, and builds the release APK and Play bundle and publishes installable GitHub prereleases (`android-v<YYYYMMDD>.<run>`) from `main`:
 
 - **Direct install:** Open the latest `Sheprd Android` prerelease on GitHub Releases from your Android device, tap the `.apk` asset, and install it (or track the repo in Obtainium).
 - **Signed release builds & Play Store `.aab`:** Configure these secrets in the repository's `android` GitHub Environment:

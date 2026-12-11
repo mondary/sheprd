@@ -57,6 +57,7 @@ menu-page-pull-request = Pull request
 menu-page-remote-control-phones = Remote control phones
 menu-page-pair-another-machine = Pair another machine
 menu-page-update-remote-sheprd = Update Sheprd
+menu-page-purge-library = Purge old files
 menu-page-remove-device = Remove device
 menu-page-remove-merged = Remove merged worktrees
 menu-page-remove-wsl-distribution = Remove WSL distribution
@@ -70,6 +71,7 @@ menu-page-tab = Tab
 menu-page-teleport = Teleport
 menu-page-themes = Themes
 menu-page-version-mismatch = Version mismatch
+menu-page-welcome-back = Welcome back
 menu-page-workspace = Workspace
 menu-page-trust-worktree-script = Trust worktree script
 # $provider is an AI service, such as Claude or Codex.

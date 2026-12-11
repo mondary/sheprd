@@ -13,6 +13,7 @@ use gpui::{prelude::*, *};
 pub(super) fn section_key(section: RailSection) -> &'static str {
     match section {
         RailSection::MainCi => "main_ci",
+        RailSection::Shared => "shared",
         RailSection::PullRequests => "pull_requests",
         RailSection::Automations => "automations",
         RailSection::Plan => "plan",
@@ -21,8 +22,9 @@ pub(super) fn section_key(section: RailSection) -> &'static str {
         RailSection::Monitors => "monitors",
         RailSection::Tasks => "tasks",
         RailSection::Changed => "changed",
-        #[cfg(feature = "greptile")]
-        RailSection::Greptile => "greptile",
+        // Kept from before review services: saved rail orders name it.
+        #[cfg(feature = "reviews")]
+        RailSection::Reviews => "greptile",
     }
 }
 
@@ -48,9 +50,9 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// CI on the default branch -> Pull requests -> Greptile -> Worktree panels
-/// -> Automations -> Agent panels -> Plan -> Work (Subagents, Shells,
-/// Monitors, Tasks) -> Changed.
+/// CI on the default branch -> Pull requests -> Review issues -> Worktree
+/// panels -> Automations -> Agent panels -> Plan -> Work (Subagents, Shells,
+/// Monitors, Tasks) -> Changed -> Shared here.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
         "main_ci" => 0,
@@ -65,7 +67,8 @@ pub(super) fn default_rank(key: &str) -> usize {
         "monitors" => 9,
         "tasks" => 10,
         "changed" => 11,
-        _ => 12,
+        "shared" => 12,
+        _ => 13,
     }
 }
 

@@ -575,7 +575,7 @@ impl Render for SheprdWindow {
                     .children(
                         terminal_slot
                             .filter(|slot| self.flash_in_slot(*slot))
-                            .and_then(|_| self.render_flash()),
+                            .and_then(|_| self.render_flash(cx)),
                     );
                 // The sub-row remainder of the box falls above the first row,
                 // so the last row sits on the terminal's bottom edge. Top-edge
@@ -672,7 +672,7 @@ impl Render for SheprdWindow {
             let body = if carries_flash {
                 body
             } else {
-                self.with_flash(body, slot)
+                self.with_flash(body, slot, cx)
             };
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);
@@ -724,6 +724,12 @@ impl Render for SheprdWindow {
                 canvas(
                     move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
+                        let own = window.window_handle().window_id();
+                        window.on_mouse_event(|_: &MouseDownEvent, phase, _, _| {
+                            if phase == DispatchPhase::Capture {
+                                crate::habits::click();
+                            }
+                        });
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
                         // it, even when that child occludes the root hitbox.
@@ -745,8 +751,9 @@ impl Render for SheprdWindow {
                             }
                         });
                         let entity = entity.clone();
-                        window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
+                                crate::habits::pointer(own, event.position);
                                 let _ = entity.update(cx, |this, _| this.shift_taps.cancel());
                             }
                         });
@@ -831,6 +838,15 @@ impl Render for SheprdWindow {
             )
             .when(zen, |root| {
                 root.children(crate::titlebar::zen_inset(fill.ground(), window))
+            })
+            .when(!self.hosted, |root| {
+                // Under the header; with none above it, clear the traffic lights.
+                let leading = if standalone_header || zen {
+                    12.
+                } else {
+                    crate::titlebar::leading_room(window)
+                };
+                root.children(self.sheprd_announcement(leading, cx))
             })
             .child(self.render_body(
                 sidebar.map(|(sidebar, width)| (sidebar.into_any_element(), width)),
