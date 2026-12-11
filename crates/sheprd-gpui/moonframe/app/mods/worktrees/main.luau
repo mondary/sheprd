@@ -95,6 +95,7 @@ local function search_matches(row, query)
 	if query == "" then return true end
 	local words = string.lower(table.concat({
 		tostring(row.label or ""), tostring(row.branch or ""), tostring(row.note or ""),
+		tostring(row.local_folder or ""), tostring(row.folder or ""), tostring(row.project_key or ""),
 		tostring(row.agent_status or ""),
 	}, " "))
 	return string.find(words, string.lower(query), 1, true) ~= nil
@@ -417,7 +418,8 @@ return mod {
 			child_indent = 14, nest = 0, gap = 4, line = 16, radius = 4,
 		}
 		local today_count = 0
-		local filtering = #state.status_filters > 0 or state.query ~= "" or state.today
+		local searching = state.query ~= ""
+		local filtering = #state.status_filters > 0 or searching or state.today
 		local all_count, status_counts = 0, {}
 		for _, status in STATUS_FILTERS do status_counts[status] = 0 end
 		for _, section in sections do
@@ -459,14 +461,22 @@ return mod {
 			end
 			for _, key in section.order do
 			local group = section.groups[key]
-			local name_match = state.query ~= "" and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
+			local name_match = searching and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
 			local matching = {}
 			for _, row in group.sessions do
-				local status_match = status_matches(row, state.status_filters, agents_by_workspace)
-				local row_match = status_match
-					and today_matches(row, state.today)
-					and search_matches(row, state.query)
-				if status_match and today_matches(row, state.today) and (name_match or row_match) then
+				local search_match = search_matches(row, state.query)
+				local included
+				if searching then
+					-- A search looks through every session, not only those the
+					-- Today or status filters kept, so a project outside today
+					-- can be found and opened (which brings it into Today).
+					included = name_match or search_match
+				else
+					included = status_matches(row, state.status_filters, agents_by_workspace)
+						and today_matches(row, state.today)
+						and (name_match or search_match)
+				end
+				if included then
 					table.insert(matching, row)
 				end
 			end
@@ -479,6 +489,16 @@ return mod {
 				if lead then
 					for _, row in group.sessions do
 						if row.id == lead then lead_row = row end
+					end
+				end
+				local lead_matches = false
+				if lead_row then
+					if searching then
+						lead_matches = name_match or search_matches(lead_row, state.query)
+					else
+						lead_matches = status_matches(lead_row, state.status_filters, agents_by_workspace)
+							and today_matches(lead_row, state.today)
+							and search_matches(lead_row, state.query)
 					end
 				end
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
@@ -500,24 +520,25 @@ return mod {
 					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
 					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
 					ui.text { count, size = "small", tone = "muted" },
-					if lead_row then ui.badge { "lead" } else false,
+					if lead_row and lead_matches then ui.badge { "lead" } else false,
 					ui.spacer(),
 					status_dot { status = group_status, theme = theme },
 				})
 				if not folded then
-					if lead_row then
-						local lead_matches = status_matches(lead_row, state.status_filters, agents_by_workspace)
-							and today_matches(lead_row, state.today)
-							and search_matches(lead_row, state.query)
-						if lead_matches or (name_match and status_matches(lead_row, state.status_filters, agents_by_workspace) and today_matches(lead_row, state.today)) then
-							table.insert(rows, session_row(lead_row, key, lead, false, compact, theme, mains))
-						end
+					if lead_row and lead_matches then
+						table.insert(rows, session_row(lead_row, key, lead, false, compact, theme, mains))
 					end
 					for _, row in group.sessions do
-						local status_match = status_matches(row, state.status_filters, agents_by_workspace)
-						if row.id ~= lead
-							and status_match and today_matches(row, state.today)
-							and (name_match or search_matches(row, state.query)) then
+						local search_match = search_matches(row, state.query)
+						local included
+						if searching then
+							included = name_match or search_match
+						else
+							included = status_matches(row, state.status_filters, agents_by_workspace)
+								and today_matches(row, state.today)
+								and (name_match or search_match)
+						end
+						if row.id ~= lead and included then
 							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
 						end
 					end

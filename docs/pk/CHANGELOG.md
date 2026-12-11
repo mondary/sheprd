@@ -2,6 +2,16 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.11] - 2026-12-11
+
+### Fixed
+
+- Clicking the official version at the bar's right edge says whether it is up to date, or names the newer release, instead of opening the GitHub release page.
+
+### Added
+
+- Searching Spaces looks through every session, not only those the active Today or status filters kept, so a project outside Today can be found and opened; clearing the search restores the filter.
+
 ## [2026.12.10] - 2026-12-11
 
 ### Fixed

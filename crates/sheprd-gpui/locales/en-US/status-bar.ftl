@@ -50,6 +50,7 @@ status-bar-official = { $version }
 status-bar-official-update = { $version } → { $latest }
 # The official app when its bundle has not been read yet.
 status-bar-official-unknown = —
+status-bar-official-current = Official Sheprd { $version } — up to date
 # A screen reader's name for the official app's version button.
 status-bar-official-label = Official Sheprd { $version }
 # The PK build's own version, and what clicking it opens.

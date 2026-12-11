@@ -417,3 +417,62 @@ fn a_collapsed_sidebar_keeps_the_project_tiles() {
     // The rail draws tiles, not the group tree.
     assert!(!shown.iter().any(|text| text == "Chrome"), "{shown:?}");
 }
+
+#[test]
+fn a_search_finds_sessions_outside_the_active_today_filter() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap();
+    let mods = fixture.path().join("mods/worktrees");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::copy(app.join("mods/worktrees/main.luau"), mods.join("main.luau")).unwrap();
+    let mut workspace = Workspace::open(Roots::new([app, fixture.path().to_path_buf()]), true);
+    let rows = Data::List(vec![
+        today_session(
+            "today",
+            "Today only",
+            Some("/Users/me/PROJECTS/Today"),
+            "working",
+        ),
+        session(
+            "outside",
+            "Outside project",
+            Some("/Users/me/PROJECTS/Outside"),
+            "idle",
+        ),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("agents", Data::List(Vec::new())),
+            (
+                "devices",
+                Data::List(vec![Data::map([
+                    ("id", "local".into()),
+                    ("label", "Local".into()),
+                    ("selected", true.into()),
+                    ("workspaces", rows.clone()),
+                ])]),
+            ),
+            ("workspaces", rows),
+        ]),
+    );
+    workspace.send("test", "worktrees", Data::map([("today", true.into())]));
+    workspace.send(
+        "test",
+        "worktrees",
+        Data::map([("query", true.into()), ("value", "outside".into())]),
+    );
+    workspace.flush();
+    let slot = workspace.slot("worktrees").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let mut strings = Vec::new();
+    texts(slot.view().unwrap(), &mut strings);
+    assert!(
+        strings.iter().any(|text| *text == "Outside project"),
+        "the search must reach a session outside Today: {strings:?}"
+    );
+    assert!(
+        !strings.iter().any(|text| *text == "Today only"),
+        "the unmatched Today session stays out: {strings:?}"
+    );
+}

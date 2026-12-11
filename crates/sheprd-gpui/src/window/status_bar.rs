@@ -32,9 +32,6 @@ const MESSAGE_ROOM: f32 = 160.;
 /// the usage after it.
 const MODEL_WIDTH: f32 = 160.;
 
-/// Where the official app's update is explained, for the right-hand version.
-const OFFICIAL_RELEASES: &str = "https://github.com/sheprd-labs/sheprd/releases/latest";
-
 pub(crate) mod overflow;
 mod shelf;
 
@@ -339,7 +336,28 @@ impl SheprdWindow {
             .child(version)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if official_build {
-                    cx.open_url(OFFICIAL_RELEASES);
+                    let flash = match crate::official_app::status() {
+                        Some(status) => {
+                            let update = status
+                                .latest
+                                .as_deref()
+                                .is_some_and(|latest| latest != status.current);
+                            if update {
+                                super::Flash::hint(fl!(
+                                    "status-bar-official-update",
+                                    version = status.current,
+                                    latest = status.latest.unwrap_or_default()
+                                ))
+                            } else {
+                                super::Flash::success(fl!(
+                                    "status-bar-official-current",
+                                    version = status.current
+                                ))
+                            }
+                        }
+                        None => super::Flash::hint(fl!("status-bar-official-unknown")),
+                    };
+                    this.show_flash(flash, cx);
                 } else {
                     this.open_app_update(false, window, cx);
                 }
