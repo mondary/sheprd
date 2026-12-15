@@ -214,6 +214,14 @@ fn project_group_action(message: &Data) -> Option<Action> {
     }
 }
 
+/// Whether the Spaces Today filter scopes the workspace shortcuts.
+fn workspace_today_filter(message: &Data) -> Option<Action> {
+    let today = message
+        .get("workspace_today_filter")
+        .and_then(Data::as_bool)?;
+    Some(Action::WorkspaceTodayFilter(today))
+}
+
 /// A selection of native Spaces row states. An empty list means no filter.
 fn workspace_status_filter(message: &Data) -> Option<Action> {
     let Data::List(values) = message.get("workspace_filter")? else {
@@ -298,6 +306,7 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| text("toggle_device").map(Action::ToggleDevice))
         .or_else(|| text("select_device").map(Action::SelectDevice))
         .or_else(|| project_group_action(message))
+        .or_else(|| workspace_today_filter(message))
         .or_else(|| workspace_status_filter(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))

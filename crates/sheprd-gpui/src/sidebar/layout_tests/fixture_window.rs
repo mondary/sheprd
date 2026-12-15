@@ -160,6 +160,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         zen: Default::default(),
         device_filter: Default::default(),
         workspace_status_filter: Vec::new(),
+        workspace_today_filter: false,
         space_selection: Default::default(),
         device_tag_filter: None,
         device_tag_folds: Default::default(),

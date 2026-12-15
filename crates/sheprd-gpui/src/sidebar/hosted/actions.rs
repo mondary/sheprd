@@ -36,6 +36,10 @@ pub enum Action {
     /// list means all workspaces.
     #[cfg(feature = "moonframe")]
     WorkspaceStatusFilter(Vec<sheprd_client::protocol::AgentStatus>),
+    /// Keeps the previous/next workspace shortcuts inside the Today filter
+    /// while Moonframe's Spaces list shows it.
+    #[cfg(feature = "moonframe")]
+    WorkspaceTodayFilter(bool),
 
     /// Acts on a line of the device picker: its place among the lines the
     /// keys reach, and the key that says it is still the same line.
@@ -247,6 +251,11 @@ impl SheprdWindow {
             #[cfg(feature = "moonframe")]
             Action::WorkspaceStatusFilter(statuses) => {
                 self.workspace_status_filter = statuses;
+                cx.notify();
+            }
+            #[cfg(feature = "moonframe")]
+            Action::WorkspaceTodayFilter(today) => {
+                self.workspace_today_filter = today;
                 cx.notify();
             }
             Action::EditNote {

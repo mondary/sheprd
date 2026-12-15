@@ -231,6 +231,7 @@ impl SheprdWindow {
             device_drag: None,
             device_filter: Default::default(),
             workspace_status_filter: Vec::new(),
+            workspace_today_filter: false,
             device_order: Vec::new(),
             device_tag_filter: None,
             device_tag_folds: Default::default(),

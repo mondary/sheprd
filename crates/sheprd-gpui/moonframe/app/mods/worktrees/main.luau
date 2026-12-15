@@ -304,6 +304,7 @@ return mod {
 		}
 	end,
 	update = function(state, msg)
+		local announce_filter = false
 		if msg == "filter" then
 			-- Opening the panel changes nothing: the user picks a filter
 			-- there instead of finding yesterday's selection applied.
@@ -317,18 +318,22 @@ return mod {
 			end
 			state.status_open = true
 			state.show_hidden = false
+			announce_filter = true
 		elseif type(msg) == "table" and msg.status_filter then
 			-- A status is another choice, not something added to Today.
 			state.today = false
 			state.status_filters = toggle_status(state.status_filters, msg.status_filter)
 			state.status_open = true
 			state.show_hidden = false
+			announce_filter = true
 		elseif type(msg) == "table" and msg.query ~= nil then
 			state.query = msg.value or ""
 			state.show_hidden = false
+			announce_filter = true
 		elseif msg == "clear-query" then
 			state.query = ""
 			state.show_hidden = false
+			announce_filter = true
 		elseif type(msg) == "table" and msg.set_lead then
 			local group = msg.set_lead.group
 			if group then
@@ -352,6 +357,16 @@ return mod {
 			state.show_hidden = true
 		elseif msg == "hide-hidden" then
 			state.show_hidden = false
+		end
+		if announce_filter then
+			-- A search looks through every session, ignoring Today, so the
+			-- keyboard shortcut only stays inside Today while its filter
+			-- actually applies.
+			return state, {
+				{ to = SHEPRD, msg = {
+					workspace_today_filter = state.today == true and (state.query or "") == "",
+				} },
+			}
 		end
 	end,
 	view = function(state, app)

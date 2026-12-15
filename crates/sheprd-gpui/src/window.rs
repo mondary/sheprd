@@ -241,6 +241,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) device_filter: menu::DeviceScope,
     /// Agent states selected by Moonframe's Spaces filter; empty shows every row.
     pub(crate) workspace_status_filter: Vec<sheprd_client::protocol::AgentStatus>,
+    /// Whether Moonframe's Spaces Today filter scopes workspace shortcuts.
+    pub(crate) workspace_today_filter: bool,
     /// The device IDs in the order the user dragged them into; see
     /// `endpoint::order`.
     pub(crate) device_order: Vec<String>,

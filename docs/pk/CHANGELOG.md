@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.13] - 2026-12-15
+
+### Fixed
+
+- The previous/next workspace shortcuts (Cmd+Opt+Up/Down) now stay inside the Spaces Today filter: while Today is shown, they step only through today's projects instead of focusing another one and stamping it as used today. A search query still looks through every session, so the scope follows the list.
+
 ## [2026.12.12] - 2026-12-15
 
 ### Changed

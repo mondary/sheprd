@@ -865,7 +865,45 @@ impl SheprdWindow {
         if agents {
             return self.step_agents(command, window, cx);
         }
-        let workspaces = self.sidebar_workspaces(cx);
+        let mut workspaces = self.sidebar_workspaces(cx);
+        if self.workspace_today_filter {
+            // The Spaces Today filter names the rows by the same
+            // `worked_today` / `used_today` booleans the hosted list draws:
+            // stepping stays inside them and does not stamp another project
+            // as used today just by passing through it.
+            let mut today: std::collections::HashMap<String, std::collections::HashSet<String>> =
+                std::collections::HashMap::new();
+            for device in self.hosted_devices(cx) {
+                let Some(endpoint) = device.get("id").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                let Some(rows) = device
+                    .get("workspaces")
+                    .and_then(serde_json::Value::as_array)
+                else {
+                    continue;
+                };
+                for row in rows {
+                    let worked =
+                        row.get("worked_today").and_then(serde_json::Value::as_bool) == Some(true);
+                    let used =
+                        row.get("used_today").and_then(serde_json::Value::as_bool) == Some(true);
+                    if (worked || used)
+                        && let Some(id) = row.get("id").and_then(serde_json::Value::as_str)
+                    {
+                        today
+                            .entry(endpoint.to_owned())
+                            .or_default()
+                            .insert(id.to_owned());
+                    }
+                }
+            }
+            workspaces.retain(|(host, id)| {
+                self.endpoints.get(*host).is_some_and(|endpoint| {
+                    today.get(&endpoint.id).is_some_and(|ids| ids.contains(id))
+                })
+            });
+        }
         let rows: Vec<(usize, &str)> = workspaces
             .iter()
             .map(|(host, id)| (*host, id.as_str()))

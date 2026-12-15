@@ -84,6 +84,18 @@ fn workspace_filters_accept_multiple_states_and_all_clears_them() {
 }
 
 #[test]
+fn workspace_today_filter_follows_the_spaces_today_toggle() {
+    assert_eq!(
+        action(&Data::map([("workspace_today_filter", true.into())])),
+        Some(Action::WorkspaceTodayFilter(true))
+    );
+    assert_eq!(
+        action(&Data::map([("workspace_today_filter", false.into())])),
+        Some(Action::WorkspaceTodayFilter(false))
+    );
+}
+
+#[test]
 fn a_message_asking_for_nothing_known_is_no_action() {
     assert_eq!(action(&Data::map([("other", "x".into())])), None);
     assert_eq!(action(&Data::map([("command", 3.into())])), None);

@@ -129,6 +129,53 @@ fn filter_choices_are_exclusive_and_opening_applies_nothing() {
 }
 
 #[test]
+fn toggling_today_scopes_the_workspace_shortcuts_to_today_rows() {
+    let mut workspace = fixture();
+    workspace.take_outbox();
+    click(&mut workspace, Data::map([("today", true.into())]));
+    let sent: Vec<_> = workspace
+        .take_outbox()
+        .into_iter()
+        .filter(|(_, _, message)| message.get("workspace_today_filter").is_some())
+        .collect();
+    assert_eq!(sent.len(), 1, "Today toggle must tell the host");
+    assert_eq!(
+        sent[0]
+            .2
+            .get("workspace_today_filter")
+            .and_then(Data::as_bool),
+        Some(true)
+    );
+
+    // A search ignores Today in the list, so the shortcut scope opens too.
+    workspace.send(
+        "test",
+        "worktrees",
+        Data::map([("query", true.into()), ("value", "quiet".into())]),
+    );
+    workspace.flush();
+    let sent = workspace
+        .take_outbox()
+        .into_iter()
+        .find(|(_, _, message)| message.get("workspace_today_filter").is_some());
+    assert_eq!(
+        sent.and_then(|(_, _, message)| message.get("workspace_today_filter")?.as_bool()),
+        Some(false)
+    );
+
+    workspace.send("test", "worktrees", Data::map([("today", false.into())]));
+    workspace.flush();
+    let sent = workspace
+        .take_outbox()
+        .into_iter()
+        .find(|(_, _, message)| message.get("workspace_today_filter").is_some());
+    assert_eq!(
+        sent.and_then(|(_, _, message)| message.get("workspace_today_filter")?.as_bool()),
+        Some(false)
+    );
+}
+
+#[test]
 fn a_pinned_lead_does_not_bypass_the_today_filter() {
     let mut workspace = fixture();
     click(

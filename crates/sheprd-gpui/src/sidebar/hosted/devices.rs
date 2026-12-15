@@ -134,7 +134,7 @@ impl SheprdWindow {
     }
 
     /// Each device the sidebar lists, in its order, with its rows.
-    pub(super) fn hosted_devices(&self, cx: &App) -> Vec<Value> {
+    pub(crate) fn hosted_devices(&self, cx: &App) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
         let host_mark = self.sidebar_host_marks();
         self.displayed_devices()
