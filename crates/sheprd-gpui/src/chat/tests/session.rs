@@ -172,8 +172,17 @@ fn a_new_snapshot_replaces_the_transcript() {
 }
 
 #[test]
+fn empty_replays_do_not_reopen_home() {
+    let mut session = live(cursor(1, 1), vec![agent(1, "Earlier conversation")]);
+    session.receive(snapshot(cursor(2, 0), vec![])).unwrap();
+    assert!(!session.before_first_prompt());
+}
+
+#[test]
 fn commands_wait_for_their_acknowledgement() {
     let mut session = live(cursor(1, 0), Vec::new());
+    assert!(session.before_first_prompt());
+    assert!(!session.blocks_cleanup());
     let ClientMessage::Command { id, .. } = session
         .submit(Command::Prompt {
             origin: None,
@@ -184,9 +193,11 @@ fn commands_wait_for_their_acknowledgement() {
     else {
         panic!("a command");
     };
+    assert!(session.blocks_cleanup());
     session.submit(Command::Cancel).unwrap();
     let resent = session.resend();
     assert_eq!(resent.len(), 2);
+    assert!(!session.before_first_prompt());
     assert!(matches!(&resent[0], ClientMessage::Command { id: first, .. } if *first == id));
     assert!(
         !session
@@ -194,6 +205,7 @@ fn commands_wait_for_their_acknowledgement() {
             .unwrap()
     );
     assert_eq!(session.rejection(), None);
+    assert!(!session.before_first_prompt());
 }
 
 #[test]
@@ -338,4 +350,44 @@ fn last_activity_tracks_live_working_updates_and_ignores_notices_and_clients() {
         ))
         .unwrap();
     assert_eq!(session.last_activity_ms(), None);
+}
+
+#[test]
+fn virtual_pods_opt_in_is_live_and_never_replayed_after_disconnect() {
+    let mut session = live(cursor(1, 0), vec![]);
+    session.sync_pods(false, |_| panic!("disabled by default"));
+    let mut sent = Vec::new();
+    for on in [true, true, false] {
+        session.sync_pods(on, |message| {
+            sent.push(message);
+            Ok(())
+        });
+    }
+    assert_eq!(sent.len(), 2);
+    for (message, expected) in sent.into_iter().zip([true, false]) {
+        let ClientMessage::Command {
+            id,
+            command: Command::SetVirtualPods { on },
+        } = message
+        else {
+            panic!("expected a connection preference");
+        };
+        assert_eq!(on, expected);
+        assert!(
+            !session
+                .receive(ServerMessage::Ack {
+                    id,
+                    rejected: Some(Rejection::Unsupported)
+                })
+                .unwrap()
+        );
+        assert_eq!(session.rejection(), None);
+    }
+    session.sync_pods(true, |_| Ok(()));
+    session.begin();
+    assert!(session.resend().is_empty());
+    session.sync_pods(true, |_| panic!("wait for live connection"));
+    session.receive(welcome()).unwrap();
+    session.receive(snapshot(cursor(2, 0), vec![])).unwrap();
+    session.sync_pods(false, |_| panic!("new connection starts off"));
 }

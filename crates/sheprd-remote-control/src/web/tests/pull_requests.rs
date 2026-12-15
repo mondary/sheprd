@@ -17,9 +17,17 @@ fn badge() -> PullRequests {
             number: 850,
             url: "https://github.com/sheprd-labs/sheprd/pull/850".into(),
             tone: Tone::Held,
+            title: String::new(),
+            state: Default::default(),
+            details: None,
+            facts: None,
+            head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
+        recap_seen: None,
+        absent: Vec::new(),
     }
 }
 

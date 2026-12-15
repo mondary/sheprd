@@ -12,38 +12,13 @@ private let log = Logger(subsystem: "so.pen.herdr.remote", category: "fleet")
 @MainActor
 @Observable
 final class Fleet {
-    struct Machine: Identifiable {
-        var computer: Computer
-        var status: LinkStatus = .connecting
-        var lastKnownStatus: LinkStatus?
-        var home: Home?
-        /// `home` came from the cache and the link has not refreshed it.
-        var stale = true
-        /// When the computer last sent `home`.
-        var updated: Date?
-        /// When `updated` was last persisted to `last-seen.json`.
-        var lastSeenSaved: Date?
-        /// When this phone saw its chats answer, for a computer that does
-        /// not date them itself.
-        var answers = AnswerTimes()
-        /// `home` came over the link now up, so the next one shows what
-        /// changed in between as it happened.
-        var watching = false
-        var id: String { computer.device }
-        var presentedStatus: LinkStatus { status.presented(lastKnown: lastKnownStatus) }
-        /// The computer answered and runs a Sheprd too old for this app. A
-        /// cached `home` may predate an update, so only a fresh one counts.
-        var needsUpdate: Bool { !stale && home?.needsUpdate == true }
-    }
-
     private(set) var machines: [Machine] = [] {
         didSet { signals.update(from: machines) }
     }
     /// Low-frequency, value-deduplicated signals derived from `machines`
     /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
     @ObservationIgnored let signals = FleetSignals()
-    /// How each computer's addresses fared in its link's latest race, apart
-    /// from `machines` so a retry redraws only the computer's page.
+    /// Kept apart so a retry redraws only the computer’s page.
     private(set) var attempts: [String: AddressAttempts] = [:]
     /// Each computer's latest link events, for an agent's `sheprd phone links`.
     @ObservationIgnored private(set) var linkLogs: [String: LinkLog] = [:]
@@ -54,8 +29,7 @@ final class Fleet {
     @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
-    private var chats: [PaneKey: ChatStore] = [:]
-    /// Questions from tapped notifications for chats not yet opened.
+    var chats: [PaneKey: ChatStore] = [:]
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show
@@ -70,8 +44,6 @@ final class Fleet {
     /// The chats followed with no screen showing them, so the computer
     /// neither marks their answers seen nor keeps a screen's view waiting.
     @ObservationIgnored private var background: Set<PaneKey> = []
-    /// One client per computer, kept while its address and CA stay.
-    @ObservationIgnored private var clients: [String: RemoteClient] = [:]
     /// Each computer's relay proxy while its link runs (`RelayProxy`).
     @ObservationIgnored private var proxies: [String: RelayProxy] = [:]
     /// Each running proxy's origin, raced after the computer's own
@@ -112,6 +84,7 @@ final class Fleet {
     private static let slowCall: Duration = .seconds(5)
     /// Commands sent to chats that have not come back yet.
     let pending = PendingCommands()
+    let outbox = PhoneOutbox()
     private var active = false
     let sessions: Sessions
     let cache: Cache
@@ -141,6 +114,7 @@ final class Fleet {
         }
         let wanted = Set(computers.map(\.device))
         for machine in machines where !wanted.contains(machine.id) {
+            outbox.forget(machine.id)
             carrier?.forget(machine.id)
             stopLink(machine.id)
             cache.clear(machine.id)
@@ -291,6 +265,7 @@ final class Fleet {
                         workspace: workspace,
                         chat: chat,
                         answered: answered,
+                        restarting: chat.summary?.status.restarts == true && pending.restarting(key),
                         lastAnswer: ended ?? machine.answers[chat.pane],
                         drafted: drafts.marked.contains(key)
                     )
@@ -315,8 +290,8 @@ final class Fleet {
         }
     }
 
-    func setDemoFavorite(_ favorite: Bool, for key: PaneKey) {
-        DemoFleet.setFavorite(favorite, for: key, in: &machines)
+    func updateDemo(_ change: (inout [Machine]) -> Void) {
+        if demo { change(&machines) }
     }
 
     /// Terminal tabs with an agent in them, listed beside the chats.
@@ -460,12 +435,11 @@ final class Fleet {
     }
 
     private func watch(_ store: ChatStore, background: Bool) {
-        let (key, since) = (store.key, store.cursor)
+        let (key, since) = (store.key, store.resumeCursor)
         if background { self.background.insert(key) } else { self.background.remove(key) }
         Task { await links[key.device]?.watch(.chat(pane: key.pane), since: since, background: background) }
     }
 
-    /// Lets go of a chat no screen shows, saving what it holds.
     /// Stops following a chat no screen shows, saving it for the next
     /// opening unless its computer was forgotten and its cache cleared.
     private func drop(_ key: PaneKey, saving: Bool = true) {
@@ -475,9 +449,12 @@ final class Fleet {
         Task { await links[key.device]?.unwatch(.chat(pane: key.pane)) }
     }
 
-    private func save(_ store: ChatStore) {
+    private func save(_ store: ChatStore, index: Bool = true) {
         guard let transcript = store.transcript else { return }
-        cache.save(chat: transcript, cursor: store.cursor, effects: store.effects.ledger.mark, device: store.key.device, pane: store.key.pane)
+        cache.save(
+            chat: transcript, cursor: store.resumeCursor, effects: store.effects.ledger.mark,
+            device: store.key.device, pane: store.key.pane, index: index
+        )
     }
 
     /// Follows the chats `WarmChats` picks and lets go of the rest no
@@ -577,13 +554,13 @@ final class Fleet {
     /// Sends a command to a chat; answers a reason to show when it failed
     /// or the chat refused it. Until the chat shows it, `chat(_:for:)`
     /// draws it as done; a prompt has its own outgoing row instead.
-    func send(_ command: ChatCommand, to key: PaneKey) async -> String? {
+    func send(_ command: ChatCommand, to key: PaneKey, contextEpoch: String? = nil) async -> String? {
         let tracked: PendingCommand.ID? = command.isTracked ? pending.start(command, to: key) : nil
         let failure: String?
         do {
-            await waitWhileConnecting(key.device)
+            if contextEpoch == nil { await waitWhileConnecting(key.device) }
             failure = try await call(key.device) { client, token in
-                try await client.command(command, pane: key.pane, bearer: token)
+                try await client.command(command, pane: key.pane, bearer: token, contextEpoch: contextEpoch)
             }
         } catch {
             failure = error.localizedDescription
@@ -600,14 +577,13 @@ final class Fleet {
     }
 
     /// Whether the chat shows what `command` changes: its open transcript,
-    /// or for an answer from the home list, the question it lists.
+    /// or for what a row sent, the summary the home lists.
     private func shown(_ command: PendingCommand) -> Bool {
         guard let expected = command.expected else { return true }
         if let transcript = chats[command.key]?.transcript { return expected.shown(in: transcript) }
-        guard case let .answer(permission) = expected else { return false }
         let item = machines.first { $0.id == command.key.device }?.home?.workspaces
             .flatMap(\.chats).first { $0.pane == command.key.pane }
-        return item?.summary?.question?.id != permission
+        return expected.shown(in: item?.summary)
     }
 
     /// Calls the daemon of `device` at the address its link is using, over
@@ -618,7 +594,9 @@ final class Fleet {
     ) async throws -> Answer {
         if DemoFleet.owns(device) { throw FleetError.demo }
         guard let machine = machines.first(where: { $0.id == device }),
-              case let .online(origin) = machine.status
+              case let .online(origin) = machine.status,
+              let client = sessions.liveClient(for: device), client.origin == origin,
+              client.fingerprint == machine.computer.fingerprint
         else { throw FleetError.offline(machines.first { $0.id == device }?.computer.name ?? "The computer") }
         let started = ContinuousClock.now
         let tags = CallTags()
@@ -627,13 +605,9 @@ final class Fleet {
         do {
             let answer = try await RemoteClient.$callTags.withValue(tags) {
                 let token = try await sessions.token(for: machine.computer, at: origin)
-                let client: RemoteClient
-                if let known = clients[device], known.origin == origin, known.fingerprint == machine.computer.fingerprint {
-                    client = known
-                } else {
-                    client = RemoteClient(origin: origin, fingerprint: machine.computer.fingerprint)
-                    clients[device] = client
-                }
+                // Signing can outlive the socket, even at the same relay address.
+                try Task.checkCancellation()
+                guard sessions.liveClient(for: device) === client else { throw URLError(.networkConnectionLost) }
                 return try await body(client, token)
             }
             let elapsed = ContinuousClock.now - started
@@ -644,7 +618,7 @@ final class Fleet {
                 report("slow \(call): answered after \(PathFailure.seconds(elapsed))", device: device)
             }
             return answer
-        } catch where PathFailure.isDead(error) {
+        } catch where sessions.liveClient(for: device) === client && PathFailure.isDead(error) {
             pathFailed(error, tags: tags, device: device, origin: origin, started: started)
             throw error
         } catch {
@@ -664,8 +638,9 @@ final class Fleet {
         let waited = began.map { Duration.seconds(Date.now.timeIntervalSince($0)) } ?? ContinuousClock.now - started
         let summary = PathFailure.summary(error, after: waited)
         let call = tags.report(origin: origin) ?? PathFailure.call(tag: "none", origin: origin, began: .now)
-        clients[device] = nil
-        Task { await links[device]?.pathFailed(origin, started: started) }
+        sessions.disconnected(device)
+        let link = links[device]
+        Task { await link?.pathFailed(origin, started: started) }
         report("\(PathFailure.route((error as? URLError)?.failingURL)) \(call): \(summary)", device: device)
     }
 
@@ -686,16 +661,14 @@ final class Fleet {
         reporting.insert(device)
         Task {
             defer { reporting.remove(device) }
-            var client: RemoteClient?
             var refused: String?
             while let line = unreported[device]?.lines.first,
                   let computer = machines.first(where: { $0.id == device })?.computer,
                   case let .online(origin)? = machines.first(where: { $0.id == device })?.status,
-                  origin != refused {
-                let reporter = client?.origin == origin ? client : RemoteClient(origin: origin, fingerprint: computer.fingerprint)
-                client = reporter
+                  let reporter = sessions.liveClient(for: device), reporter.origin == origin,
+                  reporter.fingerprint == computer.fingerprint, origin != refused {
                 do {
-                    try await reporter?.report(context: "ios network", message: "\(line); back at \(origin)")
+                    try await reporter.report(context: "ios network", message: "\(line); back at \(origin)")
                     unreported[device]?.accepted(line)
                 } catch {
                     refused = origin
@@ -719,7 +692,7 @@ final class Fleet {
         links[computer.device] = link
         startRelay(computer)
         let device = computer.device
-        let watching = chats.filter { $0.key.device == device }.map { ($0.key.pane, $0.value.cursor, self.background.contains($0.key)) }
+        let watching = chats.filter { $0.key.device == device }.map { ($0.key.pane, $0.value.resumeCursor, self.background.contains($0.key)) }
         let terminals = terms.filter { $0.key.device == device }.map { ($0.key.pane, $0.value.size) }
         let agents = agentsAllowed?(computer) == true
         readers[device] = Task {
@@ -729,6 +702,7 @@ final class Fleet {
             for (pane, size) in terminals { await link.watch(.term(pane: pane), size: size) }
             await link.start()
             for await update in link.updates {
+                guard !Task.isCancelled, self.links[device] === link else { return }
                 self.handle(update, from: device)
             }
         }
@@ -851,7 +825,7 @@ final class Fleet {
 
     private func stopLink(_ device: String) {
         stopRelay(device)
-        clients[device] = nil
+        sessions.disconnected(device)
         attempts[device] = nil
         readers.removeValue(forKey: device)?.cancel()
         if let link = links.removeValue(forKey: device) { Task { await link.stop() } }
@@ -864,12 +838,19 @@ final class Fleet {
         case let .status(status):
             log.notice("\(self.machines[index].computer.name, privacy: .public) is \(String(describing: status), privacy: .public)")
             if status != .connecting, status != machines[index].status { linkLogs[device, default: LinkLog()].add(String(describing: status)) }
+            // A reconnect may reuse the same loopback address. Drop the old
+            // pool before any observer can issue a request on the new link.
+            if case let .online(origin) = status {
+                sessions.connected(machines[index].computer, at: origin)
+            } else {
+                sessions.disconnected(device)
+            }
             machines[index].status = status
             if status != .connecting, machines[index].lastKnownStatus != status {
                 machines[index].lastKnownStatus = status
                 cache.save(linkStatus: status, for: device)
             }
-            if case .online = status {} else {
+            if !Self.isOnline(status) {
                 if let updated = machines[index].updated, machines[index].lastSeenSaved != updated {
                     machines[index].lastSeenSaved = updated
                     cache.save(lastSeen: updated, for: device)
@@ -878,18 +859,15 @@ final class Fleet {
                 for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
-            if case .revoked = status { stopLink(device) }
+            if case .revoked = status { outbox.forget(device); stopLink(device) }
             // A race is over once the link is up or down: the addresses
             // still trying lost to the winner, which may then have failed.
             if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
-            if case .online = status {
+            if case let .online(origin) = status {
+                machines[index].connectionID = UUID()
                 onOnline?(machines[index].computer)
                 reportFailures(of: device)
-            }
-            // Over a path it already trusts, the phone learns the
-            // computer's relays and sends its keys for them; through a
-            // relay, it only refreshes their order and labels.
-            if case let .online(origin) = status {
+                // Learn relays directly, only refresh their order and labels through a relay.
                 enrollRelay(device, direct: origin != relayOrigins[device])
             }
             // A computer out of reach may be reached through another.
@@ -960,11 +938,14 @@ final class Fleet {
                     drop(key)
                 } else if let store = chats[key] {
                     store.clearPushedQuestion()
-                    if store.transcript == nil { store.problem = message }
+                    store.markStale()
+                    store.problem = message
                 }
             }
         case let .event(.drive(id, command)):
             onDrive?(id, command, machines[index].computer)
+        case let .event(.reload(.chat(pane))):
+            chats[PaneKey(device: device, pane: pane)]?.markStale()
         case let .event(.reload(.term(pane))):
             log.notice("\(self.machines[index].computer.name, privacy: .public) reloads terminal \(pane, privacy: .public)")
         case let .event(.termScreen(screen)):
@@ -978,6 +959,16 @@ final class Fleet {
             guard let pane = event.pane, let store = chats[PaneKey(device: device, pane: pane)] else { return }
             let before = store.diverged
             store.apply(event)
+            // Keep warm chats and finished turns too, without re-indexing
+            // the conversation on every streaming delta.
+            switch event {
+            case .chatSnapshot: save(store, index: false)
+            case let .chatChanges(_, changes) where !store.diverged:
+                if changes.contains(where: { if case .status = $0.change { true } else { false } }) {
+                    save(store, index: false)
+                }
+            default: break
+            }
             pending.settle(store.key) { shown($0) }
             if store.diverged, !before {
                 // A change that did not fit: start over from a snapshot.

@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -42,7 +43,11 @@ struct BlockView: View {
         case let .heading(level, text):
             SizedMarkdown(text: text, style: style(level)).font(font(level)).padding(.top, level <= 2 ? 6 : 2)
                 .accessibilityAddTraits(.isHeader)
-        case let .code(language, text):
+        case let .code(language, text, _) where HTMLFence.isHTML(language):
+            HTMLFenceCard(code: text)
+        case let .code(language?, text, closed) where FenceDiagram.draws(language: language, source: text, closed: closed):
+            DiagramFenceCard(language: language, text: text)
+        case let .code(language, text, _):
             CodeBlock(language: language, text: text)
         case let .list(ordered, start, items):
             VStack(alignment: .leading, spacing: 4) {

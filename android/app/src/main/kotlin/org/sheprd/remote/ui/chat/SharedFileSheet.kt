@@ -1,8 +1,6 @@
 package org.sheprd.remote.ui.chat
 
-import android.content.Context
 import android.content.Intent
-import android.webkit.MimeTypeMap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
@@ -44,7 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -52,11 +50,14 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.InstallLink
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.SharedFileLink
+import org.sheprd.model.VideoSource
 import org.sheprd.model.formatByteSize
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.ApkInstallOutcome
 import org.sheprd.remote.system.ApkInstaller
+import org.sheprd.remote.ui.components.openLocalFile
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.components.shareLocalFile
 import java.io.File
 
 private enum class FileSheetPhase {
@@ -98,6 +99,14 @@ fun SharedFileSheet(
     var canInstall by remember(file.id) { mutableStateOf(ApkInstaller.canRequestInstalls(context)) }
     var relayLink by remember(file.id) { mutableStateOf<InstallLink?>(null) }
     var openingRelayLink by remember(file.id) { mutableStateOf(false) }
+
+    val video = VideoSource.isFile(file.filename)
+    val cache = fleet.repository.cache
+    val dest = File(cache.shared, file.id)
+    DisposableEffect(cache, dest) {
+        val hold = cache.hold(dest, handoff = true)
+        onDispose { hold.close() }
+    }
 
     // Re-check unknown-app-sources permission when returning from Android Settings.
     DisposableEffect(lifecycleOwner) {
@@ -163,13 +172,13 @@ fun SharedFileSheet(
         statusNote = null
         scope.launch {
             runCatching {
-                val dest = File(File(context.cacheDir, "shared"), file.id)
                 val (client, bearer) = fleet.sessionFor(deviceId)
                 client.downloadSharedFile(file.id, dest, bearer) { got, total ->
                     downloadedBytes = got
                     totalBytes = total
                 }
             }.onSuccess { downloaded ->
+                cache.changed()
                 localFile = downloaded
                 if (installAfter && file.isAndroidApp && ApkInstaller.canInstallInApp) {
                     phase = FileSheetPhase.INSTALLING
@@ -184,6 +193,7 @@ fun SharedFileSheet(
                     }
                 } else {
                     phase = FileSheetPhase.READY
+                    if (video) openLocalFile(context, downloaded, file.filename)
                     statusNote = "Downloaded (${formatByteSize(downloaded.length())})."
                 }
             }.onFailure { err ->
@@ -191,6 +201,10 @@ fun SharedFileSheet(
                 error = err.message ?: "Download failed."
             }
         }
+    }
+
+    LaunchedEffect(file.id) {
+        if (video && phase == FileSheetPhase.IDLE) startDownload(installAfter = false)
     }
 
     fun shareRelayInstallPage() {
@@ -228,7 +242,11 @@ fun SharedFileSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
-                    imageVector = if (file.isAndroidApp) Icons.Default.Android else Icons.Default.InsertDriveFile,
+                    imageVector = when {
+                        video -> Icons.Default.PlayArrow
+                        file.isAndroidApp -> Icons.Default.Android
+                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(32.dp),
@@ -400,7 +418,7 @@ fun SharedFileSheet(
                                 onClick = { openLocalFile(context, existing, file.filename) },
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("Open")
+                                Text(if (video) "Play" else "Open")
                             }
                             OutlinedButton(
                                 onClick = { shareLocalFile(context, existing, file.filename) },
@@ -426,31 +444,4 @@ fun SharedFileSheet(
             Spacer(Modifier.height(4.dp))
         }
     }
-}
-
-private fun mimeFor(filename: String): String {
-    val ext = filename.substringAfterLast('.', "").lowercase()
-    return when (ext) {
-        "apk" -> "application/vnd.android.package-archive"
-        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-    }
-}
-
-private fun openLocalFile(context: Context, file: File, displayName: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, mimeFor(displayName))
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, displayName)) }
-}
-
-private fun shareLocalFile(context: Context, file: File, displayName: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = mimeFor(displayName)
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, displayName)) }
 }

@@ -60,18 +60,25 @@ hide` hides it, and its left edge resizes it. Watch `focus` to describe the
 focused workspace: its `name`, `path`, and IDs to match against `agents` and
 `workspaces`.
 
+The Moonframe window shows the same sections, as it shows mods' status bar
+items: its layout places the panel with `ui.mount "panel"` (the stock
+`mods/panel`), right of the terminals and their title bar. Move that mount in
+your copy of the layout to put the panel elsewhere; see
+[Sheprd on Moonframe](moonframe.md).
+
 ### A chat right pane mod
 
 ```toml
 places = ["chat_rail"]
 ```
 
-By default, native ACP chats draw their right-hand rail with the bundled Luau
-script (`crates/sheprd-gpui/mods/chat-rail/main.luau`). Copy that folder into
-`<config>/sheprd/gpui-mods/<your-name>/` (changing `name` to match the folder),
-edit `main.luau`, and pick it in **Settings > Chat > Chat right pane** or set
-`rail = "<your-name>"` under `[chat]` in `config-gpui.toml` (`"luau"` selects
-the bundled layout and `"classic"` restores the built-in Rust rail). Each open
+Native ACP chats draw their right-hand rail in Rust, whether `rail` under
+`[chat]` is `"luau"` (the default) or `"classic"`. The bundled Luau script
+(`crates/sheprd-gpui/mods/chat-rail/main.luau`) is the starting point for your
+own: copy that folder into `<config>/sheprd/gpui-mods/<your-name>/` (changing
+`name` to match the folder), edit `main.luau`, and pick it in
+**Settings > Chat > Chat right pane** or set `rail = "<your-name>"` under
+`[chat]` in `config-gpui.toml`. Edits to it reload live. Each open
 chat pane gets its own Luau state and receives that pane's live `app.chat` data.
 
 ### An activity bar app
@@ -94,9 +101,9 @@ app icons scroll in a short window, with Settings kept under them.
 ## `main.luau`
 
 ```lua
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
-return herdr.mod({
+return sheprd.mod({
   watch = { "agents" },                 -- what the view reads
   init = function() return { names = false } end,
   update = function(state, msg)         -- clicks, palette commands, timers
@@ -115,18 +122,18 @@ return herdr.mod({
 - `init` runs once and returns the mod's state, a table by default.
 - `update(state, msg)` runs for each message and returns the new state.
   It may also return a list of effects as a second value:
-  - `herdr.run("<command>")` runs a command from the app's catalog, as the
+  - `sheprd.run("<command>")` runs a command from the app's catalog, as the
     palette would (`sheprd commands` lists them). Only a click or a
     palette command may run one; from a timer it is ignored and logged.
-  - `herdr.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
-  - `herdr.send(summary, data)` hands the chat a result. Only a component an
+  - `sheprd.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
+  - `sheprd.send(summary, data)` hands the chat a result. Only a component an
     agent draws in a chat message has a chat to send to, and only after a
     click (see `sheprd-luau` in
     [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.
-- `herdr.log(...)` writes a line that `sheprd mod logs <name>` shows, and
-  `herdr.now()` gives the time in Unix seconds.
+- `sheprd.log(...)` writes a line that `sheprd mod logs <name>` shows, and
+  `sheprd.now()` gives the time in Unix seconds.
 
 A message is any plain value: nil, a boolean, a number, a string, or a table
 of those. Functions cannot be messages, so a tree stays plain data.
@@ -140,7 +147,7 @@ of those. Functions cannot be messages, so a tree stays plain data.
 | `hosts` | List of `{ id, name, connected }` |
 | `workspaces` | List of `{ id, host, name, focused, keeper, tabs = { { id, name, focused, backend } } }` |
 | `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status, backend }` |
-| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, labels }` |
+| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, main_ci, labels }`. `main_ci` is set when a local chat's checkout has the default branch out: `{ title, summary, tone, branch, headline, short_oid, url, checks = { { name, tone, url } } }`, its checks the failed then running ones. Each of `pull_requests` has `mentioned`, false for the one of the branch the chat's workspace has out |
 | `focus` | `{ host, workspace, tab, name, path }`: the selected host's focused workspace, its name and folder |
 | `usage`, `pull_request` | Not filled yet |
 
@@ -164,7 +171,7 @@ Unknown keys are refused, so a typo is reported where it is.
 | `list` | children, divided by lines |
 | `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate`, `strike` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `disabled`, optional `id`, `aria_label` |
+| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `filled` (the view's main action), `disabled`, optional `id`, `aria_label` |
 | `icon` | `name` (an app icon, such as `chevron-right`), `tone` |
 | `toggle` | `label`, `on`, `msg`, optional `id` |
 | `progress` | `value` from 0 to 1, or none while unknown; `tone` |
@@ -172,6 +179,26 @@ Unknown keys are refused, so a typo is reported where it is.
 | `link` | `label`, `url` (`https://` only), optional `id`; opens in a browser tab |
 | `tooltip` | `text`, one child |
 | `spacer`, `divider` | none |
+
+These larger elements build a whole card:
+
+| Element | Keys |
+| --- | --- |
+| `card` | `title`, `icon`, `look` (`card`, the default, `quiet`, `tiles`, `instrument`), `footer` (a list of elements), children |
+| `metric` | `value`, `label`, `tone`; several in a `row` share its width |
+| `table` | `columns` (up to 8 titles, or `{ title, align, width }`), `rows` (up to 64 lists of strings or elements; a row with `msg` is clickable, and `selected = true` or `false` gives it a check box) |
+| `chart` | `kind` (`bar`, `column`, `line`), `label`, `unit`, `points` (up to 48 `{ label, value, tone }`) |
+| `diagram` | `source` (up to 16 KB), `language` (`mermaid` or `dot`) |
+| `code` | `text` (up to 8 KB), `language` |
+| `input` | `id`, `label`, `value`, `placeholder` |
+| `select`, `tabs` | `id`, `label`, `value`, `options` (up to 12 strings) |
+| `slider` | `id`, `label`, `value`, `min`, `max`, `step` |
+
+`input`, `select`, `tabs`, and `slider` send `update` a message
+`{ id = id, value = value }`. Keep the value in the state and pass it back as
+`value`: once `update` answered, an `input` shows the `value` you draw, so
+keeping the old one refuses the edit. Without a `value` it keeps what is
+typed. A button, toggle, or table row sends its `msg` as it is.
 
 Tones are theme roles: `normal`, `muted`, `accent`, `success`, `warning`,
 `danger`, and `attention` (the color of an agent waiting on you). Icons from
@@ -187,7 +214,7 @@ the sidebar's height, which scrolls.
 Mods run in a sandbox: no files, network, processes, `os`, `io`, `print`,
 `load`, or `require` beyond the mod's own modules. Each call (loading,
 `init`, `update`, `view`) gets 2 million instruction checks and 16 MiB of
-memory; a view returns at most 200 elements, nested at most 16 deep.
+memory; a view returns at most 600 elements, nested at most 16 deep.
 A mod past a limit stops that call with an error and keeps running.
 
 ## Checking and debugging

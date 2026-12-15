@@ -11,6 +11,9 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum Change {
+    Inbox {
+        state: crate::inbox::State,
+    },
     /// A new entry after every existing one.
     Push {
         entry: Entry,
@@ -112,6 +115,10 @@ pub enum Change {
     RailPanelRemove {
         id: String,
     },
+    /// The worktree's shared right-sidebar panels changed (revision 11).
+    WorktreeRailPanels {
+        panels: Vec<crate::WorktreeRailPanel>,
+    },
 }
 
 impl Transcript {
@@ -125,6 +132,7 @@ impl Transcript {
             return Err(Error::QuestionAnswersLimit(entry.id));
         }
         match change {
+            Change::Inbox { state } => self.inbox = Some(*state),
             Change::Push { entry } => {
                 if let Some(last) = self.last_entry_id()
                     && entry.id <= last
@@ -210,6 +218,15 @@ impl Transcript {
             Change::RailPanelUpsert { panel } => self.upsert_rail_panel(panel)?,
             Change::RailPanelRemove { id } => {
                 self.rail_panels.retain(|panel| panel.id != *id);
+            }
+            Change::WorktreeRailPanels { panels } => {
+                if panels.len() > crate::MAX_WORKTREE_RAIL_PANELS {
+                    return Err(Error::RailPanelLimit);
+                }
+                for entry in panels {
+                    entry.validate()?;
+                }
+                self.worktree_rail_panels.clone_from(panels);
             }
         }
         Ok(())

@@ -16,10 +16,13 @@ use tower::ServiceExt;
 mod apns_delivery;
 mod apps;
 mod attention;
+mod bot_access;
 mod browser_pages;
 mod changes;
+mod changes_write;
 mod convert;
 mod demo;
+mod displays;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -35,6 +38,7 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod library;
 mod load_history;
 mod machines;
 mod nearby;
@@ -45,6 +49,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod recent_workspace;
 mod relay_share;
 mod rename;
 mod routes;
@@ -67,7 +72,11 @@ mod unread;
 mod update;
 mod uploads;
 mod usage;
+#[cfg(unix)]
+mod vault;
 mod workspace;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod worktree_files;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
 
@@ -106,16 +115,20 @@ pub(crate) fn state_lending(
         apps: auth.apps(),
         auth: Mutex::new(auth),
         changes: Default::default(),
+        chat_moves: Default::default(),
+        continuations: Default::default(),
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
         demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
+        library: Some(dir.join("library").join("library.sqlite3")),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,
         github: Default::default(),
+        github_publish: false,
         authority: Some(authority),
         hub,
         lending,
@@ -134,19 +147,28 @@ pub(crate) fn state_lending(
         browser_tabs,
         machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
         machine_frames: Default::default(),
+        displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        display_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
         relay: None,
+        bot_challenges: Mutex::default(),
         reports: Mutex::new(report_limit()),
         seen: Mutex::new(seen),
         sharing: None,
+        recent_workspace: RecentWorkspaces::load(crate::app::recent_workspace::file(dir)),
         shortcuts: Shortcuts::load(crate::app::shortcuts::file(dir)),
+        signing: crate::signing::Signing::new(dir),
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),
+        deliveries: delivery::Receipts::new(dir),
         uploads: Uploads::new(dir),
         usage: Default::default(),
+        // Never this computer's own keychain.
+        vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
+        agents: Default::default(),
     })
 }
 

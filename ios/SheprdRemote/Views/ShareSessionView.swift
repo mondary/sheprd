@@ -1,4 +1,5 @@
 import SheprdRemoteCore
+import SheprdRelay
 import SwiftUI
 import UIKit
 
@@ -14,6 +15,9 @@ struct ShareSessionView: View {
     @State private var choice = SessionShare.Choice()
     @State private var overview: SessionShare.Overview?
     @State private var overviewGeneration = 0
+    @State private var overviewProblem: String?
+    @State private var addingRelay = false
+    @State private var addRelayProblem: String?
     @State private var preview: SessionShare.Preview?
     @State private var cardApproval: SessionShare.CardApproval?
     @State private var previewNonce = 0
@@ -30,6 +34,7 @@ struct ShareSessionView: View {
     /// fresh preview after a single-use card token is consumed or expires.
     private var previewKey: [String] {
         [
+            choice.mode.rawValue,
             choice.history.rawValue,
             "\(choice.includeTools)",
             choice.card.rawValue,
@@ -38,9 +43,38 @@ struct ShareSessionView: View {
         ]
     }
 
+    private var destinations: [String] {
+        #if DEBUG
+        if key == .sample { return overview?.availableRelays ?? [] }
+        #endif
+        return overview?.destinations(saved: model.savedRelays.relays, removed: model.savedRelays.removed) ?? []
+    }
+
+    private var relayReady: Bool {
+        guard !addingRelay, let overview, let relay = overview.relay, destinations.contains(relay) else { return false }
+        return choice.relayReady(in: overview)
+    }
+
+    private var savedOnly: RelayEndpoint? {
+        guard let overview, overview.relays != nil, let relay = choice.relay,
+              destinations.contains(relay), !overview.availableRelays.contains(relay) else { return nil }
+        return RelayEndpoint(relay)
+    }
+
+    private var displayedLifetimes: [Int] { choice.lifetimes(in: overview) }
+
+    /// Whether the settled preview came back without a card to publish, as
+    /// from a computer that can't draw one: the link then goes without it.
+    private var noCardOffered: Bool {
+        guard !previewing, let preview else { return false }
+        return (preview.card?.token ?? "").isEmpty
+    }
+
     private var canCreate: Bool {
-        overview?.relay != nil && !creating && !previewing
-            && (choice.card == .none || cardApproval?.usableToken() != nil)
+        let modeReady = choice.mode == .live
+            || (!displayedLifetimes.isEmpty && !(preview?.entries.isEmpty ?? true))
+        return relayReady && !creating && !previewing && modeReady
+            && (choice.card == .none || cardApproval?.usableToken() != nil || noCardOffered)
     }
 
     private var displayedProblem: String? {
@@ -68,11 +102,55 @@ struct ShareSessionView: View {
             } header: { Text("Access") }
 
             Section {
-                Picker("Conversation history", selection: $choice.history) {
-                    Text("From this point").tag(SessionShare.History.fromNow)
-                    Text("Entire conversation").tag(SessionShare.History.all)
+                Picker("Share type", selection: $choice.mode) {
+                    Text("Live").tag(SessionShare.Mode.live)
+                    Text("Snapshot").tag(SessionShare.Mode.static)
                 }
                 .pickerStyle(.segmented)
+                relayRow
+                if let savedOnly, let computer = model.computers.first(where: { $0.device == key.device }) {
+                    if addingRelay {
+                        HStack { ProgressView(); Text("Adding relay to \(model.displayName(computer))…") }
+                    } else {
+                        Button("Add Relay to \(model.displayName(computer))") {
+                            addRelay(savedOnly, to: computer)
+                        }
+                    }
+                }
+            } header: {
+                Text("Share type")
+            } footer: {
+                if let overviewProblem {
+                    Text(overviewProblem).foregroundStyle(.red)
+                } else if overview != nil && destinations.isEmpty {
+                    Text("Add an HTTPS relay in Settings → Relays to make a link.")
+                } else if overview != nil, overview?.relays == nil, !relayReady || destinations.count > 1 {
+                    Text("Update Sheprd on this computer to choose from your saved relays.")
+                } else if savedOnly != nil {
+                    if let addRelayProblem { Text(addRelayProblem).foregroundStyle(.red) }
+                    Text("Adding this saved relay lets this computer listen there until you remove the relay in Settings.")
+                } else if overview?.relays != nil, !destinations.contains(choice.relay ?? "") {
+                    Text("Choose a relay for this link.")
+                } else if !relayReady {
+                    Text("Checking relay…")
+                } else if choice.mode == .live {
+                    Text("Streams live while this computer stays on.")
+                } else if displayedLifetimes.isEmpty {
+                    Text("This relay does not host static snapshots.")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("Encrypted snapshot stays on the relay after this computer goes offline.")
+                }
+            }
+
+            Section {
+                if choice.mode == .live {
+                    Picker("Conversation history", selection: $choice.history) {
+                        Text("From this point").tag(SessionShare.History.fromNow)
+                        Text("Entire conversation").tag(SessionShare.History.all)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Toggle("Include tool text", isOn: $choice.includeTools)
             } header: {
                 Text("Conversation history")
@@ -80,17 +158,23 @@ struct ShareSessionView: View {
                 Text("File paths, diffs, images, and terminal handles always stay excluded.")
             }
 
-            Section {
-                Picker("Link expires in", selection: $choice.lifetimeSecs) {
-                    ForEach(SessionShare.lifetimes, id: \.self) { seconds in
-                        Text(Self.lifetimeName(seconds)).tag(seconds)
+            if !displayedLifetimes.isEmpty {
+                Section {
+                    Picker("Link expires in", selection: $choice.lifetimeSecs) {
+                        ForEach(displayedLifetimes, id: \.self) { seconds in
+                            Text(Self.lifetimeName(seconds)).tag(seconds)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Link expires in")
+                } footer: {
+                    if choice.mode == .static, let maxSecs = overview?.staticShareMaxSecs, maxSecs > 0 {
+                        Text("Up to \(Self.lifetimeName(maxSecs)) on this relay. You can delete the snapshot earlier at any time.")
+                    } else {
+                        Text("You can stop sharing earlier at any time.")
                     }
                 }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Link expires in")
-            } footer: {
-                Text("You can stop sharing earlier at any time.")
             }
 
             cardSection()
@@ -102,19 +186,18 @@ struct ShareSessionView: View {
                         Spacer()
                         if creating {
                             ProgressView()
-                            Text("Creating link…")
+                            Text(choice.mode == .static ? "Uploading snapshot…" : "Creating link…")
                         } else {
-                            Label("Create Invitation Link", systemImage: "link")
+                            Label(
+                                choice.mode == .static ? "Create Static Snapshot" : "Create Invitation Link",
+                                systemImage: "link"
+                            )
                         }
                         Spacer()
                     }
                     .font(.headline)
                 }
                 .disabled(!canCreate)
-            } footer: {
-                if overview != nil, overview?.relay == nil {
-                    Text("No relay is set on this computer. Add one in Sheprd's Settings > Remote control to make a link.")
-                }
             }
 
             if let displayedProblem {
@@ -143,10 +226,58 @@ struct ShareSessionView: View {
                 refreshCardIfExpired()
             }
         }
+        .onChange(of: choice.mode) { _, _ in choice.clampLifetime(in: overview) }
+        .task(id: choice.relay) {
+            guard let relay = choice.relay, relay != overview?.relay else { return }
+            await refreshOverview(reportErrors: true)
+        }
         .task(id: previewKey) { await loadPreview() }
     }
 
     // MARK: Sections
+
+    @ViewBuilder
+    private var relayRow: some View {
+        let relays = destinations
+        if let overview, !relays.isEmpty {
+            let selected = choice.relay ?? overview.relay ?? ""
+            let available = relays.contains(selected)
+            let value = available ? relayName(selected) : "Choose…"
+            let selectable = relays.count > 1 || !available
+            let label = HStack(spacing: Tokens.Space.xs) {
+                Text("Relay").fixedSize().foregroundStyle(Color.primary)
+                Spacer(minLength: Tokens.Space.l)
+                Text(value).lineLimit(1)
+                if selectable {
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                }
+            }
+            if selectable {
+                Menu {
+                    Picker("Relay", selection: Binding(get: { selected }, set: selectRelay)) {
+                        if !available {
+                            Text("Choose…").tag(selected).disabled(true)
+                        }
+                        ForEach(relays, id: \.self) { relay in
+                            Text(relayName(relay)).tag(relay)
+                                .disabled(overview.relays == nil && relay != overview.relay)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    label
+                        .foregroundStyle(.tint)
+                        .frame(minHeight: Tokens.Size.tapTargetIOS)
+                        .contentShape(.rect)
+                }
+                .listRowInsets(.vertical, 0)
+                .accessibilityIdentifier("share-relay")
+                .disabled(creating || addingRelay)
+            } else {
+                label.foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private func createdSection(_ created: SessionShare.Created) -> some View {
         Section {
@@ -171,12 +302,15 @@ struct ShareSessionView: View {
             }
             .sensoryFeedback(.success, trigger: copied)
         } header: {
-            Text("One-time invitation link")
+            Text(created.share.mode == .static ? "Static snapshot link" : "One-time invitation link")
         } footer: {
+            let suffix = created.share.mode == .static
+                ? "Anyone with this link can view this encrypted snapshot on the relay until it expires."
+                : "Anyone with this link can view this session until it expires."
             if createdCardRequested != .none, created.share.card == .none {
-                Text("This link was created without a preview image. Anyone with this link can view this session until it expires.")
+                Text("This link was created without a preview image. \(suffix)")
             } else {
-                Text("Anyone with this link can view this session until it expires.")
+                Text(suffix)
             }
         }
     }
@@ -186,7 +320,12 @@ struct ShareSessionView: View {
             ForEach(shares) { share in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
+                        if share.mode == .static {
+                            Text("Static snapshot")
+                        } else {
+                            Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
+                        }
+                        Text(relayName(share.relay)).font(.caption).foregroundStyle(.secondary)
                         Text(Self.describe(share)).font(.caption).foregroundStyle(.secondary)
                         if share.expires > Date() {
                             Text("Ends \(share.expires, style: .relative)").font(.caption).foregroundStyle(.secondary)
@@ -198,7 +337,7 @@ struct ShareSessionView: View {
                     if stopping.contains(share.share) {
                         ProgressView()
                     } else {
-                        Button("Stop", role: .destructive) { stop(share) }
+                        Button(share.mode == .static ? "Delete" : "Stop", role: .destructive) { stop(share) }
                             .buttonStyle(.bordered)
                     }
                 }
@@ -212,7 +351,6 @@ struct ShareSessionView: View {
     private func cardSection() -> some View {
         Section {
             Picker("Link preview", selection: $choice.card) {
-                Text("No image").tag(SessionShare.Card.none)
                 Text("Activity").tag(SessionShare.Card.activity)
                 Text("Transcript").tag(SessionShare.Card.transcript)
             }
@@ -247,7 +385,7 @@ struct ShareSessionView: View {
         Section {
             if let preview {
                 if preview.entries.isEmpty {
-                    Text(choice.history == .fromNow
+                    Text(choice.mode == .live && choice.history == .fromNow
                          ? "No prior messages will be shared. Guests only see messages sent after the link is created."
                          : "No shareable messages yet.")
                         .foregroundStyle(.secondary)
@@ -275,16 +413,53 @@ struct ShareSessionView: View {
 
     // MARK: Actions
 
-    private func refreshOverview(reportErrors: Bool) async {
+    private func selectRelay(_ relay: String) {
+        guard !creating, !addingRelay, overview?.relays != nil, choice.relay != relay else { return }
+        choice.relay = relay
+        addRelayProblem = nil
+        overviewProblem = nil
+        problem = nil
+        overviewGeneration += 1
+    }
+
+    private func addRelay(_ relay: RelayEndpoint, to computer: Computer) {
+        guard !addingRelay, !creating, savedOnly == relay else { return }
+        addingRelay = true
+        addRelayProblem = nil
+        Task {
+            defer { addingRelay = false }
+            do {
+                try await model.privateRelays.addForSharing(relay, on: computer)
+                await refreshOverview(reportErrors: true)
+                if savedOnly == relay {
+                    addRelayProblem = model.privateRelays.failure(for: computer)
+                        ?? "Waiting for this computer to confirm the relay. Pull to refresh."
+                }
+            } catch PrivateRelayTokens.Refusal.full {
+                addRelayProblem = "Remove a relay in Settings before adding another."
+            } catch {
+                addRelayProblem = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadOverview() async throws -> SessionShare.Overview {
         #if DEBUG
-        if key == .sample { overview = .sample; return }
+        if key == .sample { return .sample(relay: choice.relay) }
         #endif
+        return try await model.fleet.shareOverview(key, relay: choice.relay)
+    }
+
+    private func refreshOverview(reportErrors: Bool) async {
         overviewGeneration += 1
         let generation = overviewGeneration
         do {
-            let loaded = try await model.fleet.shareOverview(key)
+            let loaded = try await loadOverview()
             guard generation == overviewGeneration, !Task.isCancelled else { return }
+            overviewProblem = nil
+            choice.updateRelay(from: loaded)
             overview = loaded
+            choice.clampLifetime(in: overview)
             if !creating, let current = created,
                !loaded.active.contains(where: { $0.share == current.share.share }) {
                 created = nil
@@ -292,7 +467,7 @@ struct ShareSessionView: View {
             if reportErrors { problem = nil }
         } catch {
             guard generation == overviewGeneration, !Task.isCancelled else { return }
-            if reportErrors { problem = error.localizedDescription }
+            if reportErrors || !relayReady { overviewProblem = error.localizedDescription }
         }
     }
 
@@ -346,10 +521,15 @@ struct ShareSessionView: View {
     }
 
     private func create() {
-        guard !creating else { return }
+        guard relayReady, !creating else { return }
         let requestedCard = choice.card
         let cardToken: String?
-        if requestedCard != .none {
+        var asked = choice
+        if requestedCard != .none, noCardOffered {
+            // The computer drew no card, so the link goes without one.
+            asked.card = .none
+            cardToken = nil
+        } else if requestedCard != .none {
             guard let token = cardApproval?.usableToken() else {
                 // Token aged past its lifetime before the tap; fetch a fresh preview first.
                 refreshPreview()
@@ -363,7 +543,6 @@ struct ShareSessionView: View {
         creating = true
         copied = false
         problem = nil
-        var asked = choice
         asked.cardToken = cardToken
         Task {
             do {
@@ -401,8 +580,19 @@ struct ShareSessionView: View {
 
     // MARK: Names
 
+    private func relayName(_ relay: String) -> String {
+        let address = String(relay.trimmingPrefix("https://"))
+        guard let endpoint = RelayEndpoint(relay),
+              let name = model.savedRelayLabel(for: endpoint)?.name, !name.isEmpty else { return address }
+        return "\(name) · \(address)"
+    }
+
     static func lifetimeName(_ seconds: Int) -> String {
-        seconds < 3600 ? "\(seconds / 60) min" : (seconds == 3600 ? "1 hour" : "\(seconds / 3600) hours")
+        if seconds >= 86_400 && seconds % 86_400 == 0 {
+            let days = seconds / 86_400
+            return days == 1 ? "1 day" : "\(days) days"
+        }
+        return seconds < 3600 ? "\(seconds / 60) min" : (seconds == 3600 ? "1 hour" : "\(seconds / 3600) hours")
     }
 
     static func roleName(_ role: SessionShare.PreviewEntry.Role) -> String {
@@ -414,8 +604,11 @@ struct ShareSessionView: View {
     }
 
     static func describe(_ share: SessionShare.Summary) -> String {
-        let history = share.history == .all ? "Entire conversation" : "From this point"
         let tools = share.includeTools ? "Tool text" : "No tool text"
+        if share.mode == .static {
+            return "Snapshot · \(tools)"
+        }
+        let history = share.history == .all ? "Entire conversation" : "From this point"
         return "\(history) · \(tools)"
     }
 }
@@ -423,9 +616,13 @@ struct ShareSessionView: View {
 #if DEBUG
 private extension SessionShare.Overview {
     /// One share three people are reading, for the sample chat.
-    static var sample: Self {
+    static func sample(relay: String?) -> Self {
+        let live = "https://live.example.org/teams/engineering/remote-session-sharing"
+        let snapshots = "https://relay.sheprd.org"
+        let selected = relay ?? live
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        return Self(relay: "https://relay.sheprd.org", active: [
+        return Self(relay: selected, relays: [live, snapshots],
+                    staticShareMaxSecs: selected == snapshots ? 3600 : nil, active: [
             SessionShare.Summary(share: UUID(), pane: "sample", history: .fromNow, includeTools: false,
                                  createdMs: now - 600_000, expiresMs: now + 3_000_000,
                                  relay: "https://relay.sheprd.org", card: .none, viewers: 3),
@@ -435,7 +632,7 @@ private extension SessionShare.Overview {
 
 private extension SessionShare.Preview {
     static func sample(_ choice: SessionShare.Choice) -> Self? {
-        let json = choice.history == .fromNow
+        let json = choice.mode == .live && choice.history == .fromNow
             ? #"{"entries": [], "truncated": false, "total_entries": 0}"#
             : #"{"entries": [{"role": "user", "text": "Fix the flaky login test"}, {"role": "agent", "text": "The test races the session cookie. I made it wait for the redirect, and it passes 50 runs in a row."}], "truncated": false, "total_entries": 2}"#
         return try? JSONDecoder().decode(Self.self, from: Data(json.utf8))

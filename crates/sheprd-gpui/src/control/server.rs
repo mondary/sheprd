@@ -7,6 +7,7 @@ mod browser;
 mod chat;
 mod cloud;
 mod demo;
+mod display;
 mod events;
 mod fleet;
 mod hosts;
@@ -19,6 +20,7 @@ mod relay;
 mod remote;
 mod settings;
 mod share;
+mod suggest;
 mod tabs;
 mod work;
 
@@ -34,7 +36,7 @@ use crate::{
     SheprdWindow,
     browser::{Feedback, FeedbackKey, Scope},
 };
-use browser::{feedback, notes, open_browser, reload, serve_waiters};
+use browser::{feedback, notes, open, reload_everywhere, serve_waiters};
 use gpui::{App, Context, Window};
 use std::{
     path::Path,
@@ -305,6 +307,8 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
+        Request::Display(call) => call.caller.window,
+        Request::Suggest(call) => call.caller.window,
     }
 }
 
@@ -322,11 +326,18 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Fleet(_)
             | Request::Phone(_)
             | Request::Share(_)
+            | Request::Display(_)
             | Request::Chat(super::protocol::Call {
                 op: super::protocol::chat::ChatOp::New {
                     prompt: Some(_),
                     ..
-                },
+                } | super::protocol::chat::ChatOp::NewSpace { .. }
+                    | super::protocol::chat::ChatOp::Switch { agent: Some(_), .. }
+                    | super::protocol::chat::ChatOp::Inbox {
+                        action: Some(_),
+                        ..
+                    }
+                    | super::protocol::chat::ChatOp::Switch { model: Some(_), .. },
                 ..
             })
     );
@@ -355,14 +366,14 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         return;
     }
     match incoming.request.clone() {
-        Request::Open(request) => incoming.respond(open_browser(&request, cx)),
-        Request::Reload(caller) => incoming.respond(reload(&caller, cx)),
+        Request::Open(request) => open(&request, incoming, cx),
+        Request::Reload(caller) => reload_everywhere(&caller, incoming, cx),
         Request::Feedback(request) => feedback(&request, incoming, &mut state.waiters, cx),
         Request::Notes(request) => incoming.respond(notes(&request, cx)),
         Request::Status(caller) => incoming.respond(app::status(&caller, cx)),
         Request::App(call) => incoming.respond(app::app(call, cx)),
         Request::Window(call) => incoming.respond(app::window(call, cx)),
-        Request::Ui(call) => incoming.respond(app::ui(call, cx)),
+        Request::Ui(call) => app::serve_ui(call, incoming, cx),
         Request::Command(call) => incoming.respond(app::command(call, cx)),
         Request::Tab(call) => tabs::serve(call, incoming, &mut state.watches, cx),
         Request::Work(call) => work::serve(call, incoming, &mut state.watches, cx),
@@ -380,6 +391,8 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),
         Request::Modal(call) => incoming.respond(modal::serve(call, cx)),
         Request::Demo(call) => incoming.respond(demo::serve(call)),
+        Request::Display(call) => display::serve(call, incoming, &mut state.watches, cx),
+        Request::Suggest(call) => incoming.respond(suggest::serve(call, cx)),
     }
 }
 
@@ -397,15 +410,54 @@ fn keep_undelivered(request: super::protocol::FeedbackRequest, text: String, cx:
         });
 }
 
-/// Starts answering requests. A second app instance leaves the first one's
-/// socket alone and simply does not listen.
-pub(crate) fn install(cx: &mut App) {
-    let server = match socket_path().and_then(|path| Ok(socket::Server::bind(&path)?)) {
-        Ok(server) => server,
+/// What claiming the control socket found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Claim {
+    /// This app listens; [`install`] serves it.
+    Bound,
+    /// Another live app listens there.
+    Taken,
+    /// Neither: no state directory, or the socket could not be made.
+    Unavailable,
+}
+
+/// The socket [`claim`] bound, until [`install`] serves it.
+static CLAIMED: std::sync::Mutex<Option<socket::Server>> = std::sync::Mutex::new(None);
+
+/// Binds the control socket before the app starts, so the app knows whether
+/// another one already runs before it reads any state. See
+/// [`crate::instance`].
+pub(crate) fn claim() -> Claim {
+    match socket_path().and_then(|path| Ok(socket::Server::bind(&path)?)) {
+        Ok(server) => {
+            if let Ok(mut claimed) = CLAIMED.lock() {
+                *claimed = Some(server);
+            }
+            Claim::Bound
+        }
+        Err(crate::Error::Control(super::Error::SocketInUse { .. })) => Claim::Taken,
         Err(error) => {
             tracing::warn!(%error, "Control socket unavailable");
-            return;
+            Claim::Unavailable
         }
+    }
+}
+
+/// Starts answering requests on the socket [`claim`] bound, or binds it now
+/// when nothing claimed it first. A secondary app leaves the primary's
+/// socket alone and simply does not listen.
+pub(crate) fn install(cx: &mut App) {
+    let claimed = CLAIMED.lock().ok().and_then(|mut claimed| claimed.take());
+    let server = match claimed {
+        Some(server) => server,
+        None if crate::instance::is_secondary() => return,
+        None => match socket_path().and_then(|path| Ok(socket::Server::bind(&path)?)) {
+            Ok(server) => server,
+            Err(error) => {
+                tracing::warn!(%error, "Control socket unavailable");
+                return;
+            }
+        },
     };
     tracing::info!(path = %server.path().display(), "Control socket listening");
     let path = server.path().to_owned();

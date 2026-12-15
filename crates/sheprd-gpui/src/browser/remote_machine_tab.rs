@@ -5,11 +5,17 @@ use super::{Location, Store, Tab, TabId};
 use crate::{
     SheprdWindow,
     i18n::fl,
-    machine::remote::watch::{self, Watch},
+    machine::{
+        picture,
+        remote::watch::{self, Watch},
+    },
     teleport::Host,
 };
 use gpui::{prelude::*, *};
-use sheprd_control_protocol::protocol::tabs::{MachineButton, MachineModifier, TabOp};
+use sheprd_control_protocol::protocol::{
+    display::RecordAction,
+    tabs::{MachineButton, MachineModifier, TabOp},
+};
 use std::{collections::HashMap, time::Instant};
 
 /// Each remote machine tab's watcher, by tab.
@@ -23,6 +29,29 @@ struct Watches {
 }
 
 impl Global for Watches {}
+
+/// Drops what the tabs the app no longer has kept, and frees their pictures.
+/// A hidden tab has no frame loop, so closing one cannot rely on its loop.
+pub(super) fn forget_closed(cx: &mut App) {
+    let (Some(watches), Some(store)) = (cx.try_global::<Watches>(), cx.try_global::<Store>())
+    else {
+        return;
+    };
+    let closed: Vec<TabId> = watches
+        .watches
+        .keys()
+        .filter(|id| store.get(**id).is_none())
+        .copied()
+        .collect();
+    for id in closed {
+        let watches = cx.global_mut::<Watches>();
+        watches.areas.remove(&id);
+        watches.inputs.remove(&id);
+        if let Some(watch) = watches.watches.remove(&id) {
+            picture::release(watch.picture.into_textures(), cx);
+        }
+    }
+}
 
 /// What the frame loop does next.
 enum Step {
@@ -38,6 +67,29 @@ enum Step {
 }
 
 impl SheprdWindow {
+    pub(crate) fn tab_recorder(
+        &self,
+        id: TabId,
+        action: RecordAction,
+        cx: &App,
+    ) -> Option<crate::display::recording::Recorder> {
+        // Watches are app-global. Keep lookup scoped to this workspace even
+        // when polling the result of a tab that is no longer drawn.
+        if !self.browser_tab_ids(cx).contains(&id)
+            || (action == RecordAction::Start && !self.live_pages(cx).contains(&id))
+        {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(recorder) = super::machine_display::recorder(id, cx) {
+            return Some(recorder);
+        }
+        cx.try_global::<Watches>()?
+            .watches
+            .get(&id)
+            .map(|watch| watch.recorder.clone())
+    }
+
     /// The host `endpoint`'s connection and label, while the window has it.
     fn remote_machine_host(&self, endpoint: &str) -> Option<(Host, String)> {
         let endpoint = self.endpoints.iter().find(|known| known.id == endpoint)?;
@@ -67,12 +119,14 @@ impl SheprdWindow {
             .or_insert_with(|| Watch::new(focus));
         watch.drawn = Instant::now();
         let start = !std::mem::replace(&mut watch.running, true);
-        let frame = watch.frame.clone();
+        let frame = watch.picture.current();
         let problem = watch.problem.clone();
         let slow = watch
             .took
             .filter(|took| *took > std::time::Duration::from_secs(1));
         let focus = watch.focus.clone();
+        let recorder = watch.recorder.clone();
+        recorder.bind((problem.is_none() && frame.is_some()).then_some(&watch.feed));
         if start {
             self.watch_remote_machine(id, endpoint.clone(), name.to_string(), cx);
         }
@@ -156,6 +210,7 @@ impl SheprdWindow {
                         None => fl!("machine-remote-badge", host = label.clone()),
                     }),
             )
+            .child(recorder.tab_controls(format!("remote-{}", u64::from(id)), self, cx))
             .when_some(problem, |tab, problem| tab.child(banner(problem)))
             .into_any_element()
     }
@@ -175,13 +230,11 @@ impl SheprdWindow {
                         .try_global::<Store>()
                         .and_then(|store| store.get(id))
                         .is_some();
-                    let watches = cx.default_global::<Watches>();
                     if !exists {
-                        watches.watches.remove(&id);
-                        watches.areas.remove(&id);
-                        watches.inputs.remove(&id);
+                        forget_closed(cx);
                         return Step::Stop;
                     }
+                    let watches = cx.default_global::<Watches>();
                     let Some(watch) = watches.watches.get(&id) else {
                         return Step::Stop;
                     };
@@ -201,6 +254,7 @@ impl SheprdWindow {
                         cx.update(|cx| {
                             if let Some(watch) = cx.default_global::<Watches>().watches.get_mut(&id)
                             {
+                                watch.recorder.bind(None);
                                 watch.running = false;
                             }
                         });
@@ -219,7 +273,8 @@ impl SheprdWindow {
                         let _ = this.update(cx, |_, cx| {
                             if let Some(watch) = cx.default_global::<Watches>().watches.get_mut(&id)
                             {
-                                watch.update(fetched, took);
+                                let retired = watch.update(fetched, took);
+                                picture::release(retired, cx);
                             }
                             cx.notify();
                         });

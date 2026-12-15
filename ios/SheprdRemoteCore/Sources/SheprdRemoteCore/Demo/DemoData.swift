@@ -67,7 +67,7 @@ public enum DemoData {
         {"type": "home", "home": {
           "api": 1, "computer": "Studio", "fingerprint": "\#(studio.fingerprint.hex)", "connected": true,
           "waiting": 1, "working": 2, "version": "demo",
-          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736},
+          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736, "disk": {"available": 40000000000, "total": 1000000000000}},
           "workspaces": [
             {"id": "w1", "label": "forecast", "labels": ["Widgets"], "branch": "main", "cwd": "/Users/demo/forecast", "session": "default",
              "worktree": {"key": "/Users/demo/forecast/.git", "label": "forecast", "is_linked_worktree": false},
@@ -109,7 +109,7 @@ public enum DemoData {
         {"id": "w5", "label": "website", "branch": "main", "cwd": "/Users/demo/website", "session": "default",
          "worktree": {"key": "/Users/demo/website/.git", "label": "website", "is_linked_worktree": false},
          "chats": [
-           {"pane": "c5", "tab": "t5", "title": "Landing page copy", "agent": "Codex", "status": "idle",
+           {"pane": "c5", "tab": "t5", "title": "Make the landing page copy shorter and…", "agent": "Codex", "status": "idle",
             "summary": {"connected": true, "status": {"state": "idle"}, "questions": 0,
                         "last_text": "Rewrote the hero and the three feature blurbs."}}
          ],
@@ -139,8 +139,10 @@ public enum DemoData {
       "status": {"state": "idle"}, "permissions": [],
       "usage": {"cost": null, "size": 200000, "used": 18000},
       "entries": [
-        {"id": 1, "kind": {"type": "user", "text": "Make the landing page copy shorter and friendlier."}},
-        {"id": 2, "kind": {"type": "agent", "text": "Rewrote the hero and the three feature blurbs:\n\n- **Hero:** \"Your forecast, at a glance.\"\n- Each blurb is now one sentence.\n- The call to action reads \"Get the app\"."}}
+        {"id": 1, "kind": {"type": "user", "text": "Audit the landing page copy for clarity."}},
+        {"id": 2, "kind": {"type": "agent", "text": "## Findings\n\nThe current landing page introduces the app clearly, but several sections repeat the same promise in different words and bury the primary action below the fold.\n\n### Hero section\n\n- The headline runs three lines on a compact phone and repeats the subhead.\n- The subhead lists four secondary features before naming what the app actually replaces.\n- The primary button says \"Learn more\" instead of telling the reader what happens next.\n\n### Feature blurbs\n\n- **Forecast accuracy:** Three sentences explaining data sources where one sentence on outcomes is clearer.\n- **Widget refresh:** Uses internal terms like \"timeline policy\" that readers do not need on the marketing page.\n- **Alerts:** Repeats the severe-weather note already called out in the hero.\n\n### Footer and social proof\n\n- Testimonials appear before the reader sees a screenshot of the daily view.\n- Two competing download links sit right next to each other with equal visual weight.\n- Simplifying each section to one clear claim will make the page scan cleanly on mobile."}},
+        {"id": 3, "kind": {"type": "user", "text": "Make the landing page copy shorter and friendlier."}},
+        {"id": 4, "kind": {"type": "agent", "text": "Rewrote the hero and the three feature blurbs:\n\n- **Hero:** \"Your forecast, at a glance.\"\n- Each blurb is now one sentence.\n- The call to action reads \"Get the app\".\n\n## Updated sections\n\n### Hero\n\n**Headline:** Your forecast, at a glance.\n\n**Subhead:** Check today's rain, wind, and hourly shifts in one clean view, right from your Home Screen.\n\n**Primary button:** Get the app.\n\n### Feature blurbs\n\n- **Built for quick checks:** Open the widget and see the next six hours without digging through menus.\n- **Quiet until it matters:** Get a heads-up before sudden rain or frost, and silence the rest.\n- **Always current:** Background updates keep every widget fresh without draining your battery.\n\n### What changed\n\n- Cut the total word count by 45% so every section fits comfortably on one phone screen.\n- Replaced technical phrasing with everyday language.\n- Removed the duplicate download link from the footer so the primary button stays unmistakable."}}
       ]}}
     """#
 

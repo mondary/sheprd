@@ -141,7 +141,12 @@ impl SheprdWindow {
         matches!(
             self.menu.page,
             Some(
-                Page::RevokeDevice | Page::RemoteHostAsk | Page::ShareSession | Page::BorrowMachine
+                Page::RevokeDevice
+                    | Page::RemoteHostAsk
+                    | Page::ShareSession
+                    | Page::ContinueShare
+                    | Page::BorrowMachine
+                    | Page::PurgeLibrary
             )
         )
     }
@@ -161,8 +166,10 @@ impl SheprdWindow {
     pub(crate) fn remote_page(&self, cx: &mut Context<Self>) -> Option<Div> {
         match self.menu.page {
             Some(Page::RevokeDevice) => Some(self.render_revoke(cx)),
+            Some(Page::PurgeLibrary) => Some(self.render_library_purge(cx)),
             Some(Page::RemoteHostAsk) => Some(self.render_host_ask(cx)),
             Some(Page::ShareSession) => Some(self.render_share_session(cx)),
+            Some(Page::ContinueShare) => Some(self.render_continue_share(cx)),
             // Another computer's virtual Mac, borrowed from here.
             Some(Page::BorrowMachine) => Some(self.render_borrow_machine(cx)),
             _ => None,

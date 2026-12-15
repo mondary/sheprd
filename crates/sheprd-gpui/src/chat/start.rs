@@ -18,7 +18,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use serde_json::json;
-use sheprd_chat_protocol::{Agent, Settings};
+use sheprd_chat_protocol::{Agent, PiProgram, Settings};
 use sheprd_client::Method;
 use std::{
     borrow::Cow,
@@ -44,6 +44,11 @@ pub(crate) fn takes_briefs(program: &Path) -> bool {
     sheprd_client::agent_choice::offers(program, super::brief::FILE_OPTION)
 }
 
+/// Whether `program` starts a finder, asked as [`takes_briefs`] is.
+pub(crate) fn takes_finds(program: &Path) -> bool {
+    sheprd_client::agent_choice::offers(program, sheprd_chat_protocol::find::FILE_OPTION)
+}
+
 /// How long a start may wait for the daemon to make its tab.
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -59,6 +64,8 @@ pub enum Error {
     BriefUnsupported,
     #[error("ACP chats are off in Settings")]
     Disabled,
+    #[error("this computer's sheprd-acp cannot look for a search; update Sheprd")]
+    FindUnsupported,
     #[error("the chat's command cannot be typed into a shell")]
     Line,
     #[error("Sheprd is not connected")]
@@ -155,13 +162,18 @@ pub(crate) fn command_line(
 /// environment, such as a new worktree's root pane: its path and the
 /// `[chat.env]` variables ride in the line. Read by `sh`, so not for
 /// Windows panes; `None` when a word holds a quote or control character.
+/// A `brief` the chat starts with is named before the agent.
 pub(crate) fn shell_line(
     agent: Agent,
     program: &Path,
     choice: AgentChoice,
     env: &BTreeMap<String, String>,
+    brief: Option<&super::brief::Brief>,
 ) -> Option<String> {
-    let words = shell_words(agent, program, choice, env)?;
+    let mut words = shell_words(agent, program, choice, env)?;
+    if let Some(brief) = brief {
+        brief.insert_into(&mut words);
+    }
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     sheprd_client::quoted_line(&words)
 }
@@ -190,15 +202,36 @@ pub(crate) fn shell_words(
 /// found there, `~/.herdr/bin` before the rest, else a message saying where
 /// to install it, which stays on screen.
 /// With `brief`, the program there reads the copy its tab's environment names.
-pub(crate) fn remote_command_line(agent: Agent, brief: Option<&super::brief::Brief>) -> String {
+/// `pi_program` rides along as an `env` assignment, the way a local line
+/// carries the app's chat environment, so the host starts the chosen
+/// pi-family program instead of the first it finds.
+pub(crate) fn remote_command_line(
+    agent: Agent,
+    brief: Option<&super::brief::Brief>,
+    pi_program: PiProgram,
+) -> String {
     let args = format!(
         "{}{agent}",
         brief.map_or_else(String::new, super::brief::Brief::remote_words)
     );
     format!(
-        " sh -c {}",
+        " env {}={} sh -c {}",
+        sheprd_chat_protocol::PI_PROGRAM_ENV,
+        pi_program.name(),
         sheprd_client::shell_quote(&super::remote_program_script(&args))
     )
+}
+
+/// `line`, a [`remote_command_line`] whose words read the brief's file from
+/// [`super::brief::FILE_ENV`], with that variable set to the host's copy:
+/// a line typed into a pane has no environment of its own to carry it.
+pub(super) fn with_brief_file(line: &str, brief: &super::brief::Brief) -> String {
+    let file = format!(
+        " env {}={} ",
+        super::brief::FILE_ENV,
+        sheprd_client::shell_quote(&brief.program_file())
+    );
+    line.replacen(" env ", &file, 1)
 }
 
 /// The `tab.create` a chat runs in, labelled after its agent, with the
@@ -257,7 +290,7 @@ impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
     /// accepts `--choose` and a brief before publishing it so no early start
     /// omits the one or gives the other to a program that refuses it.
-    pub(super) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
         if self.chats.program != Program::Unknown {
             return;
         }
@@ -267,16 +300,18 @@ impl SheprdWindow {
             let program = locate()?;
             let choice = AgentChoice::of(&program);
             let briefs = takes_briefs(&program);
-            Some((program, choice, briefs))
+            let finds = takes_finds(&program);
+            Some((program, choice, briefs, finds))
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Some((program, choice, briefs)) => {
+                    Some((program, choice, briefs, finds)) => {
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
                         this.chats.program_briefs = briefs;
+                        this.chats.program_finds = finds;
                         this.retry_deferred_local_chat_agents(cx);
                     }
                     None => {
@@ -318,7 +353,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn chat_route(&self) -> Option<super::Route> {
+    pub(crate) fn chat_route(&self) -> Option<super::Route> {
         self.endpoints
             .get(self.selected_endpoint)
             .and_then(|endpoint| {
@@ -341,27 +376,36 @@ impl SheprdWindow {
         if self.chat_agent_missing(agent) {
             return Err(Error::AgentMissing(agent));
         }
+        let brief = self.chats.brief.as_ref();
         match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent, None)),
+            super::Route::Ssh(_) | super::Route::Remote(_) => {
+                let line = remote_command_line(agent, brief, self.config.chat.pi_program);
+                Ok(match brief {
+                    Some(brief) => with_brief_file(&line, brief),
+                    None => line,
+                })
+            }
             super::Route::Local => shell_line(
                 agent,
-                self.chats.program.found()?,
+                &self.local_brief_program()?,
                 self.chats.program_choice,
-                &self.config.chat.env,
+                &self.app_chat_env(),
+                brief,
             )
             .ok_or(Error::Line),
         }
     }
 
-    /// The `[chat.env]` variables, with `carry`, the settings of the chat
-    /// a new one copies, when they fit their bound; else the new chat
-    /// starts with its agent's own.
+    /// The environment every chat this window starts carries: the
+    /// `[chat.env]` variables with the ones Sheprd sets itself, plus
+    /// `carry`, the settings of the chat a new one copies, when they fit
+    /// their bound; else the new chat starts with its agent's own.
     pub(crate) fn chat_env(&self, carry: Option<&Settings>) -> Cow<'_, BTreeMap<String, String>> {
         let brief = self.chats.brief.as_ref();
         if carry.is_none() && brief.is_none() {
-            return Cow::Borrowed(&self.config.chat.env);
+            return Cow::Owned(self.app_chat_env());
         }
-        let mut env = self.config.chat.env.clone();
+        let mut env = self.app_chat_env();
         if let Some(brief) = brief {
             if let Some(parent) = &brief.parent
                 && let Ok(value) = serde_json::to_string(parent)
@@ -389,12 +433,30 @@ impl SheprdWindow {
         Cow::Owned(env)
     }
 
+    /// The `[chat.env]` variables with the ones Sheprd sets itself for
+    /// every chat it starts: the pi-family program choice, which
+    /// `sheprd-acp` reads as `SHEPRD_PI_PROGRAM`. The window's own chat
+    /// launches and the orchestrator's dispatch both carry it.
+    pub(crate) fn app_chat_env(&self) -> BTreeMap<String, String> {
+        let mut env = self.config.chat.env.clone();
+        env.insert(
+            sheprd_chat_protocol::PI_PROGRAM_ENV.to_owned(),
+            self.config.chat.pi_program.name().to_owned(),
+        );
+        env
+    }
+
     /// The built-in agent of the chat in pane `key` and the settings it
     /// runs with, for a new chat like it; `None` when no chat this window
     /// shows runs there, or it runs a custom command.
     pub(crate) fn like_chat(&self, key: &str) -> Option<(Agent, Settings)> {
         let transcript = self.chats.pane(key)?.session.transcript();
-        let agent = transcript
+        let agent = Self::home_agent(transcript)?;
+        Some((agent, Settings::of(agent, transcript)))
+    }
+
+    pub(super) fn home_agent(transcript: &sheprd_chat_protocol::Transcript) -> Option<Agent> {
+        transcript
             .harnesses
             .as_ref()
             .and_then(|harnesses| harnesses.current)
@@ -403,18 +465,20 @@ impl SheprdWindow {
                     .iter()
                     .copied()
                     .find(|agent| agent.display_name() == transcript.agent)
-            })?;
-        Some((agent, Settings::of(agent, transcript)))
+            })
     }
 
     /// This computer's program, refused when a brief starts the chat and it
     /// predates briefs: it would refuse the brief's option and start nothing.
     pub(crate) fn local_brief_program(&self) -> Result<PathBuf, Error> {
         let program = self.chats.program.found()?.to_owned();
-        if self.chats.brief.is_some() && !self.chats.program_briefs {
-            return Err(Error::BriefUnsupported);
+        match &self.chats.brief {
+            Some(brief) if brief.find && !self.chats.program_finds => Err(Error::FindUnsupported),
+            Some(brief) if !brief.find && !self.chats.program_briefs => {
+                Err(Error::BriefUnsupported)
+            }
+            _ => Ok(program),
         }
-        Ok(program)
     }
 
     pub(crate) fn chat_starting(&self) -> bool {
@@ -521,17 +585,41 @@ impl SheprdWindow {
     /// [`Self::start_chat`], reporting a failure as a flash.
     /// Herdr-core chats open in a new tab, like Herdr 1 chats.
     pub(crate) fn start_chat_or_flash(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let started = match self.core_chat_group_tab(None, cx) {
+        if let Err(error) = self.start_chat_here(agent, cx) {
+            self.flash_chat_error(&error, cx);
+        }
+        cx.notify();
+    }
+
+    /// [`Self::start_chat_or_flash`] with `brief` as the chat's first
+    /// prompt. A brief no chat will read is deleted off the UI thread.
+    pub(crate) fn start_chat_with_brief(
+        &mut self,
+        agent: Agent,
+        brief: super::brief::Brief,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = brief.clone();
+        self.chats.brief = Some(brief);
+        let started = self.start_chat_here(agent, cx);
+        self.chats.brief = None;
+        if let Err(error) = started {
+            cx.background_executor()
+                .spawn(async move { kept.discard() })
+                .detach();
+            self.flash_chat_error(&error, cx);
+        }
+        cx.notify();
+    }
+
+    fn start_chat_here(&mut self, agent: Agent, cx: &mut Context<Self>) -> Result<(), Error> {
+        match self.core_chat_group_tab(None, cx) {
             Some(tab) => self.start_core_chat_in_tab(agent, tab, None, cx),
             None if self.kept_in_front().is_some() => {
                 self.start_kept_core_chat(agent, None, None, true, cx)
             }
             None => self.start_chat(agent, None, None),
-        };
-        if let Err(error) = started {
-            self.flash_chat_error(&error, cx);
         }
-        cx.notify();
     }
 
     /// Starts a chat from a tab strip's launcher, so its tab opens in that
@@ -636,7 +724,11 @@ impl SheprdWindow {
             }
         };
         let line = if starting.remote {
-            remote_command_line(starting.agent, starting.brief.as_ref())
+            remote_command_line(
+                starting.agent,
+                starting.brief.as_ref(),
+                self.config.chat.pi_program,
+            )
         } else {
             command_line(
                 starting.agent,

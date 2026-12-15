@@ -1,4 +1,5 @@
 import Observation
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -29,10 +30,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// What the list asks of the SwiftUI around it.
     struct Actions {
         var open: (Route) -> Void = { _ in }
+        var selectChat: ((PaneKey) -> Void)?
         var toggle: (String) -> Void = { _ in }
         var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var refresh: () -> Void = {}
+        /// Opens a web link, as the app opens others.
+        var openURL: (URL) -> Void = { _ in }
     }
 
     typealias DataSource = UITableViewDiffableDataSource<String, String>
@@ -44,6 +48,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private let strip = HomeIndexStrip()
     private var dataSource: DataSource?
     private let builder = HomeListBuilder()
+    var luau: LuauAgents? { builder.luau }
+    #if DEBUG
+    private(set) var firstPopulationMs: Double?
+    private(set) var layoutPrefetched = false
+    private(set) var firstPopulationUsedLuau = false
+    private(set) var engineSetupMs = 0.0
+    #endif
     private var feed: HomeListFeed?
     private(set) var state = HomeListState()
     private var unseparated = Set<String>()
@@ -231,7 +242,18 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// It reads the model on the next turn, never here: SwiftUI watches
     /// what its update reads, and would otherwise update the list, and
     /// push its traits through every cell, on each of the model's changes.
-    func show(_ feed: HomeListFeed, titleLines: Int, detailLines: Int) {
+    func show(_ feed: HomeListFeed, titleLines: Int, detailLines: Int, engine: ScreenEngine = .swift) {
+        if engine == .luau, luau == nil {
+            #if DEBUG
+            let start = CACurrentMediaTime()
+            layoutPrefetched = model.agentsLayout?.ready == true
+            #endif
+            builder.luau = LuauAgents(preparation: model.prepareAgentsLayout())
+            #if DEBUG
+            engineSetupMs = (CACurrentMediaTime() - start) * 1000
+            #endif
+        }
+        if engine == .swift, luau != nil { builder.luau = nil }
         self.feed = feed
         if lines != (titleLines, detailLines) {
             lines = (titleLines, detailLines)
@@ -251,6 +273,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         queued = false
         stale = false
         guard let feed, isViewLoaded else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
         let model = model
         let builder = builder
         var unread: [PaneKey] = []
@@ -266,12 +291,20 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             }
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
-                unpaired: machines.filter { $0.status == .revoked }.map(\.computer), now: .now,
+                showsComputer: model.shownComputers.count > 1,
+                unpaired: machines.filter { $0.status == .revoked }.map(\.computer),
+                announcement: model.announcements.shown, now: .now,
                 pullRequest: GitHubDirect.shared.badge(for:)
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.modelChanged() }
         }
+        #if DEBUG
+        if firstPopulationMs == nil, !next.contents.isEmpty {
+            firstPopulationUsedLuau = luau?.preparation.ready == true
+            firstPopulationMs = engineSetupMs + (CACurrentMediaTime() - start) * 1000
+        }
+        #endif
         apply(next)
         feed.summary?.update(
             unread: unread, sectionKeys: next.sections.map(\.key), listsNothing: listsNothing, hasMachines: hasMachines
@@ -324,6 +357,12 @@ final class HomeListController: UIViewController, UITableViewDelegate {
                 }
             }
         }
+        // A corrected announcement keeps its id, so the snapshot alone would
+        // leave its card showing the old text, level, or link.
+        if let old = state.announcement, let new = next.announcement, old.id == new.id, old != new {
+            reload.append(HomeListState.announcementID(new))
+            heights = true
+        }
         return (reconfigure, reload, heights)
     }
 
@@ -368,6 +407,10 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     private func snapshot() -> NSDiffableDataSourceSnapshot<String, String> {
         var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+        if let announcement = state.announcement {
+            snapshot.appendSections([HomeListState.announcementSection])
+            snapshot.appendItems([HomeListState.announcementID(announcement)], toSection: HomeListState.announcementSection)
+        }
         if !state.unpaired.isEmpty {
             snapshot.appendSections([HomeListState.unpairedSection])
             snapshot.appendItems(state.unpaired.map(HomeListState.unpairedID), toSection: HomeListState.unpairedSection)
@@ -450,7 +493,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private static let cardID = "HomeCard"
 
     var style: HomeRowStyle {
-        if let currentStyle { return currentStyle }
+        if let currentStyle, currentStyle.serves(table.traitCollection, titleLines: lines.title, detailLines: lines.detail) {
+            return currentStyle
+        }
         let style = HomeRowStyle(traits: table.traitCollection, titleLines: lines.title, detailLines: lines.detail)
         currentStyle = style
         return style
@@ -466,6 +511,14 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     private func cell(_ table: UITableView, _ indexPath: IndexPath, _ id: String) -> UITableViewCell {
+        if let message = state.announcement, HomeListState.announcementID(message) == id {
+            return card(table, indexPath) {
+                AnnouncementBanner(
+                    message: message, open: { [weak self] in self?.actions.openURL($0) },
+                    close: { [weak self] in self?.closeAnnouncement() }
+                )
+            }
+        }
         if let computer = state.unpaired.first(where: { HomeListState.unpairedID($0) == id }) {
             return card(table, indexPath) {
                 UnpairedCard(computer: computer, forget: { [weak self] in self?.actions.forget($0) })
@@ -479,6 +532,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let cell = table.dequeueReusableCell(withIdentifier: HomeCardCell.reuseID, for: indexPath)
             guard let card = cell as? HomeCardCell else { return cell }
             card.show(item, asked: asked, layout: layout, state: answering[id] ?? HomeCardState(), style: style)
+            card.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
             card.open = { [weak self] in self?.actions.open(.chat(item.key, title: item.chat.title)) }
             card.answer = { [weak self] in self?.answer($0, to: asked, in: item, id: id) }
             card.reportsGeometry = { [weak self] in self?.reported($0) }
@@ -487,12 +541,33 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
         guard let row = cell as? HomeRowCell else { return cell }
         row.reportsGeometry = { [weak self] in self?.reported($0) }
+        row.act = { [weak self] in self?.act($0, on: content) }
+        row.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
         row.show(content, style: style, last: unseparated.contains(id), now: .now)
         return row
     }
 
-    /// A SwiftUI card as a row, for a computer that unpaired this phone:
-    /// rare, so it keeps its SwiftUI buttons and glass.
+    /// Closes the announcement and takes its row away at once, with the
+    /// banners' spring, or without moving under Reduce Motion.
+    private func closeAnnouncement() {
+        model.announcements.close()
+        guard !UIAccessibility.isReduceMotionEnabled else { return refresh() }
+        UIView.animate(springDuration: Tokens.Motion.arrive) { refresh() }
+    }
+
+    /// Does what a row's button offers: opens the chat to sign in, or starts
+    /// its agent again.
+    private func act(_ action: ChatStatusLine.Action, on content: HomeRowContent) {
+        guard let route = content.route else { return }
+        if action == .signIn {
+            actions.open(route)
+        } else if case let .chat(key, _) = route {
+            Task { await model.restart(key, row: content.id, in: table) }
+        }
+    }
+
+    /// A SwiftUI card as a row, for a computer that unpaired this phone, or
+    /// the announcement: rare, so it keeps its SwiftUI buttons and glass.
     private func card(_ table: UITableView, _ indexPath: IndexPath, @ViewBuilder _ view: () -> some View) -> UITableViewCell {
         let cell = table.dequeueReusableCell(withIdentifier: Self.cardID, for: indexPath)
         let model = model
@@ -735,13 +810,13 @@ final class HomeHeaderView: UITableViewHeaderFooterView {
         text.append(NSAttributedString(string: section.title, attributes: [.font: font, .foregroundColor: color]))
         let count = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         text.append(NSAttributedString(
-            string: "  \(section.count.formatted())",
+            string: "  \(section.countLabel)",
             attributes: [.font: count, .foregroundColor: UIColor.tertiaryLabel]
         ))
         configuration.attributedText = text
-        configuration.textProperties.numberOfLines = 1
+        configuration.textProperties.numberOfLines = section.recentCounts == nil ? 1 : 0
         contentConfiguration = configuration
-        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.count)")
+        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.countLabel)")
     }
 
     /// A status as a filled round icon, idle included.

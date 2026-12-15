@@ -57,10 +57,32 @@ enum HomeRow: Identifiable, Equatable {
     }
 }
 
+extension AgentSort.Section where Item == HomeRow {
+    /// Count hosts after filtering and separating Favorites, even when folded.
+    var recentCounts: String? {
+        guard id == AgentSort.recent.rawValue else { return nil }
+        let hosts = Set(items.lazy.map { row -> String in
+            switch row {
+            case let .chat(item): item.computer.device
+            case let .agent(item): item.computer.device
+            }
+        })
+        guard hosts.count > 1 else { return nil }
+        return String(localized: "\(items.count.formatted()) on \(hosts.count.formatted()) hosts")
+    }
+}
+
 /// Chooses how the agent lists are ordered, as the desktop's agent panel
 /// does.
 struct AgentSortMenu: View {
     @Binding var sort: AgentSort
+    /// Folding every section, when the list has several.
+    var folding: Folding?
+
+    struct Folding {
+        var folded: Bool
+        var toggle: () -> Void
+    }
 
     var body: some View {
         Menu {
@@ -71,6 +93,15 @@ struct AgentSortMenu: View {
                     case .recent: Label("Recent", systemImage: "clock").tag(sort)
                     case .workspace: Label("Workspace", systemImage: "square.stack.3d.up").tag(sort)
                     }
+                }
+            }
+            if let folding {
+                Section {
+                    Button(
+                        folding.folded ? "Expand All" : "Collapse All",
+                        systemImage: folding.folded ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                        action: folding.toggle
+                    )
                 }
             }
         } label: {

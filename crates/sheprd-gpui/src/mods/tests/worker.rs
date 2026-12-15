@@ -40,8 +40,11 @@ fn a_worker_draws_reacts_to_state_and_messages() {
 
     worker.offer(agents(2));
     assert_eq!(text(&next_tree(&worker, &mut seen)), "n=0/2");
+    assert_eq!(seen.last().unwrap().heard, 0);
     worker.send(Data::from("add")).unwrap();
     assert_eq!(text(&next_tree(&worker, &mut seen)), "n=1/2");
+    // Tells the window this tree answers the message it sent.
+    assert_eq!(seen.last().unwrap().heard, worker.sent());
 }
 
 #[test]
@@ -61,7 +64,7 @@ fn a_click_may_run_a_command_but_a_timer_may_not() {
         report
             .log
             .into_iter()
-            .find(|line| line.text.starts_with("herdr.run ignored"))
+            .find(|line| line.text.starts_with("sheprd.run ignored"))
     });
     assert!(refused.text.contains("click"));
 }
@@ -77,7 +80,7 @@ fn saving_reloads_and_a_broken_save_keeps_the_last_tree() {
     fs::write(dir.join("main.luau"), counter("two  ")).unwrap();
     assert_eq!(text(&next_tree(&worker, &mut seen)), "two  0/0");
 
-    fs::write(dir.join("main.luau"), "return herdr.mod {").unwrap();
+    fs::write(dir.join("main.luau"), "return sheprd.mod {").unwrap();
     let error = eventually(|| worker.take().load_error.flatten());
     assert!(matches!(error, sheprd_mods::Error::Lua(_)), "{error:?}");
     // The old mod still answers, and its good tree does not clear the
@@ -158,8 +161,8 @@ fn reload_reads_the_files_again_at_once() {
 #[test]
 fn a_stuck_mod_never_blocks_the_window() {
     let root = tempfile::tempdir().unwrap();
-    let main = "local ui = require(\"@herdr/ui\")\n\
-        return herdr.mod { update = function() while true do end end,\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+        return sheprd.mod { update = function() while true do end end,\n\
           view = function() return ui.spacer() end }";
     let worker = Handle::spawn(write_mod(root.path(), "stuck", main)).unwrap();
     let mut seen = Vec::new();
@@ -175,7 +178,7 @@ fn a_stuck_mod_never_blocks_the_window() {
 #[test]
 fn messages_are_bounded() {
     let root = tempfile::tempdir().unwrap();
-    let main = "local ui = require(\"@herdr/ui\")\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
         while true do end";
     let worker = Handle::spawn(write_mod(root.path(), "slow", main)).unwrap();
     let results = (0..100).map(|_| worker.send(Data::Nil)).collect::<Vec<_>>();
@@ -189,8 +192,8 @@ fn messages_are_bounded() {
 #[test]
 fn a_first_view_that_fails_draws_once_state_arrives() {
     let root = tempfile::tempdir().unwrap();
-    let main = "local ui = require(\"@herdr/ui\")\n\
-        return herdr.mod({ watch = { \"agents\" }, view = function(_, app)\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+        return sheprd.mod({ watch = { \"agents\" }, view = function(_, app)\n\
           assert(#app.agents.all > 0, \"no agents yet\")\n\
           return ui.text(\"agents: \" .. #app.agents.all) end })";
     let worker = Handle::spawn(write_mod(root.path(), "late", main)).unwrap();
@@ -204,7 +207,7 @@ fn a_first_view_that_fails_draws_once_state_arrives() {
 #[test]
 fn a_view_that_draws_nothing_reports_an_empty_tree() {
     let root = tempfile::tempdir().unwrap();
-    let main = "return herdr.mod({ view = function() return nil end })";
+    let main = "return sheprd.mod({ view = function() return nil end })";
     let worker = Handle::spawn(write_mod(root.path(), "quiet", main)).unwrap();
     let tree = eventually(|| worker.take().tree);
     assert_eq!(tree, None, "drew nothing, not a tree");

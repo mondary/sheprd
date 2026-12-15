@@ -32,6 +32,7 @@ mod pull;
 mod remote;
 mod repo;
 mod rows;
+mod scope;
 mod stack;
 mod status;
 mod tasks;
@@ -107,9 +108,12 @@ pub(crate) enum Event {
     /// Sign in to the provider the view needs to list a repository: the
     /// account menu's GitHub or GitLab page.
     SignIn(Provider),
+    /// Open Settings at the Text Shortcuts page.
+    OpenTextShortcuts,
     /// Start `request` on the host `endpoint`, which the window sets it up
     /// for, then hands back through [`OrchestratorView::dispatch_elsewhere`].
     Dispatch {
+        repo_key: String,
         request: Box<super::DispatchRequest>,
         endpoint: String,
     },
@@ -222,6 +226,9 @@ pub(crate) struct OrchestratorView {
     filters: Filters,
     /// The Pull requests tab's Mine and Review requested toggles.
     yours: rows::Yours,
+    /// The Issues tab's scope tab once picked, and what each holds.
+    scope: Option<scope::Scope>,
+    scope_counts: scope::ScopeCounts,
     /// Whether the Issues filters' column is unfolded.
     filters_open: bool,
     /// The sync problems seen, dismissed, and what synced before them.
@@ -267,6 +274,7 @@ pub(crate) struct OrchestratorView {
     message: Entity<SearchInput>,
     /// The open pull request's conversation, comment, and merge.
     pr: crate::pr_actions::Actions,
+    merge_revision: u64,
     comment: Entity<SearchInput>,
     /// Conversation rows, the list drawing them, and the threads unfolded.
     conversation: conversation::Rows,
@@ -305,6 +313,7 @@ impl OrchestratorView {
             this.refresh_rows();
             cx.notify();
         });
+        let shortcuts = cx.observe_global::<crate::text_shortcuts::Store>(|_, cx| cx.notify());
         let message = cx.new(|cx| {
             let mut input = SearchInput::new(cx);
             input.set_placeholder_with(|| fl!("orchestrator-message-placeholder"), cx);
@@ -336,6 +345,8 @@ impl OrchestratorView {
             browse_rows: browse::MAX_ROWS,
             filters: Filters::default(),
             yours: rows::Yours::default(),
+            scope: None,
+            scope_counts: scope::ScopeCounts::default(),
             filters_open: false,
             problem_state: problems::ProblemState::default(),
             label: None,
@@ -360,6 +371,7 @@ impl OrchestratorView {
             notice: None,
             message,
             pr: crate::pr_actions::Actions::default(),
+            merge_revision: 0,
             comment,
             conversation: conversation::Rows::default(),
             avatars: conversation::Avatars::default(),
@@ -372,7 +384,7 @@ impl OrchestratorView {
             core_removals: Vec::new(),
             pending_core_open: None,
             adoption_pending: false,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, shortcuts],
         }
     }
 
@@ -429,37 +441,37 @@ impl OrchestratorView {
         let mut changed = false;
         let mut read = false;
         for repo in &mut self.repos {
-            let Some(service) = &repo.service else {
-                continue;
+            let (notices, snapshot) = {
+                let Some(service) = &repo.service else {
+                    continue;
+                };
+                (service.notices(), service.poll())
             };
-            if let Some(notice) = service.notices().pop() {
+            if let Some(notice) = repo.take_notices(notices) {
                 self.notice = Some(notice);
                 changed = true;
             }
-            if let Some(snapshot) = service.poll() {
+            if let Some(snapshot) = snapshot {
                 repo.recorded_runs = snapshot.runs.clone();
                 repo.snapshot = snapshot;
                 read = true;
             }
         }
+        changed |= self.poll_pr_actions(cx);
+        let merged = self.apply_confirmed_merges(read, cx);
         if read {
             self.discard_non_projects();
             self.note_healthy();
             self.sync_remotes();
             self.reconcile_agents();
+            self.close_removed_core_runs(cx);
+        }
+        if read || merged {
             self.refresh_rows();
             self.follow_pull_request();
-            self.close_removed_core_runs(cx);
             changed = true;
         }
-        if self.pr.poll() {
-            // A comment or merge landed: read the pull request and list again.
-            if self.pr.take_settled() {
-                self.refresh();
-            }
-            self.fetch_avatars(cx);
-            changed = true;
-        }
+
         if changed {
             cx.notify();
         }
@@ -559,17 +571,63 @@ impl OrchestratorView {
         })
     }
 
+    /// Whether any repository currently has a dispatch waiting on its result.
+    pub(super) fn dispatching(&self) -> bool {
+        self.repos.iter().any(|repo| repo.pending_dispatches > 0)
+    }
+
     /// Shows `error` in the banner, for a request the host could not carry out.
     pub(crate) fn report(&mut self, error: super::Error, cx: &mut Context<Self>) {
         self.notice = Some(Notice {
             outcome: Err(Arc::new(error)),
+            dispatch: false,
+        });
+        cx.notify();
+    }
+
+    /// Settles a pending remote dispatch that the host could not set up,
+    /// showing `error` in the banner.
+    pub(crate) fn report_dispatch_error(
+        &mut self,
+        repo_key: &str,
+        error: super::Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(repo) = self.repos.iter_mut().find(|repo| repo.key == repo_key) {
+            repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
+        }
+        self.notice = Some(Notice {
+            outcome: Err(Arc::new(error)),
+            dispatch: true,
         });
         cx.notify();
     }
 
     /// Starts a dispatch the window set up for another host.
-    pub(crate) fn dispatch_elsewhere(&mut self, request: super::DispatchRequest) {
-        self.act(super::Action::Dispatch(Box::new(request)));
+    pub(crate) fn dispatch_elsewhere(
+        &mut self,
+        repo_key: &str,
+        request: super::DispatchRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let branch = request.branch.clone();
+        let Some(repo) = self.repos.iter_mut().find(|repo| repo.key == repo_key) else {
+            return;
+        };
+        let taken = repo
+            .service
+            .as_ref()
+            .is_some_and(|service| service.act(super::Action::Dispatch(Box::new(request))));
+        if taken {
+            repo.record_attempted_branch(branch);
+        } else {
+            repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
+            self.notice = Some(Notice {
+                outcome: Err(Arc::new(super::Error::Busy)),
+                dispatch: true,
+            });
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
@@ -871,6 +929,7 @@ impl OrchestratorView {
             None => {
                 self.notice = Some(Notice {
                     outcome: Err(Arc::new(super::Error::NothingToOpen)),
+                    dispatch: false,
                 });
                 cx.notify();
             }

@@ -4,7 +4,7 @@ Local, SSH, and WSL client for Herdr's stable generation 1 endpoint. Local
 connections and SSH endpoints work on Unix and on Windows, and WSL
 distributions are Windows-only. This crate
 does not link Herdr, GPUI, ratatui, crossterm, Tokio, or a PTY implementation.
-The workspace centralizes the pinned GPUI dependency (`gpui-pre` 0.3.10) for the GUI member.
+The workspace centralizes the pinned GPUI dependency (0.3.0) for the GUI member.
 
 ```rust,no_run
 use sheprd_client::{connect, ClientEvent, ConnectOptions, ConnectTarget};
@@ -192,9 +192,11 @@ the user's own programs (the `sheprd-acp` chat and the app attached to it): on
 Unix a socket of mode 0600 in a directory of mode 0700, on Windows a named pipe
 created as the first instance with a DACL admitting only the user and refusing
 remote clients. A client checks the pipe's owner is the caller before sending
-anything; `user_sid` and `owner_sid` are those checks, also used by the app's
-control pipe. A connection splits into a reader, a writer, and a closer that
-ends the reader from any thread. Windows reads peek before reading, like the
+anything (`Stream::connect_owned` also accepts the token's default owner, which
+is `Administrators` for a full administrator token, as when UAC is off);
+`user_sid` and `owner_sid` are those checks, also used by the app's control
+pipe. A connection splits into a reader, a writer, and a closer that ends the
+reader from any thread. Windows reads peek before reading, like the
 control pipe, so a read honours its timeout and a closer can end it; the SID
 lookups are the module's only `unsafe`.
 

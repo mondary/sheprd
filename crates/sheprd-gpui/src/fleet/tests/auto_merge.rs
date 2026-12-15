@@ -3,7 +3,7 @@
 //! without an agent are shared as plain hosts; removed hosts, unchecked
 //! targets, and non-members are never auto-merged.
 
-use super::*;
+use crate::fleet::tests::*;
 use crate::fleet::{
     flows::{InviteCheck, bundle_removed_host, should_auto_invite},
     plain::{PlainCheck, bulk_share_removed, should_auto_share},
@@ -257,6 +257,14 @@ fn auto_share_plain_checks_removed_relays_membership_and_relay_targets() {
         PlainCheck::Skip
     );
 
+    // A failed probe of a CA-identified computer must not create an agent.
+    let mut admitted = member_view(&["https://relay.example"]);
+    admitted.hosts[0].ssh_host_keys = known.clone();
+    assert_eq!(
+        should_auto_share(&admitted, "deploy@build-01", &known, &[]),
+        PlainCheck::Skip
+    );
+
     // Non-member never auto-shares.
     let mut non_member = member_view(&["https://relay.example"]);
     non_member.members.clear();
@@ -422,7 +430,7 @@ fn releasing_a_pairing_hold_retries_only_approved_running_syncs(cx: &mut gpui::T
             assert_eq!(link.standing, Standing::Unknown);
             assert!(!link.running);
             assert!(!link.retry_merge);
-            assert!(link.due(&[], Instant::now()));
+            assert!(link.due("m", &[], Instant::now()).is_some());
         });
         // A running sync that settles to Member clears the retry without restarting.
         Fleet::set_link(cx, "in-flight-member", |link| {
@@ -479,7 +487,7 @@ fn gaining_relays_retries_approved_running_syncs_that_settle_as_plain() {
     assert!(approved.retry_merge);
     approved.settle(Standing::NoDaemon, Vec::new(), Vec::new(), None);
     assert_eq!(approved.standing, Standing::Unknown);
-    assert!(approved.due(&[], Instant::now()));
+    assert!(approved.due("m", &[], Instant::now()).is_some());
 
     let unapproved = fleet.links.get_mut("unapproved-plain").unwrap();
     assert!(!unapproved.retry_merge);

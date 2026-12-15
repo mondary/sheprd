@@ -86,6 +86,14 @@ fn native_memory() {
     assert!(log.contains("MEMORY native PASS"), "{log}");
 }
 
+#[test]
+#[ignore = "requires active native desktop; the welcome tour over the sidebar fixture, no daemon"]
+fn native_tour() {
+    let (status, log) = run_fixture(&Fixture::Tour).expect("native tour timed out");
+    assert!(status.success(), "native tour failed: {status}");
+    assert!(log.contains("TOUR native PASS"), "{log}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires active Linux desktop; GUI-only menu fixtures, no daemon"]
@@ -190,6 +198,7 @@ enum Fixture {
     GitHubQuota,
     Traces,
     Memory,
+    Tour,
     Sidebar,
     #[cfg(target_os = "linux")]
     ApplicationMenus,
@@ -245,7 +254,12 @@ fn native_fixture(fixture: Fixture) {
             log.contains("native paint probe \"sidebar-child\""),
             "{log}"
         );
-        assert!(log.contains("child label width: actual"), "{log}");
+        // A narrower sidebar also narrows the child's indent, so the label's
+        // left edge can be the first measure off.
+        assert!(
+            log.contains("child label width: actual") || log.contains("child label left: actual"),
+            "{log}"
+        );
         assert!(log.contains("expected"), "{log}");
         assert!(!log.contains("panicked at"), "{log}");
         assert!(!log.contains("SIDEBAR native PASS:"), "{log}");
@@ -288,6 +302,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
     if let Some(path) = std::env::var_os("HERDR_TEST_MEMORY_CAPTURE") {
         command.env("HERDR_TEST_MEMORY_CAPTURE", path);
     }
+    if let Some(path) = std::env::var_os("HERDR_TEST_TOUR_CAPTURE") {
+        command.env("HERDR_TEST_TOUR_CAPTURE", path);
+    }
     match fixture {
         #[cfg(target_os = "macos")]
         Fixture::WindowClose => {
@@ -304,6 +321,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
         }
         Fixture::Memory => {
             command.env("HERDR_TEST_MEMORY_ONLY", "1");
+        }
+        Fixture::Tour => {
+            command.env("HERDR_TEST_TOUR_ONLY", "1");
         }
         Fixture::Sidebar => {}
         #[cfg(target_os = "linux")]

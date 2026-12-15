@@ -129,6 +129,35 @@ can see it, and those sites keep their copy after the share ends.
 - If the relay cannot hold the card, the link has none; `ShareSummary.card` says
   what the link shows, and the dialog tells the owner.
 
+### Static session snapshots
+
+An owner who wants a shared link to stay readable after their computer sleeps or
+shuts down may choose **Snapshot** mode in the share dialog.
+
+- The host builds a read-only `StaticSnapshot` (`sheprd_chat_protocol::sharing::snapshot`)
+  through the same strict allowlist projection (`User`, `Agent`, and opt-in `Tool`
+  text only; no thoughts, paths, diffs, images, terminal handles, or internal
+  metadata), bounded to 1,024 entries and 1 MiB.
+- The host seals the snapshot JSON with `sheprd_tunnel::sealed` using a fresh
+  random 32-byte secret, derives the 16-byte snapshot id from that secret, and
+  uploads the ciphertext (plus an optional PNG preview card) to the selected
+  relay over QUIC (`0x03` `PublishStatic`) along with the SHA-256 hash of an
+  independent 32-byte `delete_token`.
+- The link uses the `#s.` fragment prefix (`https://HOST/share/[CARD_ID]#s.SECRET`).
+  The browser viewer strips the fragment immediately, derives the snapshot id in
+  WASM, fetches `GET /v1/snapshot/{id}` from its own origin, decrypts and
+  validates the snapshot against the landing origin and expiry, and clears the
+  DOM when the snapshot expires.
+- The relay enforces `--max-static-share-duration` (default `1h` on public
+  relays without a listen token, `24h` on private relays with a listen token,
+  `off` to disable, ceiling `7d`), per-IP/block quotas, and a bounded in-memory
+  store (`--max-static-share-bytes`, default 64 MiB), sweeping expired entries
+  every 60 seconds and keeping nothing on disk.
+- The host persists only non-secret metadata and `delete_token` in a `0600`
+  `static-shares.json` file (never the link secret or transcript) so the owner
+  can delete a snapshot early via QUIC (`0x04` `DeleteStatic`) even across
+  daemon restarts.
+
 `sharing::link::decode` takes a relay from the recipient's trusted configuration
 and checks the landing URL and embedded relay against it before returning
 credentials. Parsing performs no network access. An anonymous link is a bearer
@@ -228,13 +257,13 @@ and representative relay load testing remain release gates.
 
 ## Browser transport and deployment
 
-The worker starts after Join. It compares the canonical HTTPS invitation base
+The worker starts as the page opens the link. It compares the canonical HTTPS invitation base
 (including prefix and port) to the origin and path serving the landing page.
 Each WSS dial uses the relay's existing `Hello` and `socket::dial_signed`,
 then carries u16-prefixed Noise messages over the WebSocket byte stream.
 Inside the tunnel, the application uses the u32 framing above. A cursor is
 scoped to one admitted viewer. Reconnection creates fresh keys and reads a
-new filtered snapshot. At most three connection attempts run per Join.
+new filtered snapshot. At most three connection attempts run per opening of the link.
 The browser removes visible transcript content when the live connection ends.
 
 The worker understands projected exited/failed status and local link expiry.
@@ -243,9 +272,11 @@ and an unrecognized dial key. After a previously live session loses access,
 the UI names both revocation and host disconnection as possible reasons.
 A guest trusts the relay origin to deliver the viewer code. No transcript or
 credential is written to browser storage. The renderer creates text and
-formatting nodes only, including for links, raw HTML and image syntax.
+formatting nodes only, including for links, raw HTML and image syntax. The
+same holds for the rich elements of an agent's reply: an action button copies
+its link instead of following it.
 
-The relay binary embeds all six static assets. After changing the Rust guest,
+The relay binary embeds all seven static assets. After changing the Rust guest,
 use the repository toolchain with the `wasm32-unknown-unknown` target and
 the wasm-bindgen CLI version in Cargo.lock, then regenerate the two checked-in
 generated assets with `scripts/build-share-viewer.sh`. The normal binary and

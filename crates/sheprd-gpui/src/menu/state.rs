@@ -60,7 +60,9 @@ pub(crate) struct MenuState {
     /// Written by the menu's layout, read when presenting Windows/Linux pages.
     #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
     pub(crate) cover: std::rc::Rc<std::cell::Cell<Cover>>,
-    pub(super) device_setup: Option<super::devices::Setup>,
+    /// Add Device, drawn in its own window. Other menus leave it alone, so
+    /// the main window stays usable while a device is being added.
+    pub(super) add: super::devices::AddDevice,
     /// The provider whose Settings tab Add Device last asked for. Unit tests
     /// record it rather than open a Settings window, which reads the disk.
     #[cfg(all(test, feature = "cloud"))]
@@ -68,9 +70,6 @@ pub(crate) struct MenuState {
     /// Whether Add provider asked for Settings > Cloud devices itself.
     #[cfg(all(test, feature = "cloud"))]
     pub(super) cloud_settings_opened: bool,
-    pub(super) wsl_setup: Option<super::devices::WslSetup>,
-    /// Add Device's Nearby Sheprd, scanning while it lives.
-    pub(super) nearby_setup: Option<super::devices::NearbySetup>,
     /// The saved distribution the removal confirmation names.
     pub(super) wsl_remove: Option<String>,
     pub(super) session_edit: Option<super::sessions::Edit>,
@@ -112,14 +111,16 @@ pub(crate) struct MenuState {
     #[cfg(feature = "cloud")]
     pub(super) cloud_destroy:
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
-    #[cfg(feature = "coder")]
-    pub(super) coder: Option<super::devices::coder::Wizard>,
+    /// The question about purging old library copies.
+    pub(crate) library_purge: Option<crate::library::Purge>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
     pub(crate) remote_host_ask: Option<crate::remote::links::ask::HostAsk>,
     /// The open read-only session sharing dialog.
     pub(crate) remote_share: Option<crate::remote::ShareDialog>,
+    /// The open sheet continuing a shared session.
+    pub(crate) continue_share: Option<crate::remote::continue_share::ContinueShare>,
     /// Whether to borrow another computer's virtual Mac. Dropping it
     /// unanswered declines.
     pub(crate) machine_borrow: Option<crate::machine::borrow::Ask>,
@@ -184,8 +185,11 @@ pub(crate) struct MenuState {
     pub(crate) core: Option<crate::core_terminals::menu::CoreMenu>,
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
+    pub(crate) history: Option<crate::window::history::HistoryMenu>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
+    /// The standalone window owns this draft. Resetting a popup leaves it alone.
+    pub(super) draft: Option<Box<crate::menu::worktree_draft::Draft>>,
     /// The new worktree dialog's tabs and the GitHub listing behind them.
     pub(crate) worktree: Option<super::WorktreeSource>,
     /// The host a new worktree or workspace goes to, when another one could.
@@ -215,6 +219,8 @@ pub(crate) struct MenuState {
     pub(super) github_token: Option<Entity<crate::search_input::SearchInput>>,
     /// The form of the GitHub Enterprise Server account being added.
     pub(super) github_server: Option<github::EnterpriseForm>,
+    /// A saved SSH device's GitHub CLI being signed in from here.
+    pub(super) github_host_login: Option<github::HostLogin>,
     /// Logins this window already toasted as waiting on GitHub App approval.
     pub(super) github_toasted: std::collections::HashSet<String>,
     /// The GitLab page's instances, fields, and work under way.
@@ -242,7 +248,7 @@ pub(super) struct Deletion {
     /// Whether the checkout has an archive script to run first.
     pub(super) archive: crate::worktree_scripts::ArchiveCheck,
     /// The merged pull request that opened this dialog without being asked.
-    pub(super) merged: Option<u64>,
+    pub(super) merged: Option<crate::merged_cleanup::Suggestion>,
 }
 
 impl Deletion {
@@ -299,6 +305,35 @@ impl Removal {
             && self.endpoint == endpoint
             && self.boot_id == boot_id
             && self.workspace == workspace
+    }
+}
+
+/// A kept linked checkout's removal, retained after the delete dialog closes.
+/// It drives sidebar progress, prevents duplicate submissions if the dialog
+/// reopens, and remembers a dirty refusal so reopening offers force removal.
+pub(crate) struct KeptRemoval {
+    pub(super) scope: crate::browser::Scope,
+    pub(super) workspace: String,
+    /// The request id while Git runs, or `None` once a dirty refusal is kept
+    /// for a force confirmation.
+    pub(super) pending: Option<String>,
+    /// Set once Git refused the checkout as dirty.
+    pub(super) force: bool,
+    /// When the removal started, for the dialog's elapsed time if reopened.
+    pub(super) started: std::time::Instant,
+}
+
+impl KeptRemoval {
+    pub(crate) fn matches(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.scope == *scope && self.workspace == workspace
+    }
+
+    pub(crate) fn pending_for(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.pending.is_some() && self.matches(scope, workspace)
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        self.started.elapsed()
     }
 }
 
@@ -402,13 +437,11 @@ impl MenuState {
             appear: Default::default(),
             #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
             cover: Default::default(),
-            device_setup: None,
+            add: super::devices::AddDevice::new(cx),
             #[cfg(all(test, feature = "cloud"))]
             settings_opened: None,
             #[cfg(all(test, feature = "cloud"))]
             cloud_settings_opened: false,
-            wsl_setup: None,
-            nearby_setup: None,
             wsl_remove: None,
             session_edit: None,
             hosted_picker: false,
@@ -427,11 +460,11 @@ impl MenuState {
             cloud_create: None,
             #[cfg(feature = "cloud")]
             cloud_destroy: None,
-            #[cfg(feature = "coder")]
-            coder: None,
+            library_purge: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
+            continue_share: None,
             machine_borrow: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             machine_settings_request: None,
@@ -488,6 +521,7 @@ impl MenuState {
             github_adding: None,
             github_token: None,
             github_server: None,
+            github_host_login: None,
             github_toasted: Default::default(),
             gitlab: Default::default(),
             azure: Default::default(),
@@ -500,8 +534,10 @@ impl MenuState {
             tab: None,
             core: None,
             group: None,
+            history: None,
             host: None,
             pane: None,
+            draft: None,
             worktree: None,
             dispatch: None,
             landing: None,
@@ -517,9 +553,6 @@ impl MenuState {
         self.application = None;
         #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         self.cover.set(Cover::Unknown);
-        self.device_setup = None;
-        self.wsl_setup = None;
-        self.nearby_setup = None;
         self.wsl_remove = None;
         self.session_edit = None;
         self.hosted_picker = false;
@@ -535,13 +568,11 @@ impl MenuState {
             self.cloud_create = None;
             self.cloud_destroy = None;
         }
-        #[cfg(feature = "coder")]
-        {
-            self.coder = None;
-        }
+        self.library_purge = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;
+        self.continue_share = None;
         // Closing the borrow dialog declines it. Other menus leave the pending notice alone.
         if self.page == Some(Page::BorrowMachine) {
             self.machine_borrow = None;
@@ -553,6 +584,7 @@ impl MenuState {
         self.tab = None;
         self.core = None;
         self.group = None;
+        self.history = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;
@@ -569,6 +601,9 @@ impl MenuState {
         self.github_adding = None;
         self.github_token = None;
         self.github_server = None;
+        // Closing the menu ends a device's GitHub CLI sign-in, as its page
+        // would: dropping it ends `gh` there.
+        self.github_host_login = None;
         // Closing the menu stops a GitLab connection, as it does GitHub's.
         self.gitlab.connecting = None;
         self.gitlab.form = false;

@@ -27,7 +27,6 @@ pub(crate) enum Page {
     Application,
     /// The one-time offer to move `Herdr.app` to `Sheprd.app`.
     AppRename,
-    AppUpdate,
     /// Approving an automation script, or enabling automations on a host.
     Automation,
     /// The account menu's Azure DevOps tokens, beside GitHub's and GitLab's.
@@ -42,6 +41,8 @@ pub(crate) enum Page {
     /// Go to Symbol and Go to File over the focused pane's checkout.
     CodeSearch,
     ConfirmClose,
+    /// Continuing a session someone shared in a new chat, from its link.
+    ContinueShare,
     /// A herdr-core tab's or pane's right-click menu.
     CoreMenu,
     /// Where a herdr-core pane can move: a new tab, or another tab.
@@ -90,6 +91,8 @@ pub(crate) enum Page {
     MovePane,
     /// Where the tab menu's tab can move: a new workspace, then other workspaces.
     MoveTab,
+    /// Back or Forward history dropdown opened from the title bar navigation buttons.
+    NavigationHistory,
     /// Asks before opening a workspace for a checkout a link named.
     OpenCheckout,
     /// Asks before opening a terminal hyperlink with an unlisted scheme.
@@ -110,6 +113,8 @@ pub(crate) enum Page {
     PrQueue,
     /// The open pull request's checks and review conversation.
     PrReview,
+    /// Confirming old library copies should be removed.
+    PurgeLibrary,
     /// The title bar's list of paired phones, to disconnect one or pair
     /// another.
     RemoteDevices,
@@ -220,6 +225,7 @@ impl Page {
                 | Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane
@@ -253,6 +259,7 @@ impl Page {
             Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane

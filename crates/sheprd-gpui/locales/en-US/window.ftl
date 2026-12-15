@@ -21,5 +21,17 @@ window-device-being-removed = It is being removed.
 window-announcement = Sheprd { $version }
 window-announcement-preview = Sheprd { $version } · preview
 window-dismiss = Dismiss
+# Sheprd's own announcement strip, read out with its level.
+window-sheprd-announcement-info = Announcement from Sheprd
+window-sheprd-announcement-warning = Warning from Sheprd
+window-sheprd-announcement-critical = Important notice from Sheprd
+window-sheprd-announcement-expand = Show the whole notice
+window-sheprd-announcement-collapse = Show the notice on one line
 # $error is why the daemon could not mark the announcement seen.
 window-dismiss-announcement-failed = Dismiss announcement: { $error }
+# Added to the window's title in a second Sheprd started beside a running one
+# (`sheprd --new-instance`), so the two can be told apart in the taskbar.
+window-secondary-title = Secondary
+# Shown once as that second app opens: it reads the first app's tabs, drafts,
+# and notes, but saves none of its own changes to them.
+window-secondary-notice = Another Sheprd is running, so this one saves no tabs, drafts, or notes. Quit it when done.

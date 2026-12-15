@@ -95,6 +95,7 @@ fn plan(statuses: &[(&str, PlanStatus)]) -> Vec<PlanEntry> {
 
 fn summary(end: TurnEnd) -> EntryKind {
     EntryKind::Turn(TurnSummary {
+        patch: None,
         ended_ms: None,
         duration_ms: 362_000,
         end,
@@ -309,6 +310,7 @@ fn the_agent_failing_mid_turn_ends_it() {
     let change = Change::Status {
         status: Status::Failed {
             message: "the agent stopped answering".to_owned(),
+            restarts: false,
         },
     };
     let live = decide(&running(), &change).unwrap();

@@ -16,6 +16,12 @@
 //! <recalled>
 //! entries of it that bear on this prompt
 //! </recalled>
+//! <find>
+//! how a finder looks for what a search did not find, and what it knew
+//! </find>
+//! <shortcuts>
+//! the person's most used text shortcuts, to suggest as `::next`
+//! </shortcuts>
 //! …
 //! </sheprd>
 //! ```
@@ -38,6 +44,14 @@ const MEMORY: &str = "<memory>\n";
 const MEMORY_END: &str = "</memory>\n";
 const RECALLED: &str = "<recalled>\n";
 const RECALLED_END: &str = "</recalled>\n";
+const FIND: &str = "<find>\n";
+const FIND_END: &str = "</find>\n";
+const SHORTCUTS: &str = "<shortcuts>\n";
+const SHORTCUTS_END: &str = "</shortcuts>\n";
+/// What the agent is told when the person's device shows no shortcut
+/// suggestions after it heard a list: the list no longer stands.
+pub(super) const NO_SHORTCUTS: &str =
+    "This device shows no shortcut suggestions: write each `::next` in words.\n";
 
 /// What decides the advice a note gives: the device, and whether the
 /// person can open paths on the agent's machine there. A phone moving
@@ -68,6 +82,8 @@ pub(crate) struct Told {
     pub(crate) chat: Option<String>,
     /// Whether a note explained Sheprd's repository memory.
     pub(crate) memory: bool,
+    /// The text shortcuts block as the note wrote it, see [`shortcuts`].
+    pub(crate) shortcuts: Option<String>,
 }
 
 impl Told {
@@ -82,6 +98,11 @@ impl Told {
             self.chat = Some(chat.to_owned());
         }
         self.memory |= note.contains(MEMORY);
+        if let Some(shortcuts) = shortcuts_of(note) {
+            self.shortcuts = Some(shortcuts.to_owned());
+        } else if note.contains(NO_SHORTCUTS) {
+            self.shortcuts = None;
+        }
     }
 }
 
@@ -143,6 +164,16 @@ pub(super) fn recalled(lines: &str) -> String {
     )
 }
 
+/// The finder block for `guide`, already [`escape`]d.
+pub(super) fn find(guide: &str) -> String {
+    format!("{FIND}{guide}{FIND_END}")
+}
+
+/// The text shortcuts block for `body`, already [`escape`]d.
+pub(super) fn shortcuts(body: &str) -> String {
+    format!("{SHORTCUTS}{body}{SHORTCUTS_END}")
+}
+
 /// `text` with nothing in it that would end the note early or read as
 /// the instructions, chat, memory, or recalled block: only Sheprd writes
 /// those tags.
@@ -156,6 +187,10 @@ pub(super) fn escape(text: &str) -> String {
         .replace(MEMORY.trim_end(), "< memory>")
         .replace("</recalled>", "</ recalled>")
         .replace(RECALLED.trim_end(), "< recalled>")
+        .replace("</find>", "</ find>")
+        .replace(FIND.trim_end(), "< find>")
+        .replace("</shortcuts>", "</ shortcuts>")
+        .replace(SHORTCUTS.trim_end(), "< shortcuts>")
 }
 
 /// The note Sheprd wrote that `text` starts with, and the person's words
@@ -260,6 +295,11 @@ pub(crate) fn guest_of(note: &str) -> Option<Guest> {
 fn chat_of(note: &str) -> Option<&str> {
     let (_, rest) = note.split_once(CHAT)?;
     Some(rest.split_once(CHAT_END)?.0)
+}
+
+fn shortcuts_of(note: &str) -> Option<&str> {
+    let (_, rest) = note.split_once(SHORTCUTS)?;
+    Some(rest.split_once(SHORTCUTS_END)?.0)
 }
 
 fn instructions_of(note: &str) -> Option<&str> {

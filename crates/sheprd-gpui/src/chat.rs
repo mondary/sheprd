@@ -15,14 +15,18 @@
 //! be reached shows its terminal cells as before.
 // i18n: migrated
 
+pub(crate) mod audio;
 mod auto_convert;
+mod background;
 pub(crate) mod brief;
+pub(crate) mod cache;
 pub(crate) mod chats;
+pub(crate) mod ci_steps;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;
 pub(crate) mod core_pane;
-mod diagram;
+pub(crate) mod diagram;
 mod discovery;
 pub(crate) mod drafts;
 mod earlier;
@@ -30,13 +34,19 @@ pub(crate) mod effects;
 mod existing;
 mod glide;
 mod harnesses;
+mod home;
 mod link;
 mod list;
+mod long_form;
+pub(crate) mod main_ci;
 pub(crate) mod modes;
+pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
+pub(crate) mod pending_draft;
 mod pick;
 pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
@@ -44,9 +54,14 @@ pub(crate) mod preview;
 pub(crate) mod pull_requests;
 pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
+pub(crate) mod rail_merge;
+pub(crate) mod rail_pulls;
+pub(crate) mod rail_run;
 pub(crate) mod rail_state;
+pub(crate) mod rail_target;
 mod reader;
-mod remote_route;
+mod recommendations;
+pub(crate) mod remote_route;
 mod restore;
 mod results;
 pub(crate) mod resume;
@@ -55,8 +70,9 @@ pub(crate) mod screen_link;
 mod selection;
 mod session;
 mod shortcuts;
-mod start;
+pub(crate) mod start;
 mod summary;
+pub(crate) mod switch;
 mod talk;
 mod terminal;
 mod text;
@@ -71,8 +87,13 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
-pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+// The host map draws its diagram as chat answers do.
+pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
+#[cfg(feature = "diagram")]
+pub(crate) use diagram::Chart;
 pub(crate) use text::duration as format_duration;
+#[cfg(feature = "diagram")]
+pub(crate) use view::diagram::picture::{Palette as DiagramPalette, picture as diagram_picture};
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
 /// on this machine stamps a running turn with.
@@ -246,15 +267,21 @@ impl Target {
     }
 
     /// Where a prompt typed here comes from, as the chat's program sees it:
-    /// this app, on its machine or reaching it from another.
-    pub(crate) fn origin(&self) -> sheprd_chat_protocol::Origin {
+    /// this app, on its machine or reaching it from another, with the
+    /// person's text shortcuts its chips show a suggestion of.
+    pub(crate) fn origin(&self, cx: &gpui::App) -> sheprd_chat_protocol::Origin {
         use sheprd_chat_protocol::{Device, Origin, Via};
         let via = if self.is_local() {
             Via::Local
         } else {
             Via::Remote
         };
-        Origin::new(Device::Desktop, via)
+        // The chat offers the agent's `::next` suggestions as chips.
+        Origin {
+            suggests: true,
+            shortcuts: crate::text_shortcuts::Store::current(cx).hints(),
+            ..Origin::new(Device::Desktop, via)
+        }
     }
 }
 

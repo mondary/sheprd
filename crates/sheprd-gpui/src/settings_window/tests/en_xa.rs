@@ -11,7 +11,7 @@ fn check_page(section: Section, data: fn(&SettingsWindow, &App) -> Vec<String>) 
     under_en_xa("Settings en-XA leak", |cx, recorder| {
         let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
         let weak = cx.update(|cx| main.update(cx, |_, _, cx| cx.weak_entity()).unwrap());
-        recorder.take();
+        recorder.baseline();
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut view = SettingsWindow::new(weak, cx);
             view.section = section;
@@ -196,6 +196,7 @@ pages! {
     chat: Chat, chat_data;
     code: Code, none;
     notifications: Notifications, none;
+    sound: Sound, none;
     integrations: Integrations, none;
     plugins: Plugins, plugin_preview;
     #[cfg(feature = "cloud")]

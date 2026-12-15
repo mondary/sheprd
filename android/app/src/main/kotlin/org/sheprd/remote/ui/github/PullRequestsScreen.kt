@@ -23,13 +23,11 @@ import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,8 +36,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -55,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -69,10 +66,11 @@ import org.sheprd.model.Home
 import org.sheprd.remote.R
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.account.LocalTabChrome
 import org.sheprd.remote.ui.components.EmptyStateView
-import org.sheprd.remote.ui.components.PullRequestPill
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
+import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Immutable
@@ -89,7 +87,9 @@ internal fun PullRequestsListContent(
     fleet: FleetController,
     scrollToTopTrigger: Int = 0,
     query: String,
-    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    /** Picks pull requests or issues, ahead of the filter chips. */
+    sectionSwitch: @Composable () -> Unit,
     filter: PullRequestFilter,
     onFilterChange: (PullRequestFilter) -> Unit,
     sort: PullRequestSort,
@@ -122,41 +122,38 @@ internal fun PullRequestsListContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = { Text("Title, repository, author, branch") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item(key = "pr-filter-attention") {
-                FilterChip(
-                    selected = filter.onlyFailing,
-                    onClick = { onFilterChange(filter.copy(onlyFailing = !filter.onlyFailing)) },
-                    label = { Text("Needs attention") },
-                )
-            }
-            item(key = "pr-filter-drafts") {
-                FilterChip(
-                    selected = !filter.includeDrafts,
-                    onClick = { onFilterChange(filter.copy(includeDrafts = !filter.includeDrafts)) },
-                    label = { Text("Hide drafts") },
-                )
-            }
-            val owners = state.pullRequests?.owners.orEmpty()
-            items(owners, key = { "pr-owner:$it" }) { owner ->
-                FilterChip(
-                    selected = filter.owner == owner,
-                    onClick = { onFilterChange(filter.copy(owner = if (filter.owner == owner) null else owner)) },
-                    label = { Text(owner) },
-                )
+            sectionSwitch()
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 8.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "pr-filter-attention") {
+                    FilterChip(
+                        selected = filter.onlyFailing,
+                        onClick = { onFilterChange(filter.copy(onlyFailing = !filter.onlyFailing)) },
+                        label = { Text("Needs attention") },
+                    )
+                }
+                item(key = "pr-filter-drafts") {
+                    FilterChip(
+                        selected = !filter.includeDrafts,
+                        onClick = { onFilterChange(filter.copy(includeDrafts = !filter.includeDrafts)) },
+                        label = { Text("Hide drafts") },
+                    )
+                }
+                val owners = state.pullRequests?.owners.orEmpty()
+                items(owners, key = { "pr-owner:$it" }) { owner ->
+                    FilterChip(
+                        selected = filter.owner == owner,
+                        onClick = { onFilterChange(filter.copy(owner = if (filter.owner == owner) null else owner)) },
+                        label = { Text(owner) },
+                    )
+                }
             }
         }
 
@@ -215,7 +212,7 @@ internal fun PullRequestsListContent(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (state.error != null) {
@@ -259,7 +256,7 @@ internal fun PullRequestsListContent(
                                     primaryActionIcon = if (filtering) Icons.Rounded.FilterListOff else null,
                                     onPrimaryAction = if (filtering) {
                                         {
-                                            onQueryChange("")
+                                            onClearQuery()
                                             onFilterChange(PullRequestFilter())
                                         }
                                     } else null,
@@ -274,7 +271,7 @@ internal fun PullRequestsListContent(
                         listState = listState,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(16.dp),
+                            .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
                     )
                 }
             }
@@ -327,24 +324,47 @@ internal fun PullRequestDetailView(
     pr: GitHubPullSummary,
     onBack: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenWorkspace: ((org.sheprd.model.WorkspaceKey) -> Unit)? = null,
+    onOpenTerm: ((org.sheprd.model.PaneKey) -> Unit)? = null,
 ) {
-    var detail by remember { mutableStateOf<PullRequestDetail?>(null) }
+    val settings by fleet.settings.collectAsState()
+    val signOuts by fleet.githubAuth.signOuts.collectAsState()
+    val account = listOf(settings.githubHost, settings.githubLogin, settings.githubToken.isNotBlank(), signOuts).joinToString("/")
+    var detail by remember(pr.id, account) { mutableStateOf<PullRequestDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(pr.id) {
-        loading = true
+    var refresh by remember(pr.id) { mutableStateOf(0) }
+    val published = pr.publication
+    val tools = rememberReviewTools(fleet, pr, account, refresh, published)
+    if (tools.accountKey != account) {
+        CircularProgressIndicator()
+        return
+    }
+    LaunchedEffect(pr.id, account, refresh) {
+        loading = detail == null
+        error = null
+        if (fleet.state.value.demoMode) {
+            error = "Demo mode · GitHub actions are unavailable."
+            loading = false
+            return@LaunchedEffect
+        }
         fleet.loadPullRequestDetail(pr.host, pr.owner, pr.repo, pr.number)
             .onSuccess { detail = it }
             .onFailure { error = it.message }
         loading = false
     }
 
+    // A chat may know only the number, so the title and state shown are the loaded ones once they arrive.
+    val merges by remember(fleet) { fleet.state.map { it.merges }.distinctUntilChanged() }
+        .collectAsState(initial = fleet.state.value.merges)
+    val shown = merges.apply(detail?.summary ?: pr)
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("#${pr.number} · ${pr.repo}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
             actions = {
+                TextButton(enabled = !tools.busy, onClick = { refresh++ }) { Text("Refresh") }
                 IconButton(onClick = onOpenBrowser) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub") }
             },
         )
@@ -354,18 +374,27 @@ internal fun PullRequestDetailView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(pr.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(tools.review?.title ?: shown.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PullRequestPill(Home.PullRequest(pr.number, pr.url, pr.tone))
-                    Text("${pr.fullRepo} · ${pr.branch}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PullRequestPill(Home.PullRequest(shown.number, shown.url, shown.tone))
+                    Text(listOf(shown.fullRepo, shown.branch).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            item(key = "review-" + pr.id) {
+                if (published != null) Text("Published by @" + published.account + " · " + published.workingBranch + " → " + published.baseRef)
+                if (onOpenWorkspace != null && onOpenTerm != null) {
+                    ReviewWorkspaces(fleet, tools, onOpenWorkspace, onOpenTerm)
+                }
+                HostedReviewPanel(fleet, tools) { refresh++ }
             }
             if (loading) {
                 item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-            } else if (error != null) {
-                item { Text(error!!, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } else if (detail != null) {
+            }
+            if (error != null) {
+                item { Text("Could not refresh the conversation. Check GitHub access.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (detail != null) {
                 val d = detail!!
                 if (d.body.isNotBlank()) {
                     item {
@@ -374,7 +403,7 @@ internal fun PullRequestDetailView(
                         }
                     }
                 }
-                if (d.checks.isNotEmpty()) {
+                if (tools.review == null && d.checks.isNotEmpty()) {
                     item { Text("Checks (${d.checks.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
                     items(d.checks) { c ->
                         val failed = c.conclusion in setOf("FAILURE", "ERROR", "TIMED_OUT")

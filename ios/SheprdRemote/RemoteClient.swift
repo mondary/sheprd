@@ -76,6 +76,22 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    /// `URLSession.bytes(for:)` uses an internal task delegate that dispatches
+    /// server-trust challenges only to the task-level method, bypassing
+    /// session-level `didReceive:`. Answering both keeps streaming requests
+    /// (such as served browser pages) pinned to the computer's CA.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    private func respond(to challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust
         else { return (.performDefaultHandling, nil) }
@@ -95,14 +111,6 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         var error: CFError?
         return SecTrustEvaluateWithError(trust, &error)
     }
-}
-
-/// A shared app's install link, as the computer opened it on a relay.
-struct InstallLink: Decodable, Sendable {
-    let page: String
-    let install: String
-    let title: String
-    let version: String
 }
 
 enum RemoteError: Error, LocalizedError {
@@ -186,53 +194,6 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
     }
 
-    /// Fetches one scaled live VM frame (`GET /api/v2/machines/{name}/frame`),
-    /// returning `.unchanged` (0-byte `304 Not Modified`) when the screen matches `since`.
-    func machineFrame(
-        name: String,
-        hostId: String? = nil,
-        width: Int,
-        quality: Int,
-        since: String?,
-        bearer: String
-    ) async throws -> MachineFrameResult {
-        var params = ["width": "\(width)", "quality": "\(quality)"]
-        if let hostId, !hostId.isEmpty {
-            params["host"] = hostId
-        }
-        if let since, !since.isEmpty {
-            params["since"] = since
-        }
-        guard let url = URL(string: origin + "/api/v2/machines/\(Self.segment(name))/frame?\(Self.query(params))") else {
-            throw RemoteError.unreachable
-        }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        if let since, !since.isEmpty {
-            request.setValue("\"\(since)\"", forHTTPHeaderField: "If-None-Match")
-        }
-        let (data, response) = try await session.data(for: Self.tagged(request))
-        guard let http = response as? HTTPURLResponse else {
-            throw RemoteError.unreachable
-        }
-        let etag = (http.value(forHTTPHeaderField: "ETag") ?? since ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-        let screenWidth = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Width") ?? "") ?? 0
-        let screenHeight = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Height") ?? "") ?? 0
-        if http.statusCode == 304 {
-            return .unchanged(hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 200, !data.isEmpty {
-            return .image(data: data, hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 401 || http.statusCode == 403 {
-            throw LinkError.unauthorized
-        }
-        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            ?? "Couldn't load virtual machine frame (HTTP \(http.statusCode))."
-        throw RemoteError.status(http.statusCode, message)
-    }
-
     /// Download directly to disk through the same pinned session as the chat.
     func download(_ file: SharedFileLink, bearer: String) async throws -> URL {
         guard let url = URL(string: origin + "/api/v2/files/" + file.id) else { throw RemoteError.unreachable }
@@ -250,18 +211,12 @@ final class RemoteClient: Sendable {
         return temporary
     }
 
-    /// Opens a shared app's install link (`GET /api/v2/files/{key}/install`)
-    /// on a relay that serves them; `install` is the `itms-services` link
-    /// iOS installs from.
-    func installLink(_ file: SharedFileLink, bearer: String) async throws -> InstallLink {
-        try await send("GET", "/api/v2/files/" + file.id + "/install", bearer: bearer, timeout: 20)
-    }
-
     /// Sends a chat command; answers why the chat refused it, if it did.
-    func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
+    func command(_ command: ChatCommand, pane: String, bearer: String, contextEpoch: String? = nil) async throws -> String? {
+        let guardQuery = contextEpoch.map { "?context_epoch=" + Self.segment($0) } ?? ""
         struct Answer: Decodable { let rejected: String? }
         let answer: Answer = try await send(
-            "POST", "/api/chat/\(Self.segment(pane))/command", body: command, bearer: bearer
+            "POST", "/api/chat/\(Self.segment(pane))/command" + guardQuery, body: command, bearer: bearer
         )
         return answer.rejected
     }
@@ -284,6 +239,22 @@ final class RemoteClient: Sendable {
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.upload(for: Self.tagged(request), from: image, delegate: UploadWatcher(report: progress))
         let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
+    func uploadAnswerFile(_ data: Data, name: String, pane: String, permission: PermissionId,
+                          token: UUID, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        let path = "/api/chat/\(Self.segment(pane))/questions/\(permission.value)/\(token.uuidString)/file"
+        guard let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: origin + path + "?name=" + safe) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (body, response) = try await session.upload(for: Self.tagged(request), from: data)
+        let answer: Answer = try decode(body, response)
         return answer.id
     }
 
@@ -316,6 +287,11 @@ final class RemoteClient: Sendable {
         let (data, response) = try await session.upload(for: Self.tagged(request), from: image)
         let answer: Answer = try decode(data, response)
         return answer.id
+    }
+
+    /// The computer's open workspaces, chats, and pull requests.
+    func home(bearer: String) async throws -> Home {
+        try await send("GET", "/api/v2/home", bearer: bearer)
     }
 
     /// The agents and folders a new workspace or chat may use.
@@ -373,6 +349,45 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/update", bearer: bearer)
     }
 
+    // MARK: Managed ACP Agents
+
+    /// Installed/missing ACP coding agents and auth status on this computer.
+    func computerAgents(bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("GET", "/api/v2/agents", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts installing a missing ACP agent on this computer.
+    func installComputerAgent(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/install", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts a headless sign-in flow for an installed ACP agent on this computer.
+    func startComputerAgentAuth(_ agentID: String, methodID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/start",
+            body: StartAgentAuthRequest(methodID: methodID),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Submits an authorization code or API key to an active agent sign-in flow.
+    func submitComputerAgentAuth(_ agentID: String, code: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/submit",
+            body: SubmitAgentAuthRequest(code: code),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Cancels an active agent sign-in flow on this computer.
+    func cancelComputerAgentAuth(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/auth/cancel", bearer: bearer, timeout: 15)
+    }
+
     // MARK: Load
 
     /// The computer's busy peaks over `range`. An older computer answers 404.
@@ -420,6 +435,13 @@ final class RemoteClient: Sendable {
 
     /// A fleet call (`FleetClient`): JSON in, the answer's bytes out.
     func fleetCall(_ method: String, _ path: String, body: Data?, bearer: String) async throws -> Data {
+        try await fleetResponse(method, path, body: body, bearer: bearer).0
+    }
+
+    /// `fleetCall` with the response, for a caller that reads its headers.
+    func fleetResponse(
+        _ method: String, _ path: String, body: Data?, bearer: String
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -431,7 +453,7 @@ final class RemoteClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw RemoteError.status(http.statusCode, Refusal.text(status: http.statusCode, body: data))
         }
-        return data
+        return (data, http)
     }
 
     // MARK: Browser tabs
@@ -491,6 +513,14 @@ final class RemoteClient: Sendable {
         )
     }
 
+    // MARK: Last workspace
+
+    /// Tells the computer what a workspace was just made with; answers what
+    /// it keeps, stamped by its clock. An older computer answers 404.
+    func madeWorkspace(_ made: RecentWorkspace, bearer: String) async throws -> RecentWorkspace {
+        try await send("PUT", "/api/v2/new/recent", body: made, bearer: bearer)
+    }
+
     // MARK: Text shortcuts
 
     /// The computer's text shortcuts. An older computer answers 404, and
@@ -503,6 +533,53 @@ final class RemoteClient: Sendable {
     /// are the computer's own if it heard of a later edit.
     func offerShortcuts(_ shortcuts: TextShortcuts, bearer: String) async throws -> TextShortcuts {
         try await send("PUT", "/api/v2/shortcuts", body: shortcuts, bearer: bearer)
+    }
+
+    // MARK: Signing
+
+    /// The commits waiting there for this phone's signature. A computer too
+    /// old to ask for one answers 404.
+    func signingRequests(bearer: String) async throws -> SigningRequests {
+        try await send("GET", "/api/v2/signing/requests", bearer: bearer)
+    }
+
+    func decideSigning(_ id: String, _ decision: SigningDecision, bearer: String) async throws -> SigningDecided.Outcome {
+        let answer: SigningDecided = try await send("POST", "/api/v2/signing/requests/\(id)", body: decision, bearer: bearer)
+        return answer.outcome
+    }
+
+    func enrollSigningKey(_ key: String, bearer: String) async throws {
+        let _: SigningEnrolled = try await send("PUT", "/api/v2/signing/key", body: SigningEnrollment(key: key), bearer: bearer)
+    }
+
+    func forgetSigningKey(bearer: String) async throws {
+        let _: SigningEnrolled = try await send("DELETE", "/api/v2/signing/key", bearer: bearer)
+    }
+
+    // MARK: Vault
+
+    /// Pending secret requests there, as the daemon parsed them. A computer
+    /// too old for the vault answers 404.
+    func vaultRequests(bearer: String) async throws -> [VaultRequest] {
+        let answer: VaultRequestsResponse = try await send("GET", "/api/v2/vault/requests", bearer: bearer)
+        return answer.requests
+    }
+
+    /// Sends values; one receipt per item, in order, never a value.
+    func vaultDeliver(_ request: VaultDeliverRequest, bearer: String) async throws -> [VaultDeliverReceipt] {
+        let answer: VaultDeliverResponse = try await send("POST", "/api/v2/vault/deliver", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    func vaultRemove(_ request: VaultRemoveRequest, bearer: String) async throws -> [VaultRemoveReceipt] {
+        let answer: VaultRemoveResponse = try await send("POST", "/api/v2/vault/remove", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    /// What the computer holds from this phone.
+    func vaultHeld(bearer: String) async throws -> [VaultHeld] {
+        let answer: VaultHeldResponse = try await send("GET", "/api/v2/vault/held", bearer: bearer)
+        return answer.held
     }
 
     // MARK: Terminals
@@ -641,7 +718,7 @@ final class RemoteClient: Sendable {
         "/api/v2/workspaces/\(segment(workspace))/changes"
     }
 
-    private static func query(_ items: [String: String]) -> String {
+    static func query(_ items: [String: String]) -> String {
         var components = URLComponents()
         components.queryItems = items.sorted { $0.key < $1.key }.map(URLQueryItem.init)
         // A query string reads `+` as a space.
@@ -664,8 +741,8 @@ final class RemoteClient: Sendable {
                                             body: Body(automatic: automatic), bearer: bearer, timeout: 15)
     }
 
-    /// A short title for the chat `pane` runs, from Claude run once on its
-    /// own; the chat is not renamed. The agent may take up to 90
+    /// A short title for the chat `pane` runs, from a separate session
+    /// of its agent; the chat is not renamed. The agent may take up to 90
     /// seconds, so this waits longer than that for the computer to say why.
     func suggestTitle(pane: String, bearer: String) async throws -> String {
         struct Answer: Decodable { let title: String }
@@ -675,8 +752,9 @@ final class RemoteClient: Sendable {
     }
 
     /// The relay a new share of `pane` would use and its active shares.
-    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
-        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    func shareOverview(pane: String, relay: String?, bearer: String) async throws -> SessionShare.Overview {
+        let query = relay.map { "?" + Self.query(["relay": $0]) } ?? ""
+        return try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share\(query)", bearer: bearer)
     }
 
     /// Exactly what a guest of `pane` would see under `choice`, with its card
@@ -784,9 +862,10 @@ final class RemoteClient: Sendable {
         )
     }
 
-    func registerAPNs(_ registration: API.APNsRegistration, singleActivity: Bool, epoch: UUID?, bearer: String) async throws -> API.APNsAnswer {
+    func registerAPNs(_ registration: API.APNsRegistration, singleActivity: Bool, epoch: UUID?, prReady: Bool, bearer: String) async throws -> API.APNsAnswer {
         // Older computers ignore the query and continue accepting all the tokens.
         var query = singleActivity ? ["single=true"] : []
+        if prReady { query.append("pr_ready=true") }
         if let epoch { query.append("epoch=" + epoch.uuidString) }
         let path = query.isEmpty ? "/api/apns" : "/api/apns?" + query.joined(separator: "&")
         return try await send("POST", path, body: registration, bearer: bearer)
@@ -817,10 +896,10 @@ final class RemoteClient: Sendable {
         }
     }
 
-    private struct EmptyAnswer: Decodable {}
+    struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String,
         _ path: String,
         bearer: String? = nil,
@@ -829,7 +908,7 @@ final class RemoteClient: Sendable {
         try await send(method, path, body: Optional<NoBody>.none, bearer: bearer, timeout: timeout)
     }
 
-    private func send<Answer: Decodable, Body: Encodable>(
+    func send<Answer: Decodable, Body: Encodable>(
         _ method: String,
         _ path: String,
         body: Body?,
@@ -855,7 +934,7 @@ final class RemoteClient: Sendable {
         return try decode(data, response)
     }
 
-    private static func tagged(_ request: URLRequest) -> URLRequest {
+    static func tagged(_ request: URLRequest) -> URLRequest {
         guard let tags = callTags else { return request }
         var request = request
         request.setValue(tags.next(), forHTTPHeaderField: PathFailure.tagHeader)
@@ -891,71 +970,5 @@ private final class UploadWatcher: NSObject, URLSessionTaskDelegate, Sendable {
     ) {
         guard totalBytesExpectedToSend > 0 else { return }
         report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
-    }
-}
-
-/// Bearer tokens per paired computer, kept until shortly before they
-/// expire. Callers that ask the same way at once share one signing round;
-/// a link that already found an address never waits behind a walk over
-/// the others, which can take ten seconds for each one that does not
-/// answer.
-actor Sessions {
-    private typealias Minted = (client: RemoteClient, token: String, expires: Date)
-    private var cached: [String: Minted] = [:]
-    /// Signing rounds under way, by computer and the addresses they try.
-    private var pending: [String: Task<Minted, Error>] = [:]
-    /// The address each computer last signed at, tried first next time.
-    private var reached: [String: String] = [:]
-
-    /// A token from the first of the computer's addresses that answers,
-    /// trying the last one that did first, then `fallback`: its relay
-    /// proxy's, for a computer the phone may reach only through a relay.
-    func session(for computer: Computer, fallback: [String] = []) async throws -> (client: RemoteClient, token: String) {
-        let origins = computer.sessionOrigins(last: reached[computer.device], fallback: fallback)
-        let minted = try await mint(computer, at: origins, round: computer.device)
-        return (minted.client, minted.token)
-    }
-
-    /// A token from `origin` alone, for a link that already raced the
-    /// addresses; reuses a fresh one from any address.
-    func token(for computer: Computer, at origin: String) async throws -> String {
-        try await mint(computer, at: [origin], round: "\(computer.device) \(origin)").token
-    }
-
-    func forget(_ computer: Computer) {
-        cached[computer.device] = nil
-    }
-
-    private func mint(_ computer: Computer, at origins: [String], round: String) async throws -> Minted {
-        if let hit = cached[computer.device], hit.expires > Date().addingTimeInterval(60) {
-            return hit
-        }
-        if let running = pending[round] {
-            return try await running.value
-        }
-        let task = Task { try await Self.sign(computer, at: origins) }
-        pending[round] = task
-        defer { pending[round] = nil }
-        let minted = try await task.value
-        cached[computer.device] = minted
-        reached[computer.device] = minted.client.origin
-        return minted
-    }
-
-    private static func sign(_ computer: Computer, at origins: [String]) async throws -> Minted {
-        let key = try DeviceKey(kind: computer.keyKind, data: computer.keyData)
-        var lastError: Error = RemoteError.unreachable
-        for origin in origins {
-            let client = RemoteClient(origin: origin, fingerprint: computer.fingerprint)
-            do {
-                let session = try await client.startSession(device: computer.device, key: key)
-                return (client, session.token, Date(timeIntervalSince1970: Double(session.expiresMs) / 1000))
-            } catch LinkError.unauthorized {
-                throw LinkError.unauthorized
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError
     }
 }

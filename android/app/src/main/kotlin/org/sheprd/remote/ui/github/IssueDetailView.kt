@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -51,7 +50,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,19 +78,27 @@ import org.sheprd.github.IssueTimelineItem
 import org.sheprd.github.IssueWorktrees
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
-import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.relativeTimeLabel
+import org.sheprd.remote.ui.design.ThemedColor
+import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.theme.SheprdColors
 import java.time.Instant
 
 internal data class IssueVisual(
     val label: String,
     val icon: ImageVector,
-    val color: Color,
+    val tone: ThemedColor,
     val filledOpen: Boolean = false,
 )
+
+/** The issue state's color for the current appearance. */
+internal val IssueVisual.color: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = tone.current
 
 internal fun issueVisual(
     state: GitHubIssueState,
@@ -98,7 +107,7 @@ internal fun issueVisual(
     GitHubIssueState.OPEN -> IssueVisual(
         label = "Open",
         icon = Icons.Default.RadioButtonChecked,
-        color = SheprdColors.PrReady,
+        tone = Tokens.Tone.ready,
         filledOpen = true,
     )
 
@@ -106,20 +115,20 @@ internal fun issueVisual(
         GitHubIssueStateReason.NOT_PLANNED, GitHubIssueStateReason.DUPLICATE -> IssueVisual(
             label = "Not planned",
             icon = Icons.Default.DoNotDisturbOn,
-            color = SheprdColors.PrOther,
+            tone = Tokens.Tone.other,
         )
 
         else -> IssueVisual(
             label = "Closed",
             icon = Icons.Default.CheckCircle,
-            color = SheprdColors.PrMerged,
+            tone = Tokens.Tone.merged,
         )
     }
 
     GitHubIssueState.UNKNOWN -> IssueVisual(
         label = "Issue",
         icon = Icons.Default.RadioButtonChecked,
-        color = SheprdColors.PrOther,
+        tone = Tokens.Tone.other,
     )
 }
 
@@ -188,8 +197,7 @@ fun IssueDetailView(
     computers: List<ComputerWorkspaces>,
     onBack: () -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
-    onCreatedChat: (PaneKey, String) -> Unit,
-    onCreatedTerm: (PaneKey, String) -> Unit,
+    place: () -> String,
     onOpenBrowser: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -211,6 +219,15 @@ fun IssueDetailView(
 
     LaunchedEffect(issue.id) { reload() }
 
+    val currentIssue = detail
+    val login = currentIssue?.viewerLogin
+    val updates = if (currentIssue != null && !login.isNullOrBlank() && currentIssue.id.isNotEmpty() &&
+        issue.host == "github.com" && !fleet.state.value.demoMode
+    ) {
+        key(currentIssue.id, login) {
+            rememberIssueUpdates(fleet, currentIssue.id, login) { reload() }
+        }
+    } else null
     val issueTitle = detail?.title ?: issue.title
     val issueUrl = detail?.url?.takeIf { it.isNotBlank() } ?: issue.webUrl
     val worktrees = remember(issue, issueTitle) {
@@ -340,6 +357,8 @@ fun IssueDetailView(
                         }
                     }
                 }
+
+                if (updates != null) item(key = "issue-updates") { updates() }
 
                 item(key = "worktree-cta") {
                     val subtitle = when {
@@ -517,8 +536,7 @@ fun IssueDetailView(
             startsInForm = startsInForm,
             onDismiss = { sheetStartsInForm = null },
             onOpenWorkspace = onOpenWorkspace,
-            onCreatedChat = onCreatedChat,
-            onCreatedTerm = onCreatedTerm,
+            place = place,
         )
     }
 }

@@ -20,13 +20,21 @@ pub enum WorkOp {
     /// Open the new-worktree dialog, where the user confirms creation; with
     /// `yes`, create the worktree at once instead, without the dialog.
     KeptCreate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
         branch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<sheprd_backend::WorktreeBackend>,
-        /// The local branch, or `HEAD`, to start from; the dialog shows its
-        /// commit and creates from that.
+        /// What to start from. The dialog preselects a local branch or
+        /// `HEAD`; with `yes`, a remote branch, tag, or commit works too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
+        /// An absolute folder of the repository to branch, on the caller's
+        /// host; absent, the caller's own workspace's repository.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         /// Create without the dialog, answering once the worktree's
         /// workspace is kept. Absent from older clients, which open it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -62,6 +70,20 @@ pub enum WorkOp {
         /// Switch the window to the new space; default false (background).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
+    },
+    /// Every space (workspace) the app keeps on the caller's host, Git or
+    /// not: the IDs `SpaceClose` takes.
+    SpaceList {},
+    /// Close spaces (workspaces) the app keeps on the caller's host, as
+    /// each one's menu Close does: their tabs close and their terminals
+    /// end. Never the caller's own; one with an agent working or waiting
+    /// on the person only with `force`.
+    SpaceClose {
+        ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
     },
     /// Every worktree note, most recently edited first.
     Notes,
@@ -201,6 +223,78 @@ pub enum Reply {
     Space {
         space: Box<SpaceInfo>,
     },
+    /// The spaces the app keeps on the caller's host (`sheprd space list`).
+    KeptSpaces {
+        spaces: Vec<KeptSpaceInfo>,
+        /// Spaces left out so the answer fits one message.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted: usize,
+    },
+    /// What `sheprd space close` did to each space named, in order.
+    SpacesClosed {
+        spaces: Vec<SpaceCloseInfo>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+    },
+}
+
+/// One space the app keeps on the caller's host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptSpaceInfo {
+    pub workspace: String,
+    pub label: String,
+    /// Where its new terminals start.
+    pub path: String,
+    /// The caller's own space, which `space close` never closes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+}
+
+/// The most spaces one `space close` names.
+pub const MAX_CLOSE_SPACES: usize = 128;
+
+/// One space named by `sheprd space close`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceCloseInfo {
+    pub workspace: String,
+    /// Its label, when the app keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub outcome: SpaceCloseOutcome,
+    /// The terminals whose agents kept it open: working or blocked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub busy: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceCloseOutcome {
+    Closed,
+    /// A dry run would close it.
+    WouldClose,
+    /// The app keeps no space by that ID on the caller's host.
+    NotFound,
+    /// The caller's own space, which `space close` never closes.
+    Caller,
+    /// An agent in it works or waits on the person; `--force` closes it.
+    Busy,
+}
+
+impl SpaceCloseOutcome {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::WouldClose => "would close",
+            Self::NotFound => "not found",
+            Self::Caller => "caller's own",
+            Self::Busy => "busy",
+        }
+    }
+
+    /// Whether the space was, or on a dry run would be, closed.
+    pub fn closes(self) -> bool {
+        matches!(self, Self::Closed | Self::WouldClose)
+    }
 }
 
 /// A space created by `sheprd space create`.
@@ -233,6 +327,9 @@ pub struct WorktreeInfo {
 /// How long a creation without the dialog may take before the app answers
 /// that it timed out: Git may pull an existing checkout of the branch.
 pub const CREATE_WAIT_SECONDS: u64 = 120;
+/// A chat also waits for trusted setup, the agent and the first prompt's
+/// acknowledgement. Reserve the full control request window for it.
+pub const CHAT_CREATE_WAIT_SECONDS: u64 = super::MAX_WAIT_SECONDS;
 /// How long `space create` may take to check a local folder or wait for a
 /// Herdr 1 daemon reply.
 pub const SPACE_CREATE_WAIT_SECONDS: u64 = 30;
@@ -241,6 +338,11 @@ impl WorkOp {
     /// How long the caller waits for the app's answer beyond the usual.
     pub fn wait_seconds(&self) -> u64 {
         match self {
+            Self::KeptCreate {
+                yes: true,
+                agent: Some(_),
+                ..
+            } => CHAT_CREATE_WAIT_SECONDS,
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
             Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             Self::SpaceCreate { .. } => SPACE_CREATE_WAIT_SECONDS,

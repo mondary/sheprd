@@ -203,12 +203,27 @@ pub async fn run(options: Options) -> Result<()> {
     let (pull_requests, _) = watch::channel(Arc::new(Default::default()));
     let (browser_tabs, _) = watch::channel(Arc::new(Default::default()));
     let (machines, _) = watch::channel(Arc::new(Default::default()));
+    let (displays, _) = watch::channel(Arc::new(Default::default()));
     let load_history = Arc::new(crate::load::history::Store::open(&options.state_dir));
     let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
+    let web_share = options
+        .web_share
+        .then(|| {
+            let directory = match &options.acme_directory {
+                Some(url) => crate::web_share::Directory {
+                    url: url.clone(),
+                    root: options.acme_root.clone(),
+                },
+                None => crate::web_share::Directory::lets_encrypt(),
+            };
+            crate::web_share::WebShare::load(&options.state_dir, directory)
+        })
+        .transpose()?
+        .map(Arc::new);
     let relay = match crate::relay::Relays::load(&options.state_dir, options.relays.clone()) {
-        Ok(relay) => Some(Arc::new(relay)),
+        Ok(relay) => Some(Arc::new(relay.with_web_share(web_share))),
         Err(error) if options.relays.is_empty() => {
             tracing::warn!(%error, "Could not load the relay keys; relays shared later are ignored");
             None
@@ -233,16 +248,20 @@ pub async fn run(options: Options) -> Result<()> {
         auth: Mutex::new(auth),
         authority,
         changes: Default::default(),
+        chat_moves: Default::default(),
+        continuations: Default::default(),
         creations: Default::default(),
         computer: options.name.clone().unwrap_or_else(options::computer_name),
         connected: Mutex::new(HashMap::new()),
         demo: options.demo,
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),
+        library: web::library::start(options.demo),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
         github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
+        github_publish: options.github_publish && !options.demo,
         hub,
         lending: crate::native::github::Lending::new(
             if options.demo {
@@ -267,19 +286,32 @@ pub async fn run(options: Options) -> Result<()> {
         browser_tabs,
         machines,
         machine_frames: Default::default(),
+        displays,
+        display_frames: Default::default(),
         push,
         launches: Default::default(),
         pushes: Default::default(),
         relay,
+        bot_challenges: Mutex::default(),
         reports: Mutex::new(web::report_limit()),
         seen: Mutex::new(seen),
         sharing,
+        recent_workspace: web::RecentWorkspaces::load(crate::app::recent_workspace::file(
+            &options.state_dir,
+        )),
         shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
+        signing: crate::signing::Signing::new(&options.state_dir),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
         updates: Mutex::default(),
+        deliveries: web::delivery::Receipts::new(&options.state_dir),
         uploads: web::Uploads::new(&options.state_dir),
         usage: Default::default(),
+        vault: crate::vault::Vault::new(
+            &options.state_dir,
+            sheprd_credentials::Store::for_policy(false),
+        ),
+        agents: Default::default(),
     });
     remember_origins(&state);
     // The port first: a second daemon on this state fails here before it
@@ -325,13 +357,17 @@ pub async fn run(options: Options) -> Result<()> {
     // copy started on the same state must not delete the first one's
     // pictures.
     state.uploads.remove_leftovers();
+    if !options.demo {
+        crate::fleet::spread::mcp::start(state.fleet.clone());
+    }
     tokio::spawn(notifier::run(state.clone()));
     if let Some(receiver) = push_relay_revocations {
         tokio::spawn(revoke_push_relay_handles(state.clone(), receiver));
     }
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
-        tokio::spawn(crate::fleet::removals::flood(fleet));
+        tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
     tokio::spawn(web::attention::keep(state.clone()));

@@ -24,9 +24,12 @@ private final class IndexedWorkspacesDataSource: UITableViewDiffableDataSource<S
 final class WorkspacesListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
+        var openAutomations: (String) -> Void = { _ in }
         var openDetails: (String) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var pairAgain: () -> Void = {}
+        var openServerDeploy: () -> Void = {}
+        var dismissFailedDeploy: () -> Void = {}
     }
 
     var actions = Actions()
@@ -65,6 +68,9 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         table.keyboardDismissMode = .onDrag
         table.register(WorkspaceRowCell.self, forCellReuseIdentifier: WorkspaceRowCell.reuseID)
         table.register(WorkspacesHostCell.self, forCellReuseIdentifier: WorkspacesHostCell.reuseID)
+        table.register(WorkspacesDeployingCell.self, forCellReuseIdentifier: WorkspacesDeployingCell.reuseID)
+        table.register(WorkspacesEmptyMachineCell.self, forCellReuseIdentifier: WorkspacesEmptyMachineCell.reuseID)
+        table.register(WorkspacesDeployingHeaderView.self, forHeaderFooterViewReuseIdentifier: WorkspacesDeployingHeaderView.reuseID)
         table.register(WorkspacesMachineHeaderView.self, forHeaderFooterViewReuseIdentifier: WorkspacesMachineHeaderView.reuseID)
         table.register(WorkspacesRepoHeaderView.self, forHeaderFooterViewReuseIdentifier: WorkspacesRepoHeaderView.reuseID)
         table.register(WorkspacesSessionHeaderView.self, forHeaderFooterViewReuseIdentifier: WorkspacesSessionHeaderView.reuseID)
@@ -128,7 +134,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         let shown = model.shownComputers
         let showsTagFilter = !ComputerTags.all(in: shown).isEmpty || shown.count > 1
         let hasMachines = !model.fleet.machines.isEmpty
-        let isEmpty = shown.isEmpty
+        let isEmpty = shown.isEmpty && !model.serverDeploy.hasWorkspaceEntry
 
         apply(next)
         summary?.update(
@@ -214,14 +220,29 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
 
     private func refreshVisibleHeadersAndRows() {
         let style = style
-        for case let cell as WorkspaceRowCell in table.visibleCells {
-            guard let id = cell.data?.id, case let .workspace(row)? = state.rows[id] else { continue }
-            cell.show(row, style: style, last: state.unseparated.contains(id))
+        for cell in table.visibleCells {
+            if let wsCell = cell as? WorkspaceRowCell,
+               let id = wsCell.data?.id,
+               case let .workspace(row)? = state.rows[id] {
+                wsCell.show(row, style: style, last: state.unseparated.contains(id))
+            } else if let deployCell = cell as? WorkspacesDeployingCell,
+                      let id = deployCell.data?.id,
+                      case let .deploying(row)? = state.rows[id] {
+                deployCell.show(row, style: style)
+            } else if let emptyCell = cell as? WorkspacesEmptyMachineCell,
+                      let id = emptyCell.data?.id,
+                      case let .emptyMachine(row)? = state.rows[id] {
+                emptyCell.show(row, style: style)
+            }
         }
         for sectionIndex in 0..<table.numberOfSections {
             guard let sectionID = dataSource?.sectionIdentifier(for: sectionIndex),
                   let kind = state.sectionByID[sectionID] else { continue }
             switch kind {
+            case let .deploying(data):
+                if let header = table.headerView(forSection: sectionIndex) as? WorkspacesDeployingHeaderView {
+                    configureDeployingHeader(header, data: data)
+                }
             case let .machine(data):
                 if let header = table.headerView(forSection: sectionIndex) as? WorkspacesMachineHeaderView {
                     configureMachineHeader(header, data: data)
@@ -274,7 +295,28 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
                 }
             }
             return cell
+        case let .deploying(row):
+            let cell = table.dequeueReusableCell(withIdentifier: WorkspacesDeployingCell.reuseID, for: indexPath)
+            if let deployCell = cell as? WorkspacesDeployingCell {
+                deployCell.show(row, style: style)
+            }
+            return cell
+        case let .emptyMachine(row):
+            let cell = table.dequeueReusableCell(withIdentifier: WorkspacesEmptyMachineCell.reuseID, for: indexPath)
+            if let emptyCell = cell as? WorkspacesEmptyMachineCell {
+                emptyCell.show(row, style: style)
+            }
+            return cell
         }
+    }
+
+    private func configureDeployingHeader(_ header: WorkspacesDeployingHeaderView, data: DeployingHeaderData) {
+        header.show(
+            data,
+            style: style,
+            onTap: { [weak self] in self?.actions.openServerDeploy() },
+            onDismiss: { [weak self] in self?.actions.dismissFailedDeploy() }
+        )
     }
 
     private func configureMachineHeader(_ header: WorkspacesMachineHeaderView, data: MachineHeaderData) {
@@ -303,6 +345,9 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
 
     private func machineMenu(for data: MachineHeaderData) -> UIMenu {
         var topItems: [UIAction] = []
+        topItems.append(UIAction(title: "Bots", image: UIImage(systemName: "person.2")) { [weak self] _ in
+            self?.model.creating = .bots(device: data.device)
+        })
         if case .online = data.status {
             topItems.append(UIAction(
                 title: "New Chat…",
@@ -317,6 +362,9 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
                 self?.model.creating = .project(device: data.device)
             })
         }
+        topItems.append(UIAction(title: "Automations", image: UIImage(systemName: "bolt")) { [weak self] _ in
+            self?.actions.openAutomations(data.device)
+        })
         let presenceState: UIMenuElement.State = data.computer.presence ? .on : .off
         topItems.append(UIAction(
             title: "Hold Alerts at the Desk",
@@ -359,11 +407,17 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
             row.counts == nil ? style.singleRowHeight : style.doubleRowHeight
         case .host:
             62
+        case .deploying:
+            style.deployingRowHeight
+        case .emptyMachine:
+            style.doubleRowHeight
         }
     }
 
     private func headerHeight(_ kind: WorkspacesSectionKind) -> CGFloat {
         switch kind {
+        case .deploying:
+            return style.deployingHeaderHeight
         case let .machine(data):
             let margins = table.layoutMargins
             let width = max(table.bounds.width - margins.left - margins.right, 280)
@@ -402,6 +456,10 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
             return nil
         }
         switch kind {
+        case let .deploying(data):
+            guard let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: WorkspacesDeployingHeaderView.reuseID) as? WorkspacesDeployingHeaderView else { return nil }
+            configureDeployingHeader(header, data: data)
+            return header
         case let .machine(data):
             guard let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: WorkspacesMachineHeaderView.reuseID) as? WorkspacesMachineHeaderView else { return nil }
             configureMachineHeader(header, data: data)
@@ -429,14 +487,33 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        guard let id = dataSource?.itemIdentifier(for: indexPath), case .workspace = state.rows[id] else { return false }
-        return true
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let item = state.rows[id] else { return false }
+        switch item {
+        case .workspace, .deploying, .emptyMachine: return true
+        case .host: return false
+        }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard let id = dataSource?.itemIdentifier(for: indexPath), case let .workspace(row) = state.rows[id] else { return }
-        actions.openWorkspace(row.key)
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let item = state.rows[id] else { return }
+        switch item {
+        case let .workspace(row):
+            actions.openWorkspace(row.key)
+        case .deploying:
+            actions.openServerDeploy()
+        case let .emptyMachine(row):
+            switch row.action {
+            case let .newWorkspace(device):
+                model.creating = .workspace(device: device)
+            case let .openDetails(device):
+                actions.openDetails(device)
+            case .pairAgain:
+                actions.pairAgain()
+            }
+        case .host:
+            break
+        }
     }
 
     // MARK: Scrolling & Refresh

@@ -343,6 +343,47 @@ fn live_pane(
 }
 
 #[gpui::test]
+fn open_menu_refreshes_neighbors_when_a_new_surface_arrives(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            live_pane(view, false, window, cx);
+            view.open_pane_menu("inactive", Point::default(), window, cx);
+            let surface = Arc::make_mut(view.live.surface.as_mut().unwrap());
+            surface.panes[0].rect.width = 10;
+            let mut right = surface.panes[0].clone();
+            right.pane_id = "right".into();
+            right.rect.x = 10;
+            surface.panes.push(right);
+            view.refresh_pane_menu_neighbors(cx);
+            assert_eq!(
+                view.menu
+                    .pane
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .neighbors
+                    .right
+                    .as_deref(),
+                Some("right")
+            );
+            view.live.surface = None;
+            view.refresh_pane_menu_neighbors(cx);
+            assert!(
+                view.menu
+                    .pane
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .neighbors
+                    .right
+                    .is_none()
+            );
+        });
+    });
+}
+
+#[gpui::test]
 fn right_click_targets_inactive_pane_and_blocks_stale_surfaces(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         crate::bind_keys(cx);

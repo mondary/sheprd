@@ -34,6 +34,14 @@ fn no_pr(note: Option<String>) -> crate::Result<Output> {
 }
 
 pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output> {
+    if let PrCommand::Review {
+        url,
+        branch,
+        service,
+    } = command
+    {
+        return pr_review(url, branch, service, context);
+    }
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
@@ -42,6 +50,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         PrCommand::Quota => HostOp::PrQuota,
         PrCommand::Merge => HostOp::PrMerge,
         PrCommand::Queue(change) => HostOp::PrQueue { change },
+        PrCommand::Review { .. } => unreachable!(),
     };
     match context.call(Request::Host, op)? {
         Response::Host {
@@ -69,6 +78,134 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         }
         response => Err(unexpected(response)),
     }
+}
+
+/// One service's answer to `pr review`.
+#[cfg(feature = "reviews")]
+#[derive(serde::Serialize)]
+struct Queued {
+    service: String,
+    ok: bool,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review_id: Option<String>,
+}
+
+#[cfg(feature = "reviews")]
+fn pr_review(
+    url: Option<String>,
+    branch: Option<String>,
+    service: Option<String>,
+    context: &Context,
+) -> crate::Result<Output> {
+    let rejected = |code, message: String| -> crate::Error {
+        crate::control::Error::Rejected { code, message }.into()
+    };
+    // A config that does not load must not silently send a saved token to
+    // the default server under the default organization.
+    let config = crate::config::Config::load()?;
+    if !config.features.review_services {
+        return Err(rejected(
+            ErrorCode::Unsupported,
+            "Review services are turned off in Settings > Labs".into(),
+        ));
+    }
+    let named = service;
+    let services: Vec<_> = match &named {
+        Some(id) => match config.reviews.service(id) {
+            Some(found) if found.enabled => vec![found.clone()],
+            Some(_) => {
+                return Err(rejected(
+                    ErrorCode::Unsupported,
+                    format!("Review service {id:?} is turned off in Settings > Providers"),
+                ));
+            }
+            None => {
+                return Err(rejected(
+                    ErrorCode::NotFound,
+                    format!("No review service {id:?}; see `sheprd review-service list`"),
+                ));
+            }
+        },
+        None => config.reviews.enabled().cloned().collect(),
+    };
+    let (pr_url, default_branch) = match url {
+        Some(url) => (url, branch),
+        None => match context.call(Request::Host, HostOp::Pr)? {
+            Response::Host {
+                reply: Reply::Pr { pr: None, note },
+            } => return no_pr(note),
+            Response::Host {
+                reply: Reply::Pr { pr: Some(pr), .. },
+            } => {
+                let pr_url = pr.url;
+                let pr_base = pr.base;
+                let default_branch =
+                    branch.or_else(|| (!pr_base.trim().is_empty()).then_some(pr_base));
+                (pr_url, default_branch)
+            }
+            response => return Err(unexpected(response)),
+        },
+    };
+    let target = sheprd_review::PullRequestTarget::from_url(&pr_url, default_branch.as_deref())
+        .map_err(|err| rejected(ErrorCode::InvalidRequest, err.to_string()))?;
+    let store = sheprd_review::select_store(config.reviews.allow_plaintext_credentials);
+    let mut results = Vec::new();
+    for service in &services {
+        let queued = crate::reviews::fresh_client(service, store)
+            .and_then(|mut client| client.trigger_code_review(&target));
+        // Asked for all, a service that is not signed in or offers no
+        // reviews is skipped rather than failed.
+        let quiet = matches!(
+            queued,
+            Err(sheprd_review::Error::NotSignedIn | sheprd_review::Error::Unsupported(_))
+        );
+        if quiet && named.is_none() {
+            continue;
+        }
+        results.push(match queued {
+            Ok(queued) => Queued {
+                service: service.id.clone(),
+                ok: true,
+                message: queued.message,
+                review_id: queued.review_id,
+            },
+            Err(error) => Queued {
+                service: service.id.clone(),
+                ok: false,
+                message: error.to_string(),
+                review_id: None,
+            },
+        });
+    }
+    if results.is_empty() {
+        return Err(rejected(
+            ErrorCode::Unsupported,
+            "No signed-in review service offers reviews; set one up in Settings > Providers > Review services".into(),
+        ));
+    }
+    let text = results
+        .iter()
+        .map(|r| format!("{}: {}", r.service, r.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let failed = results.iter().all(|r| !r.ok);
+    let output = Output::data(text, &results)?;
+    Ok(if failed { output.failed() } else { output })
+}
+
+#[cfg(not(feature = "reviews"))]
+fn pr_review(
+    _url: Option<String>,
+    _branch: Option<String>,
+    _service: Option<String>,
+    _context: &Context,
+) -> crate::Result<Output> {
+    Err(crate::control::Error::Rejected {
+        code: ErrorCode::Unsupported,
+        message: "Review services are not built in this binary".into(),
+    }
+    .into())
 }
 
 pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Output> {

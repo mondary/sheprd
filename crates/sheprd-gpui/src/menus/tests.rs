@@ -123,7 +123,18 @@ fn qa_menu_shows_only_with_its_feature_flag() {
             .collect()
     };
     let mut expected = vec![
-        "Sheprd", "File", "Edit", "View", "Terminal", "Window", "Help",
+        "Sheprd",
+        "File",
+        "Edit",
+        "View",
+        "Terminal",
+        "Workspace",
+        "Tab",
+        "Pane",
+        "Agent",
+        "Tools",
+        "Window",
+        "Help",
     ];
     assert_eq!(names(&config), expected);
     config.features.qa_menu = true;
@@ -345,6 +356,10 @@ fn view_menu_carries_the_font_size_full_screen_and_zen_commands() {
         ("Devices Overview", Command::DevicesOverview),
         ("Toggle Full Screen", Command::ToggleFullScreen),
         ("Toggle Zen Mode", Command::ToggleZenMode),
+        ("Themes", Command::Themes),
+        ("Toggle Mod Panel", Command::ToggleModPanel),
+        ("Focus Next Region", Command::FocusNextRegion),
+        ("Focus Previous Region", Command::FocusPreviousRegion),
     ];
     assert_eq!(actions.len(), expected.len());
     for ((name, action), (label, command)) in actions.iter().zip(expected) {
@@ -469,3 +484,5 @@ mod en_xa;
 mod host_menus;
 mod pseudo_locales;
 mod slow_animations;
+
+mod catalog;

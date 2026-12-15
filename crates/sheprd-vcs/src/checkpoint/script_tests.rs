@@ -150,6 +150,7 @@ mod live {
                 "Before restore",
                 stamp,
                 KEEP,
+                script::Claim::InScript,
             ))
         }
     }
@@ -191,6 +192,43 @@ mod live {
             checkout,
             target,
         }
+    }
+
+    #[test]
+    fn chat_turn_reuses_an_identical_baseline_and_records_the_exact_pair() {
+        use crate::checkpoint::{TurnKey, TurnLink, turns::Boundary};
+        let repo = repo();
+        repo.capture("previous", "01");
+        let start = script::capture_at(
+            &repo.target,
+            "start",
+            "02",
+            KEEP,
+            &Boundary::Start(Default::default()),
+        );
+        assert_eq!(sh(&start).unwrap().trim(), "baseline 01");
+        write(&repo.checkout.join("timeline.txt"), "added\n");
+        let link = TurnLink {
+            key: TurnKey {
+                chat: u128::MAX,
+                entry: 4,
+            },
+            before: "01".into(),
+        };
+        let end = script::capture_at(
+            &repo.target,
+            "done",
+            "03",
+            KEEP,
+            &Boundary::End(link.clone()),
+        );
+        assert_eq!(sh(&end).unwrap().trim(), "created 03");
+        let list = repo.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].turn.as_ref(), Some(&link));
+        assert_eq!(list[0].label, "done");
+        assert_eq!(list[0].diff.additions, 1);
+        assert!(list[1].turn.is_none());
     }
 
     #[test]
@@ -333,6 +371,22 @@ mod live {
     }
 
     #[test]
+    fn a_restore_refuses_to_run_without_a_lock_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        // Exercise the claim in isolation so the shell needs no other tools.
+        let body = format!(
+            "set -eu\nPATH={}\ng() {{ printf '%s' \"$PATH\"; }}\n{}",
+            sheprd_client::shell_quote(dir.path().to_str().unwrap()),
+            script::claim()
+        );
+        assert!(matches!(
+            sh(&body),
+            Err(crate::Error::Checkpoint(Error::Unclaimable))
+        ));
+        assert!(dir.path().join(crate::git::claim::LOCK).is_file());
+    }
+
+    #[test]
     fn refusals_are_typed() {
         let repo = repo();
         let id = repo.capture("before", "0000000000000001").unwrap();
@@ -350,6 +404,17 @@ mod live {
         ));
         fs::remove_file(&merge_head).unwrap();
 
+        // A commit or push holds the checkout's claim: the dialog's restore
+        // refuses rather than move files under it.
+        let checkout = repo.checkout.to_str().unwrap();
+        let held = crate::git::claim::resolve(checkout, "feature").unwrap();
+        let held = crate::git::claim::claim(&held).unwrap();
+        assert!(matches!(
+            repo.restore(&id, "0000000000000002"),
+            Err(crate::Error::Checkpoint(Error::Claimed))
+        ));
+        drop(held);
+
         // Same checkout, another branch: the feature's checkpoints are not
         // its own, and one planted among them still cannot move it.
         git(&repo.checkout, &["stash", "-u", "-q"]);
@@ -364,7 +429,14 @@ mod live {
                 .is_empty()
         );
         assert!(matches!(
-            sh(&script::restore(&other, &id, "x", "0000000000000002", KEEP)),
+            sh(&script::restore(
+                &other,
+                &id,
+                "x",
+                "0000000000000002",
+                KEEP,
+                script::Claim::InScript
+            )),
             Err(crate::Error::Checkpoint(Error::Missing))
         ));
         let bucket = sh("printf other | git hash-object --stdin\n").unwrap();
@@ -381,7 +453,14 @@ mod live {
             ],
         );
         assert!(matches!(
-            sh(&script::restore(&other, &id, "x", "0000000000000002", KEEP)),
+            sh(&script::restore(
+                &other,
+                &id,
+                "x",
+                "0000000000000002",
+                KEEP,
+                script::Claim::InScript
+            )),
             Err(crate::Error::Checkpoint(Error::Branch))
         ));
         // Nobody has `feature` checked out any more.

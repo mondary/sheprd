@@ -7,9 +7,11 @@ mod batch;
 mod browser;
 mod chat;
 mod demo;
+mod display;
 mod exec;
 mod fleet;
 mod hosts;
+mod library;
 mod locks;
 mod machine_agent;
 #[cfg(feature = "mcp")]
@@ -18,11 +20,15 @@ mod memory;
 mod modal;
 mod mods;
 mod phone;
+mod rail;
 mod remote;
+mod reviews;
 mod settings;
 mod share;
 mod spaces;
+mod suggest;
 mod tabs;
+mod traces;
 mod work;
 
 use super::CliError;
@@ -34,15 +40,17 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;
+pub use display::DisplayCommand;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{
     AutomationCommand, CloudCommand, HostCommand, PortsCommand, PrCommand, SecurityCommand,
 };
+pub use library::LibraryCommand;
 pub use locks::{LockCommand, LockHookCommand, LockHooksCommand};
 #[cfg(feature = "mcp")]
 pub use mcp::{McpClient, McpCommand};
@@ -50,7 +58,9 @@ pub use memory::{MemoryAdd, MemoryCommand};
 pub use modal::ModalCommand;
 pub use mods::ModCommand;
 pub use phone::{PhoneCommand, PhoneTarget};
+pub use rail::{ChatRailCommand, ChatRailRun, PanelSource, RailTarget};
 pub use remote::RemoteCommand;
+pub use reviews::ReviewServiceCommand;
 pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,
     SoundCommand, ThemeCommand, UpdateCommand,
@@ -58,7 +68,9 @@ pub use settings::{
 pub use share::ShareCommand;
 pub use spaces::SpaceCommand;
 use std::ffi::OsString;
+pub use suggest::SuggestCommand;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
+pub use traces::TracesCommand;
 pub use work::{
     CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
 };
@@ -92,6 +104,7 @@ pub enum ControlCommand {
     Tab(TabCommand),
     Code(CodeCommand),
     Devices,
+    Display(DisplayCommand),
     Machine(MachineCommand),
     Orchestrator(OrchestratorCommand),
     Review,
@@ -101,7 +114,10 @@ pub enum ControlCommand {
     /// Path-scoped tab file locks and managed agent lock hooks.
     Lock(LockCommand),
     Notes(NotesCommand),
+    Library(LibraryCommand),
     Memory(MemoryCommand),
+    /// Indexed agent session traces and worktree file-edit attribution.
+    Traces(TracesCommand),
     Demo(DemoCommand),
     /// `sheprd notifications [status]`: the daemon that posts while Sheprd
     /// is closed.
@@ -152,6 +168,8 @@ pub enum ControlCommand {
     Fleet(FleetCommand),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
+    /// Review services; `check` runs here.
+    ReviewService(ReviewServiceCommand),
     /// Persistent window/global modals, secret vault, progress pill, runbooks, and cues.
     Modal(ModalCommand),
     /// Agents driving a paired phone's app.
@@ -195,6 +213,8 @@ pub enum ControlCommand {
         output: std::path::PathBuf,
     },
     Integrations(IntegrationsCommand),
+    /// What the app suggests doing next, outside any prompt.
+    Suggest(SuggestCommand),
 }
 
 /// The words that start a control command, with a one-line summary each,
@@ -226,6 +246,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     ("devices", "Open the Devices overview"),
     (
+        "display",
+        "Stream or capture remote host displays and ADB Android devices",
+    ),
+    (
         "machine",
         "Virtual machines: show, list, set up, suspend, or delete one",
     ),
@@ -249,8 +273,16 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     ("notes", "Notes kept on worktrees"),
     (
+        "library",
+        "Pictures, pages, files, and links sent in every chat",
+    ),
+    (
         "memory",
         "What agents learned about a repository, shared by its worktrees",
+    ),
+    (
+        "traces",
+        "Indexed agent session traces and which agents edited files in this worktree",
     ),
     (
         "demo",
@@ -267,7 +299,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Create a space on your last- or most-used backend, or manage closed spaces",
+        "Create a space on your last- or most-used backend, list or close other spaces, or manage closed ones",
     ),
     (
         "progress",
@@ -279,7 +311,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "checkpoint",
-        "Agent checkpoints of a checkout: list, take, diff, restore",
+        "Worktree history (list --json includes chat turn links), create, diff, restore",
     ),
     (
         "scripts",
@@ -340,11 +372,22 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Mods: list, reload, read logs, or check a mod folder",
     ),
     (
+        "review-service",
+        "Review services: list them, or check a server works with Sheprd",
+    ),
+    (
+        "suggest",
+        "Suggestions of what to do next: list, add, dismiss, show",
+    ),
+    (
         "modal",
         "Persistent window/global modals, secret vault, progress pill, runbooks, and cues",
     ),
     ("search", "Find a symbol or a file in the focused checkout"),
-    ("config", "Sheprd settings: path, get, set, reload, check"),
+    (
+        "config",
+        "Sheprd settings: path, list, search, get, set, unset, reload, check",
+    ),
     ("theme", "List or choose a color theme"),
     ("font", "List or choose the terminal font"),
     ("language", "The language Sheprd shows, or choose one"),
@@ -481,8 +524,11 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         ),
         "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
+        "library" => ControlCommand::Library(library::library(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        "traces" => ControlCommand::Traces(traces::command(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
+        "display" => ControlCommand::Display(display::display(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
@@ -537,6 +583,8 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
+        "review-service" => ControlCommand::ReviewService(reviews::command(args)?),
+        "suggest" => ControlCommand::Suggest(suggest::command(args)?),
         "modal" => ControlCommand::Modal(modal::command(args)?),
         "search" => {
             let files = match args.verb().as_ref().and_then(|verb| verb.to_str()) {

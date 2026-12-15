@@ -87,19 +87,26 @@ public struct IssueWorktrees: Hashable, Sendable {
             && github.repo.lowercased() == target.repo.lowercased()
     }
 
-    /// Default first prompt when the user opts in to referencing the GitHub
-    /// issue. Includes only the validated issue number, repository, and `https`
-    /// URL—never remote title or body text—so untrusted issue prose cannot
-    /// enter the agent's prompt.
-    public static func seedPrompt(
-        number: UInt64,
-        repository: String,
-        url: URL? = nil
-    ) -> String {
-        var lines = ["Work on GitHub issue #\(number) in \(repository)."]
-        if let url {
-            lines.append(url.absoluteString)
-        }
-        return lines.joined(separator: "\n")
+    /// The first prompt for a worktree made for this issue: `template`
+    /// (`IssuePrompt`, which the person can edit in Settings) rendered with
+    /// only the validated issue number, repository, and `https` URL, never
+    /// remote title or body text, so untrusted issue prose cannot enter the
+    /// agent's prompt.
+    public func firstPrompt(template: String = IssuePrompt.defaultTemplate, url: URL? = nil) -> String {
+        IssuePrompt.render(template, number: target.number, repository: target.repository, url: url)
+    }
+}
+
+extension IssueWorktrees {
+    /// A label is the cross-device fallback when the creator's exact link
+    /// isn't present. Never infer a write from a branch or a title.
+    public static func linkedIssue(_ workspace: Home.Workspace, confirmed: IssueTarget?) -> IssueTarget? {
+        guard let github = workspace.github, let host = GitHubHost(github.host),
+              let owner = PullRequestSearchAnswer.name(github.owner),
+              let repo = PullRequestSearchAnswer.name(github.repo) else { return nil }
+        if let confirmed, Self(target: confirmed).inRepository(workspace) { return confirmed }
+        guard let token = workspace.label.split(separator: " ").first, token.first == "#",
+              let number = UInt64(token.dropFirst()), number > 0, token == "#\(number)" else { return nil }
+        return IssueTarget(host: host, owner: owner, repo: repo, number: number)
     }
 }

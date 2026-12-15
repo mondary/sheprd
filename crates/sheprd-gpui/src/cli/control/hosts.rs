@@ -2,7 +2,7 @@
 use super::{Args, BatchCommand, CliError, ExecCommand, batch, exec, unknown};
 use sheprd_control_protocol::protocol::hosts::{PortAction, QueueOp};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrCommand {
     Status,
     Checks,
@@ -14,6 +14,13 @@ pub enum PrCommand {
     Merge,
     /// Open the merge queue confirmation.
     Queue(QueueOp),
+    /// Queue an asynchronous review of `url` (or the caller's branch's PR)
+    /// on `service`, or on every enabled review service that offers reviews.
+    Review {
+        url: Option<String>,
+        branch: Option<String>,
+        service: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +147,17 @@ pub(super) fn pr(args: &mut Args) -> Result<PrCommand, CliError> {
                 _ => return Err(unknown("pr queue", change)),
             })
         }
+        Some("review") => PrCommand::Review {
+            branch: args.text_option("--branch")?,
+            service: args.text_option("--service")?,
+            url: args.optional_text()?,
+        },
+        // `pr greptile`, from before review services: the Greptile service.
+        Some("greptile") => PrCommand::Review {
+            branch: args.text_option("--branch")?,
+            service: Some("greptile".to_owned()), // i18n: data
+            url: args.optional_text()?,
+        },
         _ => return Err(unknown("pr", verb)),
     })
 }

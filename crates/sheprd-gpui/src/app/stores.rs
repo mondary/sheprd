@@ -16,6 +16,7 @@ pub(crate) struct Stores {
     capacity: crate::capacity::Capacity,
     chat_drafts: crate::chat::drafts::Drafts,
     chat_modes: crate::chat::modes::Remembered,
+    chat_transcript_cache: crate::chat::cache::TranscriptCache,
     dispatch_history: crate::dispatch::History,
     fan_out_journal: crate::fan_out::Journal,
     group_layouts: crate::browser::Layouts,
@@ -28,7 +29,9 @@ pub(crate) struct Stores {
     #[cfg(feature = "moonframe")]
     project_groups: Groups,
     review_viewed: crate::review::Viewed,
+    suggestions: crate::suggestions::Store,
     taskbar: crate::taskbar::Taskbar,
+    tour_offer: crate::tour::Offer,
     window_state: Option<crate::window_state::WindowState>,
     workspace_usage: crate::workspace_usage::WorkspaceUsage,
     worktree_landing: crate::worktree_landing::Remembered,
@@ -37,8 +40,10 @@ pub(crate) struct Stores {
 
 impl Stores {
     /// Reads the user's stores when `personal`, else takes the defaults.
-    /// Fails only when another client holds the saved tabs, which this one
-    /// must not open beside it.
+    /// A personal app first settles whether it is the primary or a
+    /// secondary beside one ([`crate::instance`]); a secondary reads them
+    /// all but saves none. Fails only when the primary's saved tabs stay
+    /// held by another client, such as the remote control daemon.
     pub(crate) fn load(personal: bool) -> std::io::Result<Self> {
         fn read<T: Default>(personal: bool, load: impl FnOnce() -> T) -> T {
             if personal { load() } else { T::default() }
@@ -47,6 +52,7 @@ impl Stores {
             // The official app beside this one, for the version shown at the
             // status bar's right edge; it never writes that app's state.
             crate::official_app::refresh();
+            crate::instance::claim();
         }
         let browser_tabs = if personal {
             crate::browser::Store::load()?
@@ -69,6 +75,7 @@ impl Stores {
             capacity: read(personal, crate::capacity::Capacity::load),
             chat_drafts: read(personal, crate::chat::drafts::Drafts::load),
             chat_modes: read(personal, crate::chat::modes::Remembered::load),
+            chat_transcript_cache: read(personal, crate::chat::cache::TranscriptCache::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
             fan_out_journal: read(personal, crate::fan_out::Journal::load),
             group_layouts: read(personal, crate::browser::Layouts::load),
@@ -81,9 +88,11 @@ impl Stores {
             #[cfg(feature = "moonframe")]
             project_groups: read(personal, Groups::load),
             review_viewed: read(personal, crate::review::Viewed::load),
+            suggestions: read(personal, crate::suggestions::Store::load),
             // Whether the launcher is installed is read once here, never
             // while a window opens.
             taskbar: crate::taskbar::Taskbar::load(),
+            tour_offer: read(personal, crate::tour::Offer::load),
             window_state: personal.then(crate::window_state::WindowState::load),
             workspace_usage: read(personal, crate::workspace_usage::WorkspaceUsage::load),
             worktree_landing: read(personal, crate::worktree_landing::Remembered::load),
@@ -116,11 +125,14 @@ impl Stores {
         self.worktree_landing.install(cx);
         self.chat_modes.install(cx);
         self.chat_drafts.install(cx);
+        self.chat_transcript_cache.install(cx);
         self.fan_out_journal.install(cx);
         self.agent_skill.install_global(cx);
         self.app_rename.install(cx);
         self.keychain_grants.install(cx);
         self.taskbar.install(cx);
+        self.suggestions.install(cx);
+        self.tour_offer.install(cx);
         #[cfg(windows)]
         if let Some(jump_list) = self.jump_list {
             jump_list.install(cx);

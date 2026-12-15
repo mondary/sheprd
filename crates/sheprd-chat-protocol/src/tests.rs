@@ -2,12 +2,15 @@
 
 use super::*;
 
+mod action_button;
 mod activities;
 mod agents;
 mod assist;
 mod auto_accept;
 mod briefs;
 mod change;
+mod delta;
+mod directive;
 mod display;
 mod drafts;
 mod endpoint;
@@ -15,6 +18,7 @@ mod excerpt;
 mod frame;
 mod guests;
 mod harnesses;
+mod lazy_media;
 mod media;
 mod naming;
 mod next_step;
@@ -26,8 +30,12 @@ mod rail;
 mod revisions;
 mod sent_notes;
 mod settings;
+mod shortcut_hints;
+mod standing;
+mod switch;
 mod threads;
 mod wire;
+mod worktree_rail;
 
 fn text(id: u64, kind: fn(String) -> EntryKind, value: &str) -> Entry {
     Entry {

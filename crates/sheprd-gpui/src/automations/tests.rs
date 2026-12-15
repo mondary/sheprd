@@ -12,6 +12,8 @@ use std::{sync::Arc, time::SystemTime};
 mod actions;
 mod autostart;
 mod branding;
+mod cap;
+mod droplets;
 mod en_xa;
 mod local_update;
 mod notify;

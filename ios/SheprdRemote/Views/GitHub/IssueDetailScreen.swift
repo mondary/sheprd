@@ -8,6 +8,7 @@ import SwiftUI
 struct IssueDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     let target: IssueTarget
     let summary: IssueSummary
 
@@ -41,6 +42,14 @@ struct IssueDetailScreen: View {
         return held.reading
     }
 
+    private var isSample: Bool {
+        #if DEBUG
+        GitHubSample.enabled
+        #else
+        false
+        #endif
+    }
+
     private var page: URL? {
         reading.flatMap { PullRequestLink.https($0.detail.url) } ?? summary.url
     }
@@ -70,6 +79,11 @@ struct IssueDetailScreen: View {
                     .listRowInsets(EdgeInsets())
             }
             if let detail = reading?.detail {
+                if let login = reading?.viewerLogin, !login.isEmpty, !detail.id.isEmpty,
+                   target.host.name == "github.com", !model.fleet.demo, !isSample {
+                    IssueUpdates(issue: detail.id, login: login, refresh: load)
+                        .id([detail.id, login, String(GitHubDirect.shared.signOuts)])
+                }
                 IssueConversation(
                     detail: detail,
                     pendingReactions: reactions.pending,
@@ -109,7 +123,7 @@ struct IssueDetailScreen: View {
             ) { opened = $0 }
             .presentationDetents([.large])
         }
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .refreshable { await load() }
         .onAppear { GitHubDirect.shared.watchSignIn() }
         .task(id: Refresh(active: phase == .active, signOuts: GitHubDirect.shared.signOuts)) {
@@ -231,16 +245,12 @@ struct IssueDetailScreen: View {
 
     @ViewBuilder private var unavailable: some View {
         Section {
-            ContentUnavailableView {
-                Label("Not read from GitHub", systemImage: "lock")
-            } description: {
-                Text("Sign in to GitHub on this \(UIDevice.current.model), or share a computer's GitHub sign-in with it, to read the conversation here.")
-            } actions: {
-                if let page {
-                    Link(destination: page) { Label("Open on GitHub", systemImage: "safari") }
-                        .buttonStyle(.glassProminent)
-                }
-            }
+            EmptyState(
+                symbol: "lock",
+                title: "Not read from GitHub",
+                message: "Sign in to GitHub on this \(UIDevice.current.model), or share a computer's GitHub sign-in with it, to read the conversation here.",
+                primary: page.map { page in SurfaceAction(label: "Open on GitHub") { openURL(page) } }
+            )
         }
     }
 

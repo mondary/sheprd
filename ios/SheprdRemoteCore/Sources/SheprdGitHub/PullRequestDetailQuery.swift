@@ -43,7 +43,8 @@ struct PullRequestDetailQuery: Sendable, Equatable {
           viewerCanReact
           reactionGroups { content viewerHasReacted reactors { totalCount } }
           additions deletions changedFiles baseRefName headRefName headRepositoryOwner { login }
-          headRefOid mergeable mergeStateStatus isInMergeQueue
+          commits { totalCount }
+          headRefOid baseRefOid mergeable mergeStateStatus isInMergeQueue
           author { login }
           reviewRequests(first: \(reviewerLimit)) { nodes { requestedReviewer { \(reviewee) } } }
           latestReviews(first: \(reviewerLimit)) { nodes { state author { login } } }
@@ -184,7 +185,10 @@ enum PullRequestDetailAnswer {
         var baseRefName: String?
         var headRefName: String?
         var headRepositoryOwner: Login?
+        struct Commits: Decodable { var totalCount: Int? }
+        var commits: Commits?
         var headRefOid: String?
+        var baseRefOid: String?
         var mergeable: String?
         var mergeStateStatus: String?
         var isInMergeQueue: Bool?
@@ -249,7 +253,7 @@ enum PullRequestDetailAnswer {
             guard PullRequestMergeMutation.validOid(oid) else { return nil }
             let writers: Set<String> = ["ADMIN", "MAINTAIN", "WRITE"]
             return PullRequestDetail.Merge(
-                headOid: oid,
+                headOid: oid, baseOid: baseRefOid, commitCount: commits?.totalCount,
                 mergeable: mergeable.flatMap(GitHubPullRequest.Mergeable.init(rawValue:)) ?? .unknown,
                 state: mergeStateStatus.flatMap(GitHubPullRequest.MergeState.init(rawValue:)) ?? .unknown,
                 inMergeQueue: isInMergeQueue ?? false,

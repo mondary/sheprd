@@ -63,11 +63,25 @@ impl Links {
         }
     }
 
-    pub(in crate::chat::view) fn open_attachment(&self, destination: &str, cx: &mut App) {
-        self.open_with(destination, true, cx);
+    /// Whether a click on `destination` would open anything: in a chat from
+    /// another host only a web link or one naming its host does, as its files, shared files, and
+    /// `sheprd://` ids are that host's.
+    pub(in crate::chat::view) fn opens(&self, destination: &str) -> bool {
+        self.local
+            || crate::browser::WebUrl::try_from(destination).is_ok()
+            || crate::chat::screen_link::host(destination).is_some()
     }
 
-    pub(super) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
+    pub(in crate::chat::view) fn open_attachment(
+        &self,
+        destination: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.open_with(destination, true, window, cx);
+    }
+
+    pub(in crate::chat::view) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
         use sheprd_remote_control::app::shared_files;
         if let Some(key) = shared_files::link_key(destination) {
             if self.local
@@ -75,28 +89,35 @@ impl Links {
                 && let Some(path) = shared_files::resolve(&dir, key)
                 && let Some(path) = path.to_str()
             {
-                self.open_with(path, true, cx);
+                self.open_with(path, true, window, cx);
             }
             return;
         }
         if let Some(target) = crate::chat::screen_link::target(destination) {
+            if let Some(host) = crate::chat::screen_link::host(destination) {
+                let _ = self.view.update(cx, |view, cx| {
+                    view.open_place(&host, &target, window, cx);
+                });
+                return;
+            }
             self.open_screen(&target, window, cx);
             return;
         }
-        self.open_with(destination, matches!(self.mode, Mode::Attachment), cx);
+        self.open_with(
+            destination,
+            matches!(self.mode, Mode::Attachment),
+            window,
+            cx,
+        );
     }
 
-    fn open_with(&self, destination: &str, system: bool, cx: &mut App) {
+    fn open_with(&self, destination: &str, attachment: bool, window: &mut Window, cx: &mut App) {
         if let Ok(url) = crate::browser::WebUrl::try_from(destination) {
             cx.open_url(url.as_str());
             return;
         }
         self.with_file(destination, cx, |view, file, cx| {
-            view.open_file_link(
-                file,
-                !system && view.config.open_files_in == crate::config::FileTarget::Editor,
-                cx,
-            );
+            view.open_chat_link(file, attachment, window, cx);
         });
     }
 
@@ -138,11 +159,42 @@ impl Links {
         });
     }
 
+    pub(in crate::chat::view) fn open_outside(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            if view
+                .chats
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.state(&file.pane_id, &file.path).is_some())
+            {
+                view.chats.audio = None;
+                cx.notify();
+            }
+            view.open_file_link(file, false, cx);
+        });
+    }
+
     /// Selects an attachment's file in the system file manager, under the
     /// same session fence as opening it.
     pub(in crate::chat::view) fn reveal_attachment(&self, destination: &str, cx: &mut App) {
         self.with_file(destination, cx, |view, file, cx| {
             view.reveal_file_link(file, cx);
+        });
+    }
+
+    /// Saves a copy of a local file attachment via the native save dialog,
+    /// under the same session fence as opening it.
+    pub(in crate::chat::view) fn download_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.download_file_link(file, cx);
+        });
+    }
+
+    /// Copies a local file attachment to the pasteboard, under the same
+    /// session fence as opening it.
+    pub(in crate::chat::view) fn copy_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.copy_file_link(file, cx);
         });
     }
 

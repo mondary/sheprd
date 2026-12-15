@@ -273,3 +273,113 @@ fn older_daemon_without_metadata_still_matches_same_ordered_entries() {
     assert!(!same_or_stripped(&reordered, &local));
     assert!(!same_or_stripped(&nonzero, &local));
 }
+
+fn issue_prompt() -> TextShortcut {
+    shortcut(
+        ISSUE_PROMPT_ID,
+        "Issue worktree prompt",
+        "Work on {repository}#{number}: {url}",
+    )
+}
+
+#[test]
+fn the_issue_prompt_is_reserved_kept_and_not_visible() {
+    assert!(issue_prompt().is_reserved());
+    assert!(!shortcut("a", "", "go").is_reserved());
+    let list = TextShortcuts::new([shortcut("a", "", "go"), issue_prompt()], 1);
+    assert_eq!(list.shortcuts.len(), 2, "kept like any shortcut");
+    let shown: Vec<_> = list.visible().map(|own| own.id.as_str()).collect();
+    assert_eq!(shown, ["a"]);
+}
+
+#[test]
+fn the_issue_prompt_records_no_use() {
+    let list = [shortcut("a", "", "go"), issue_prompt()];
+    for sort in [ShortcutSort::MostUsed, ShortcutSort::Manual] {
+        assert_eq!(record_use(&list, sort, ISSUE_PROMPT_ID), None);
+        let next = record_use(&list, sort, "a").unwrap();
+        assert!(
+            next.iter()
+                .any(|own| own.id == ISSUE_PROMPT_ID && own.uses == 0)
+        );
+    }
+}
+
+#[test]
+fn moving_skips_the_hidden_issue_prompt() {
+    let list = [
+        shortcut("a", "", "go"),
+        issue_prompt(),
+        shortcut("b", "", "stop"),
+    ];
+    let ids =
+        |list: &[TextShortcut]| -> Vec<String> { list.iter().map(|own| own.id.clone()).collect() };
+    // `b` trades places with `a`, the shortcut shown above it; the prompt
+    // stays put.
+    let up = move_shortcut(&list, "b", true);
+    assert_eq!(ids(&up), ["b", ISSUE_PROMPT_ID, "a"]);
+    let down = move_shortcut(&list, "a", false);
+    assert_eq!(ids(&down), ["b", ISSUE_PROMPT_ID, "a"]);
+    // At the ends of what is shown, nothing moves.
+    let first = [issue_prompt(), shortcut("a", "", "go")];
+    assert_eq!(
+        ids(&move_shortcut(&first, "a", true)),
+        [ISSUE_PROMPT_ID, "a"]
+    );
+    // The prompt itself is never moved.
+    assert_eq!(
+        ids(&move_shortcut(&list, ISSUE_PROMPT_ID, true)),
+        ids(&list)
+    );
+}
+
+#[test]
+fn pinning_and_sorting_keep_the_issue_prompt() {
+    let list = [shortcut("a", "", "go"), issue_prompt()];
+    let pinned = toggle_pin(&list, ShortcutSort::MostUsed, "a").unwrap();
+    assert!(pinned.contains(&issue_prompt()));
+    let manual = TextShortcuts::with_sort(pinned, ShortcutSort::Manual, 2);
+    assert!(manual.shortcuts.contains(&issue_prompt()));
+}
+
+#[test]
+fn hints_list_pinned_then_most_used_without_the_issue_prompt() {
+    let mut list = TextShortcuts::with_sort(
+        [
+            used("rare", "Rare", "r", 1),
+            shortcut(ISSUE_PROMPT_ID, "Issue", "{number}"),
+            used("often", "", "Carry on with the plan", 9),
+            pinned("pin", "Pinned", "p", 0),
+        ],
+        ShortcutSort::Manual,
+        1,
+    );
+    list.shortcuts
+        .extend((0..20).map(|n| shortcut(&format!("n{n}"), "More", "m")));
+    let hints = list.hints();
+    let ids: Vec<&str> = hints.iter().map(|hint| hint.id.as_str()).collect();
+    assert_eq!(&ids[..3], ["pin", "often", "rare"]);
+    assert_eq!(hints[1].title, "Carry on with the plan");
+    assert_eq!(
+        hints.len(),
+        sheprd_chat_protocol::shortcut_hint::MAX_SHORTCUT_HINTS
+    );
+    assert!(!ids.contains(&ISSUE_PROMPT_ID));
+}
+
+#[test]
+fn a_suggestion_names_a_shortcut_this_list_holds() {
+    let list = TextShortcuts::new([shortcut("ship", "Ship", "Commit, push, open a PR")], 1);
+    assert_eq!(
+        list.named_by("shortcut:ship").map(|s| s.text.as_str()),
+        Some("Commit, push, open a PR")
+    );
+    assert!(list.named_by("shortcut:gone").is_none());
+    assert!(list.named_by("Ship").is_none());
+    let reserved = TextShortcuts::new([shortcut(ISSUE_PROMPT_ID, "", "x")], 1);
+    assert!(
+        reserved
+            .named_by(&format!("shortcut:{ISSUE_PROMPT_ID}"))
+            .is_none()
+    );
+}

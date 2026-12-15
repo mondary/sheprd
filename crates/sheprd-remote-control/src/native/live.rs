@@ -362,14 +362,18 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut pull_requests = state.pull_requests.subscribe();
     let mut browser_tabs = state.browser_tabs.subscribe();
     let mut machines = state.machines.subscribe();
+    let mut displays = state.displays.subscribe();
+    let mut secrets = state.vault.commands.watch();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
+    let mut recent_workspace = state.recent_workspace.subscribe();
     let mut labels = state.labels.subscribe();
     let mut favorites = state.favorites.subscribe();
     let mut opened = state.opened.changed();
     let mut lending = state.lending.watch();
     let mut previews = state.previews.watch();
+    let mut signing = state.signing.watch();
     let mut sent = None;
     loop {
         state.lending.checkouts.want();
@@ -392,11 +396,15 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = pull_requests.changed() => if changed.is_err() { return } else { break },
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
                 changed = machines.changed() => if changed.is_err() { return } else { break },
+                changed = displays.changed() => if changed.is_err() { return } else { break },
+                changed = secrets.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
+                changed = recent_workspace.changed() => if changed.is_err() { return } else { break },
                 changed = labels.changed() => if changed.is_err() { return } else { break },
                 changed = favorites.changed() => if changed.is_err() { return } else { break },
                 changed = opened.changed() => if changed.is_err() { return } else { break },
+                changed = signing.changed() => if changed.is_err() { return } else { break },
                 changed = previews.changed() => if changed.is_err() { return } else { break },
                 changed = lending.changed() => if changed { break } else { return },
                 // A stopped sampler leaves the last figures standing.
@@ -415,7 +423,8 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
 fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
     match event {
         Event::Change { change, cursor }
-            if (!drafts && matches!(*change, Change::Draft { .. }))
+            if matches!(*change, Change::Inbox { .. })
+                || (!drafts && matches!(*change, Change::Draft { .. }))
                 || (!auth && matches!(*change, Change::Auth { .. })) =>
         {
             let count = link.read(|transcript| transcript.clients);

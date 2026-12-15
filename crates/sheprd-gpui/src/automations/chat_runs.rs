@@ -142,7 +142,7 @@ pub(crate) fn offered(status: &Status, cwd: Option<&str>) -> Vec<ChatAutomation>
 }
 
 /// The newest run of `script` that `status` names anywhere.
-fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
+pub(crate) fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
     status
         .runs
         .iter()
@@ -157,7 +157,7 @@ fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
 /// checkout, or in one of the worktrees Herdr makes for it
 /// (`~/.herdr/worktrees/REPO/BRANCH`). Reading Git on the host would say
 /// for sure, but drawing may not wait on a host.
-fn belongs(repo: &str, cwd: &str) -> bool {
+pub(crate) fn belongs(repo: &str, cwd: &str) -> bool {
     let repo = repo.trim_end_matches('/');
     let cwd = cwd.trim_end_matches('/');
     if repo.is_empty() {
@@ -243,8 +243,8 @@ impl ChatRun {
         }
     }
 
-    /// A run read to its end, for tests that draw its strip without a host.
-    #[cfg(test)]
+    /// A run read to its end, for tests and preview fixtures without a host.
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn read_for_test(machine: Machine, name: &str, detail: RunDetail) -> Self {
         Self {
             machine,
@@ -293,16 +293,34 @@ impl ChatRun {
     }
 }
 
-/// Each chat's Run scope and last run, by the chat's key in the window.
+/// Most dismissed run IDs remembered per chat pane so cleared cards stay hidden.
+const MAX_DISMISSED: usize = 64;
+
+/// Each chat's Run scope, last run, and dismissed run IDs, by the chat's key in the window.
 #[derive(Default)]
 pub(crate) struct ChatRuns {
     pub(crate) scope: HashMap<String, Scope>,
     pub(crate) runs: HashMap<String, ChatRun>,
+    pub(crate) dismissed: HashMap<String, Vec<i64>>,
 }
 
 impl ChatRuns {
     pub(crate) fn scope(&self, pane: &str) -> Scope {
         self.scope.get(pane).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn dismiss(&mut self, pane: &str, run_id: i64) {
+        let list = self.dismissed.entry(pane.to_owned()).or_default();
+        if !list.contains(&run_id) {
+            if list.len() >= MAX_DISMISSED {
+                list.remove(0);
+            }
+            list.push(run_id);
+        }
+    }
+
+    pub(crate) fn dismissed(&self, pane: &str) -> &[i64] {
+        self.dismissed.get(pane).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -314,7 +332,7 @@ pub(crate) enum Mark {
     Wait,
 }
 
-/// One `pr_check` step as the strip shows it.
+/// One `pr_check` or `pr_land` step as the strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CheckRow {
     pub(crate) label: String,
@@ -332,7 +350,7 @@ pub(crate) enum Outcome {
     Passed,
     /// Ended having prompted an agent about a failing check.
     Prompted,
-    /// Stopped, halted, failed, or never started.
+    /// Stopped, halted, failed, never started, or left its PR unmerged.
     Failed,
 }
 
@@ -354,6 +372,7 @@ pub(crate) fn strip(run: &ChatRun) -> Strip {
         .as_ref()
         .map_or(&[][..], |detail| &detail.steps[..]);
     let mut prompted = false;
+    let mut not_merged = false;
     let mut prs: Vec<String> = Vec::new();
     let mut checks = Vec::new();
     for step in steps {
@@ -369,14 +388,19 @@ pub(crate) fn strip(run: &ChatRun) -> Strip {
         if step.kind == "prompt_agent" && step.state == StepState::Succeeded {
             prompted = true;
         }
-        if step.kind != "pr_check" {
-            continue;
-        }
-        let requirement = rest
-            .strip_prefix("pr_check ")
-            .and_then(|rest| rest.split([':', ' ', ',']).next())
-            .unwrap_or_default();
-        let mut label = check_label(requirement);
+        let mut label = match step.kind.as_str() {
+            "pr_check" => check_label(
+                rest.strip_prefix("pr_check ")
+                    .and_then(|rest| rest.split([':', ' ', ',']).next())
+                    .unwrap_or_default(),
+            ),
+            "pr_land" => {
+                // The script goes on to tell the person, so the run completes.
+                not_merged |= matches!(step.state, StepState::Failed | StepState::Halted);
+                fl!("chat-automations-check-merged")
+            }
+            _ => continue,
+        };
         if prs.len() > 1
             && let Some(pr) = &pr
         {
@@ -409,6 +433,7 @@ pub(crate) fn strip(run: &ChatRun) -> Strip {
         // agent is not known, so it reads as running until they are.
         Some(_) if !run.finished() => Outcome::Running,
         Some(RunState::Running) => Outcome::Running,
+        Some(RunState::Completed) if not_merged => Outcome::Failed,
         Some(RunState::Completed) if prompted => Outcome::Prompted,
         Some(RunState::Completed) => Outcome::Passed,
         Some(RunState::Stopped | RunState::Halted | RunState::Failed | RunState::Interrupted) => {

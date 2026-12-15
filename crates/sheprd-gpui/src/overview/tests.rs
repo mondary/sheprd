@@ -12,6 +12,7 @@ mod core_closed;
 mod core_open;
 mod en_xa;
 mod excerpt;
+mod headline;
 mod host_disk;
 mod hosts;
 mod idle_fold;
@@ -22,12 +23,15 @@ mod page;
 mod place;
 mod poll;
 mod presets;
+mod pull_number;
 mod replies;
+mod runs;
 // Only these clients open the dialog; see `pane_move::refusal`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod reply_dialog;
 mod sections;
 mod selection;
+mod triage;
 
 use super::{Key, Open, Row, State, model::Pr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -45,6 +49,7 @@ fn row(agent: &str, state: State) -> Row {
         key: key(agent),
         state,
         title: format!("{agent} task"),
+        said: None,
         detail: agent.into(),
         identity: Some("claude".into()),
         workspace: "herdr".into(),

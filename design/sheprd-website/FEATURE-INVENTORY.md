@@ -1,5 +1,28 @@
 # Sheprd feature inventory
 
+## Current homepage
+
+The [published directory](../../website/site/assets/features.js) keeps the
+individual entries. The table below records the sources for the December
+homepage update against `573f20cf5`. **In source** means that the feature
+exists in the checkout and availability may vary by build. **Closed beta**
+is the Android distribution channel. The iPhone and iPad install link
+goes to the [TestFlight beta](https://sheprd.org/testflight/). The
+[App Store](https://sheprd.org/ios/) version gets updates later.
+
+| Area | Coverage and sources |
+| --- | --- |
+| Terminals and worktrees | [Herdr and tmux](../../website/docs/terminals.md), [T3 Code, first prompts and backend selection](../../website/docs/worktrees.md), [session transfer](../../website/docs/teleport.md) |
+| Chats | [Agents, voice, context and resume](../../website/docs/chat.md), [interactive replies, suggestions and actions](../../docs/rich-chat.md), [editor, switching, queue and PR controls](../../crates/sheprd-gpui/src/chat/) |
+| History | [Repository memory, labels and search](../../docs/cli.md), [Library](../../docs/library.md), [Traces](../../docs/traces.md) |
+| Tools and automation | [MCP gateway](../../docs/mcp-gateway.md), [mobile MCP](../../docs/mobile-mcp.md), [commit reviews, issues, PRs and caps](../../docs/automations.md), [CLI, panels and settings](../../docs/cli.md) |
+| Computers | [Pairing and workspaces](../../website/docs/remote-control.md), [relays](../../website/docs/relays.md), [virtual machines, streaming, recording and reviews](../../crates/sheprd-gpui/README.md), [desktop differences](../../website/docs/platforms.md) |
+| Sharing | [Live links and encrypted snapshots](../../docs/cli.md), [read-only session viewer](../../docs/session-sharing/implementation.md), [guest prompts through external tools](../../docs/chat-guests.md) |
+| Mobile | [iOS and iPadOS](../../ios/README.md), [Android](../../android/README.md), [signing](../../crates/sheprd-acp/src/signing.rs), [vault requests](../../docs/cli.md) |
+| Usage and settings | [Tokens, cost, plan credit, hardware history and Replay](../../docs/usage.md), [languages](../../docs/i18n.md), [updates](../../docs/updating.md) |
+
+## Original mockup research
+
 Source-backed inventory for the sheprd.org mockups. Researched read-only at
 commit `8e03793da` (2026-11-02, latest release `v20261102.2`) on 2026-11-03.
 The mockups' feature directory (`assets/features.js`) is a condensed view of
@@ -76,7 +99,7 @@ Rust and 8,000+ tests" — always next to what those crates *do*.
 | The one remote install: Herdr's own installer (`curl -fsSL https://herdr.dev/install.sh \| sh`) runs on new cloud machines, and only with the user's "Install Herdr" switch on. | GR:488-494 |
 | Upstream projects: Herdr at https://github.com/herdrdev/herdr (herdr.dev), and herdr-core ("Herdr 2") at https://github.com/herdrdev/herdr-core. | NOTICE, `crates/herdr-core-client/README.md:3` |
 | Attribution: Apache-2.0 (Copyright 2026 Fabien Penso). Parts of `herdr-protocol`, the shared settings schema, theme palettes, status indicators, and the Done/Request sounds are adapted from Herdr (Apache-2.0). Usage providers are ported from CodexBar (MIT). GitHub integration references Arbor (`GITHUB-NOTICE.md`). | R:497-501, `NOTICE`, `crates/herdr-protocol/NOTICE.md`, `docs/usage-providers.md:10-13` |
-| Built on Rust 1.99.0 and GPUI 0.3.10 (the `gpui-pre` crate). | R:273-276 |
+| Built on Rust 1.100.1 and GPUI 0.3.0. | R:273-276 |
 | Versions are calendar-based: `YYYYMMDD.COUNTER`, tagged `vYYYYMMDD.COUNTER`. | GR:146-150, `scripts/release/package-windows.py:40` |
 | The current site at herdrui.dev uses the title "Herdr UI: a native window for the Herdr daemon" and the H1 "Herdr's TUI is great." Its description: "the window adds dispatch from issues, side-by-side review, checkpoints, Teleport and a Devices overview." | `site/index.html` |
 
@@ -239,7 +262,7 @@ Rust and 8,000+ tests" — always next to what those crates *do*.
 | Browser tabs | Native web views beside the terminals (WebKit on macOS, WebView2 on Windows). http and https only, downloads refused, zoom 50-300%. | GR:2940-3001 | macOS and Windows. **Linux: no embedded pages**, opens the system browser (GR:3000-3001). Plan: `docs/linux-browser-plan.md` (planned) |
 | Agents open pages | `herdr-gpui browser open URL\|file.html`. Local files open in a split beside the agent. SSH-host agents use a shim. | GR:3219-3285, CLI:98-104 | macOS/Windows (Linux: web URLs only, through the system browser) |
 | Page annotations and picks | Pick elements, select text, or draw regions, then write notes and "Send to agent". Screenshots on macOS. Edit, resend, or withdraw notes. | GR:3003-3079, R:66-68 | macOS/Windows. Screenshots macOS only |
-| Local pages, explainer kit, page results | A private `herdr-preview:` scheme. Kit CSS/JS with theme colours. `herdr.send()` for mockup "Pick" results. | GR:3205-3217, 3287-3298, 3066-3079 | macOS/Windows |
+| Local pages, explainer kit, page results | A private `herdr-preview:` scheme. Kit CSS/JS with theme colours. `sheprd.send()` for mockup "Pick" results. | GR:3205-3217, 3287-3298, 3066-3079 | macOS/Windows |
 | `browser text` and `browser screenshot` | The page's text, and a PNG for agents. | CLI:103-104 | Screenshots macOS only |
 | VS Code tab | Runs `code serve-web` itself or uses your own address. One VS Code tab per space. | GR:3421-3539 | macOS/Windows (no Linux). Local folders only |
 | px0 tab | The px0 review workbench in a tab. | GR:3541-3581, CLI:111-118 | macOS/Windows, local workspaces only |

@@ -2,6 +2,18 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.12] - 2026-12-15
+
+### Changed
+
+- Synced `pk/app` onto upstream main `537f85ba8` (1,821 commits, including official stable `20261211.129` and the beta line up to `20261214.249`): all upstream fixes and features are in the PK build (CI on the default branch in Details, new Moonframe layouts, announce/review/remote-signing features, etc.).
+- Upstream's pane directional moves (`#1816`), per-side Details split state (`#2066`), Material icons provider (now native Rust, no `material.py`), Browser store refactor and new About layout are merged with the PK adjustments.
+
+### Fixed
+
+- Every PK feature is kept across the sync: Spaces groups/Today/search/status filters and the PK status bar chips, Details icon at the foot, Sessions tab, project size pill, commit graph and GitHub link, resizable Details (240–640 px) with fixed titlebar toggle, PK theme/creator profile, isolated PK profile/state/socket/files, Cmd-click rendered HTML, Edge Light probe, keep-awake on launch, and the separate PK version click.
+- The local Moonframe profile no longer overrides the `material` provider with `material.py`; the app's native provider reads `~/.config/sheprd-moonframe/material` directly.
+
 ## [2026.12.11] - 2026-12-11
 
 ### Fixed

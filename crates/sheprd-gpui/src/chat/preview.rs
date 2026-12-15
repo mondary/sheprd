@@ -30,6 +30,7 @@ mod attachments;
 mod capture;
 use capture::save;
 mod continued;
+mod credit;
 mod effects;
 mod guests;
 mod input_resize;
@@ -40,8 +41,10 @@ mod questions;
 mod rail_panels;
 mod resume;
 mod running;
+mod samples;
 mod scroll;
 mod selection;
+mod sign_in;
 mod states;
 mod steps;
 
@@ -102,8 +105,12 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
-    /// A PNG the agent shows at the end of the conversation.
+    /// The composer shows as the long-form editor: `write`, `preview`, or
+    /// `more` (writing, with the toolbar's "…" menu open).
+    long_form: Option<String>,
+    /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
+    caption: Option<String>,
     hold: Duration,
     layout: ChatLayoutMode,
     light: bool,
@@ -135,6 +142,9 @@ impl Options {
                 | "attachments"
                 | "files"
                 | "guests"
+                | "sign-in"
+                | "sign-in-before"
+                | "sign-in-progress"
                 | "questions"
                 | "selection"
                 | "user"
@@ -159,23 +169,37 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "pull-requests-ci"
+                | "pull-requests-ready"
+                | "pull-requests-auto"
                 | "rail-panels"
+                | "rail-panels-checks"
+                | "rail-panels-checks-running"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
+                | "rail-panels-worktree"
+                | "rail-panels-worktree-customize"
                 | "resume"
                 | "running"
                 | "running-open"
                 | "running-rail"
+                | "credit"
+                | "credit-before"
+                | "credit-model"
+                | "credit-thinking"
                 | "steps"
                 | "steps-open"
                 | "state-completed"
+                | "state-next"
+                | "state-next-shortcut"
                 | "state-failed"
+                | "state-handoff"
                 | "state-stopped"
                 | "state-waiting"
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -211,7 +235,9 @@ impl Options {
             case,
             capture: std::env::var_os("HERDR_TEST_RICH_CHAT_CAPTURE").map(PathBuf::from),
             draft: std::env::var("HERDR_TEST_RICH_CHAT_DRAFT").ok(),
+            long_form: std::env::var("HERDR_TEST_RICH_CHAT_LONG_FORM").ok(),
             picture: std::env::var_os("HERDR_TEST_RICH_CHAT_PICTURE").map(PathBuf::from),
+            caption: std::env::var("HERDR_TEST_RICH_CHAT_CAPTION").ok(),
             hold: Duration::from_millis(hold),
             layout,
             max_width,
@@ -473,6 +499,8 @@ fn install(
         "files" => attachments::files()?,
         "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
+        "state-next" => "Tests pass: 214 of 214. Nothing is committed yet.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too".to_owned(), // i18n: data
+        "state-next-shortcut" => states::with_shortcut(cx),
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
         _ => MATH.to_owned(),
@@ -530,6 +558,9 @@ fn install(
     if options.case == "guests" {
         guests::apply(&mut transcript);
     }
+    if options.case.starts_with("sign-in") {
+        sign_in::apply(&mut transcript, &options.case);
+    }
     if options.working {
         transcript.turn = Some(sheprd_chat_protocol::Turn {
             started_ms: super::now_ms().saturating_sub(12_000),
@@ -539,7 +570,7 @@ fn install(
         transcript.entries = steps::tool_pane();
     }
     if options.case == "tools" {
-        transcript.entries = tool_entries();
+        transcript.entries = samples::tool_entries();
     }
     if options.case.starts_with("scroll-") {
         transcript.entries = scroll::entries(options.case == "scroll-diagrams");
@@ -551,13 +582,20 @@ fn install(
         transcript.entries = progress::entries(options.case == "progress");
     }
     if options.case.starts_with("pull-requests") {
-        pull_requests::apply(&mut transcript, options.case == "pull-requests");
+        pull_requests::apply(&mut transcript, &options.case);
     }
     if options.case.starts_with("rail-panels") {
         rail_panels::apply(&mut transcript, &options.case);
     }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
+    }
+    if options.case.starts_with("credit") {
+        credit::apply(&mut transcript);
+        // Before: the same chat as the app drew it without an estimate.
+        if options.case != "credit-before" {
+            credit::seed(cx);
+        }
     }
     if options.case.starts_with("running") {
         running::apply(
@@ -570,10 +608,10 @@ fn install(
         states::apply(&options.case, &mut transcript, super::now_ms());
     }
     if options.case == "turns" {
-        transcript.entries = earlier_turns();
+        transcript.entries = samples::earlier_turns();
         transcript
             .entries
-            .extend(tool_entries().into_iter().map(|mut entry| {
+            .extend(samples::tool_entries().into_iter().map(|mut entry| {
                 entry.id = EntryId(entry.id.0 + 10);
                 entry
             }));
@@ -595,7 +633,7 @@ fn install(
                 author: sheprd_chat_protocol::Author::Agent,
                 image: sheprd_chat_protocol::Image::new("image/png", data)
                     .context("the preview picture is not a usable PNG")?,
-                caption: None,
+                caption: options.caption.clone(),
             },
         });
     }
@@ -685,17 +723,20 @@ fn install(
         pane.rail = true;
         if options.case.starts_with("rail-panels") {
             pane.rail_state.pinned_open = true;
-            pane.rail_state.customize_open = options.case == "rail-panels-customize";
+            pane.rail_state.customize_open = options.case.ends_with("-customize");
             view.chat_rail_width.restore(Some(340.));
         }
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(&mut view.menu.pr_cache);
+        pull_requests::seed(view, PANE, &options.case);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {
         rail_panels::seed(&mut view.menu.pr_cache);
+    }
+    if options.case.starts_with("rail-panels-worktree") {
+        rail_panels::seed_automations(&mut view.automations, PANE);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"
@@ -723,6 +764,17 @@ fn install(
             }
             input
         });
+        if let Some(mode) = &options.long_form {
+            let text = options.draft.clone().unwrap_or_default();
+            input.update(cx, |input, cx| input.set_fill(true, cx));
+            if let Some(pane) = view.chats.pane_mut(PANE) {
+                pane.long_form.open = true;
+                pane.long_form.preview = mode == "preview";
+                pane.long_form.more = mode == "more";
+                // The fixture keeps no drafts on disk; show the saved state.
+                pane.long_form.sync(&text, super::drafts::Kept::Saved);
+            }
+        }
         if let Some(pane) = view.chats.pane_mut(PANE) {
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();
@@ -730,6 +782,14 @@ fn install(
     }
     if options.case == "resume" {
         view.open_chat_resume(PANE, window, cx);
+    }
+    if let Some(setting) = match options.case.as_str() {
+        "credit-model" => Some("model"),
+        "credit-thinking" => Some("effort"),
+        _ => None,
+    } {
+        let menu = super::chats::Menu::Setting(setting.into());
+        view.toggle_chat_menu(PANE, menu, window, cx);
     }
     window.set_window_title("Sheprd · Rich chat preview"); // i18n: data
     window.resize(size(
@@ -875,115 +935,4 @@ fn visuals_ready(view: &SheprdWindow) -> Result<bool> {
         }
     }
     Ok(true)
-}
-
-/// Two finished exchanges before [`tool_entries`], for how a layout sets
-/// what is no longer current.
-fn earlier_turns() -> Vec<Entry> {
-    let user = |id, text: &str| Entry {
-        id: EntryId(id),
-        kind: EntryKind::User {
-            guest: None,
-            text: text.into(),
-            files: 0,
-            note: None,
-        },
-    };
-    let agent = |id, text: &str| Entry {
-        id: EntryId(id),
-        kind: EntryKind::Agent { text: text.into() },
-    };
-    vec![
-        user(
-            1,
-            "I can't drag and drop a screenshot on this field in agent mode, is it supposed to work?", // i18n: data
-        ),
-        agent(
-            2,
-            "Yes, it is supposed to work. The chat view is drawn over the terminal and blocks the mouse, so the terminal's drop handler never ran. The chat now takes the drop itself.", // i18n: data
-        ),
-        user(3, "Copy the screenshot and paste it does not work either."), // i18n: data
-        agent(
-            4,
-            "The composer's paste only read text. A copied screenshot is now saved to a private file and attached, and copied Finder files attach instead of pasting their names.", // i18n: data
-        ),
-    ]
-}
-
-/// A turn that runs commands, reads and edits files, and fails a test
-/// before it answers, for the way tool calls and their output read.
-fn tool_entries() -> Vec<Entry> {
-    use sheprd_chat_protocol::{Tool, ToolContent, ToolKind, ToolStatus};
-    let tool = |id, kind, status, title: &str, locations: &[&str], content| Entry {
-        id: EntryId(id),
-        kind: EntryKind::Tool(Tool {
-            call_id: format!("call-{id}"),
-            content,
-            kind,
-            locations: locations.iter().map(|path| (*path).to_owned()).collect(),
-            parent: None,
-            started_ms: None,
-            status,
-            title: title.into(),
-        }),
-    };
-    let text = |text: &str| vec![ToolContent::Text { text: text.into() }];
-    vec![
-        Entry {
-            id: EntryId(1),
-            kind: EntryKind::User { guest: None,
-                text: "Why does the send button stay pink when the box is empty?".into(), // i18n: data
-                files: 0,
-                note: None,
-            },
-        },
-        Entry {
-            id: EntryId(2),
-            kind: EntryKind::Agent {
-                text: "I'll check the composer's button state and run its tests.".into(), // i18n: data
-            },
-        },
-        tool(
-            3,
-            ToolKind::Execute,
-            ToolStatus::Completed,
-            "`cargo test -p sheprd-gpui --bins chat::tests::stop`", // i18n: data
-            &[],
-            text("running 3 tests\ntest chat::tests::stop::the_send_button_stops_a_running_turn ... ok\ntest chat::tests::stop::a_written_prompt_turns_stop_back_into_send ... ok\ntest chat::tests::stop::send_stays_off_until_something_is_written ... FAILED\n\nfailures:\n    send button was Send, expected Off\n\ntest result: FAILED. 2 passed; 1 failed"), // i18n: data
-        ),
-        tool(
-            4,
-            ToolKind::Read,
-            ToolStatus::Completed,
-            "Read crates/sheprd-gpui/src/chat/view/composer.rs", // i18n: data
-            &["crates/sheprd-gpui/src/chat/view/composer.rs:191"],
-            text("let send = match chat.send {\n    SendButton::Stop => round(\"chat-stop\"),\n    SendButton::Send | SendButton::Off => round(\"chat-send\"),\n};"), // i18n: data
-        ),
-        tool(
-            5,
-            ToolKind::Edit,
-            ToolStatus::Completed,
-            "Edit crates/sheprd-gpui/src/chat/chats.rs", // i18n: data
-            &["crates/sheprd-gpui/src/chat/chats.rs:172"],
-            vec![ToolContent::Diff {
-                new: "let drafted = !text.trim().is_empty();".into(), // i18n: data
-                old: Some("let drafted = true;".into()), // i18n: data
-                path: "crates/sheprd-gpui/src/chat/chats.rs".into(),
-            }],
-        ),
-        tool(
-            6,
-            ToolKind::Execute,
-            ToolStatus::Failed,
-            "`just lint-linux`", // i18n: data
-            &[],
-            text("error: Docker is not running"), // i18n: data
-        ),
-        Entry {
-            id: EntryId(7),
-            kind: EntryKind::Agent {
-                text: "Found it: the button counted the box as **written** even when it was empty, so `Send` stayed on. It now checks the text, and the stop test passes.\n\nThe Linux lint did not run because Docker is stopped; start it and run `just lint-linux` again.".into(), // i18n: data
-            },
-        },
-    ]
 }

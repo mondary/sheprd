@@ -10,6 +10,39 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+[Bots](../../docs/bots.md) adds private profile operations for paired phones and a separate signed text-only API for invited devices.
+
+## Workspace Git
+
+[Git from Changes](../../docs/mobile-git.md) describes checkout claims,
+paired requests, operation receipts and the separate `--github-publish`
+permission. Enabling GitHub CLI reads alone never enables publishing.
+
+## Single-chat moves
+
+[Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.
+
+## Recording a live screen
+
+Open a live VM, Android device or host display in a chat and tap **Record**.
+On iOS, use the circle button. Tap **Stop** to save a silent video on the
+device you are watching from. No screen or camera permission is needed on
+that device. Only the streamed picture enters the clip.
+
+- On iOS, the share menu in a live viewer lists the app’s recordings by date.
+  Pick a recording and use **Save to Files** to export it.
+- On Android, look in **Downloads → Sheprd**.
+- On the web, the browser downloads an MP4 or, where needed, a WebM.
+  Recording requires canvas capture and MediaRecorder. Keep the page open
+  until the download starts. The browser stops at ten minutes or about 96 MiB.
+
+Phone apps save Motion JPEG MP4, with a limit of one hour or 36,000 frames.
+They keep the preview quality and size at the start of the recording. The
+phone and web viewers receive snapshots, so their recordings follow that
+slower cadence, including Eco and On action modes. Pausing, closing the
+viewer, switching targets, backgrounding or a stream error ends the clip.
+For higher frame rates use the [desktop viewer](../sheprd-gpui/README.md#recording-a-live-screen).
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local
@@ -73,7 +106,7 @@ tried again from a view at most once a minute, and new work reports why it
 failed. A core with nothing in it, and nothing else answering, lists an
 empty **Herdr 2** workspace in the home folder, so a phone can start a chat
 or offer that folder for a new workspace. Where Herdr 1 is installed, moving to Herdr 2 stays
-the user's choice, and nothing is started.
+the user's choice. Choosing Herdr 2 in New Workspace can start it.
 
 Herdr 1 workspaces and chats keep their existing behavior.
 
@@ -164,12 +197,26 @@ The daemon keeps at most 16 shared core attachments and releases each after
 its size. When all 16 are held, the one idle longest gives way to a new pane if
 it has been idle for 5 seconds.
 
-While a core answers, new work from a phone starts there, even from a Herdr 1
-pane or workspace: new tabs, chats, and workspaces. Herdr 1 terminals stay listed
+Native New Workspace clients use `GET /api/v2/new` to list available
+`backends` (desktop worktree names) and `terminals` (installed terminal
+agents). Both creation routes accept an optional `backend`. An explicit
+choice overrides the host preference and repository owner. Herdr 2 can
+start the local core for this request. Only Herdr 1 accepts a session.
+With `opens: "shell"`, optional `terminal` names an installed agent.
+T3 Code requires a paired host and launches its own chat. The phone keeps
+the choice in the existing recent-workspace record after creation.
+
+`GET /api/v2/new/sources` includes `bases` with HEAD and up to 300 local
+branch tips. A new branch can use the displayed full commit ID as `base`.
+Checking out an existing branch keeps its current tip.
+
+Without an explicit choice, a repository already open in Herdr 1 keeps
+its worktrees there. Other new work follows the host preference and the
+available daemons. Herdr 1 terminals stay listed
 and keep working, and a failure is shown rather than retried on Herdr 1. New
 work carries workspace labels so it appears in the selected workspace or a new
 workspace for its folder. For a new chat on a branch, the daemon creates the Git
-worktree itself (`hub::core::create::Source::open_worktree_chat`), then starts the
+worktree itself (`hub::core::create::Source::open_worktree`), then starts the
 chat there. A failed start removes the checkout only when it is certain that
 nothing started; an ambiguous failure retains it. Without a core, new work goes
 to Herdr 1.
@@ -353,7 +400,13 @@ tagged `sheprd-fleet:FLEET:MEMBER`, restricted to loopback, names its
 dial key on the relays, and splices its tunnel to SSH; as a member, it
 keeps a relay record for each fleet host it may reach. `fleet apply`
 and `fleet bundle` are the halves Sheprd on another computer runs here
-over SSH. Removals pass from daemon to daemon inside the relay tunnel,
+over SSH, and `fleet checkpoint` compacts and prunes the log on demand
+(online through the daemon, or offline under the fleet lock). Live
+computer members also checkpoint and prune automatically before signing
+when the log nears or hits its operation bounds and proactively on
+background ticks, and `fleet apply` / `POST /api/v2/fleet/sync` carry the
+pruned checkpoint snapshot to peers whose heads predate the root.
+Removals pass from daemon to daemon inside the relay tunnel,
 so they land while every Sheprd window is shut; a removal whose history
 has not arrived cuts its target off at once.
 
@@ -463,13 +516,52 @@ are single-use and scoped to the browser's current pairing; pairing again
 clears an older transfer token. An unpaired Home Screen app can also scan a
 fresh desktop pairing code directly, without reinstalling the shortcut.
 
+## Commit signing
+
+A paired phone can sign the commits and tags agents make here
+(`docs/remote-signing-plan.md`). Git runs this program as `gpg.ssh.program`:
+a first argument of `-Y` is Git asking, and anything but `-Y sign -n git`
+goes to the real `ssh-keygen`. `sheprd-acp` sets that in its agents'
+environment alone, once a phone has enrolled a key. `signing-key` prints the
+key Git should name.
+
+The helper sends the whole object over the control socket (`Request::Signing`)
+and polls for the answer. `signing` holds at most 8 requests, only in memory,
+and drops one whose helper stops polling. It asks phones by a sealed push and
+over `/api/v2/signing/requests`, checks the signature against the enrolled
+key and that object, and only then gives it to Git. After 10 minutes of
+silence a commit is made unsigned and a tag fails; until a phone next looks,
+later commits go unsigned at once. A denial always fails: Git before 2.45
+would make such a tag unsigned, so the helper stops it, without the reason. With no enrolled
+phone, or no daemon, the helper signs as the person's own Git settings say;
+so do requests already waiting when the last phone's key goes.
+
+`STATE_DIR/signing/keys.json` holds the public keys and
+`STATE_DIR/signing/audit.jsonl` what was asked and answered, both readable
+by the owner only. Any program running as the person can edit the second:
+the phone keeps its own log.
+
 ## Push notifications
+
+The iOS app opts in per device with `POST /api/apns?pr_ready=true`.
+Omitting the flag switches these alerts off. The notifier watches the
+existing workspace PR badges. The first observation of each PR is silent,
+and a move to Ready sends one sealed alert per head while tracked. No new
+GitHub requests are made. Desk holds and the usual alert budget apply.
+A held alert is skipped if the PR is gone, no longer ready, or the phone
+opted out. There is no Web Push fallback for this iOS preference.
 
 `push` (server feature only) sends Web Push: a VAPID key created once at
 `STATE_DIR/push/vapid.pem` (0600), RFC 8291 `aes128gcm` encryption, the
 HTTPS post to the phone's push service, the triggers that turn chat changes
 into questions, finished turns, and errors, and a per-device throttle. The
 service worker receives `push::Message` as JSON.
+
+With excerpt previews, an agent alert leads with the outcome, question or
+error. The next line gives the workspace and status, omitting generated
+workspace names. A chat finish takes the sentence the agent emphasized or
+the first sentence of this turn's reply, falling back to the task title.
+Generic previews show only the workspace and status.
 
 Agents in plain terminal tabs, Herdr 1 or Herdr 2, have no transcript, so
 `push::terminals` follows their status in the layout on the notifier's

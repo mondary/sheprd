@@ -1,5 +1,5 @@
-//! What `update` asks the app to do. `herdr.run`, `herdr.timer`, and
-//! `herdr.send` build these as plain tables; they leave the mod as data and
+//! What `update` asks the app to do. `sheprd.run`, `sheprd.timer`, and
+//! `sheprd.send` build these as plain tables; they leave the mod as data and
 //! are checked here.
 
 use crate::{Data, Problem, node::command_named};
@@ -11,7 +11,7 @@ const MAX_EFFECTS: usize = 16;
 /// Timers fire no faster than this, so a mod cannot spin the app.
 pub(crate) const MIN_TIMER: Duration = Duration::from_secs(1);
 const MAX_TIMER: Duration = Duration::from_secs(24 * 60 * 60);
-/// The longest summary `herdr.send` takes, in characters; data is bounded
+/// The longest summary `sheprd.send` takes, in characters; data is bounded
 /// as any [`Data`] is.
 pub const MAX_SUMMARY: usize = 300;
 
@@ -31,6 +31,13 @@ pub enum Effect {
     ChatStop(String),
     /// Opens an `https://` URL in the user's browser.
     OpenUrl(String),
+    /// Drafts a safe fix prompt for review finding `finding_id` in the active chat.
+    ChatDraftReview(String),
+    /// Refreshes review service insights for the active chat.
+    ChatRefreshReviews,
+    /// Queues a new review of the active chat's pull request on every
+    /// review service that offers reviews.
+    ChatTriggerReview,
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -43,7 +50,7 @@ pub(crate) fn read(value: &Value) -> Found<Vec<Effect>> {
         _ => {
             return Err(expected(
                 "effects",
-                "a list of herdr.run, herdr.timer, or herdr.send",
+                "a list of sheprd.run, sheprd.timer, or sheprd.send",
             ));
         }
     };
@@ -139,6 +146,28 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             }
             Effect::OpenUrl(url)
         }
+        // `*_greptile` are the names from before review services.
+        Some(Data::String(kind))
+            if kind == "chat_draft_review" || kind == "chat_draft_greptile" =>
+        {
+            let Some(Data::String(finding_id)) = map.remove("finding_id") else {
+                return Err((format!("{at}.finding_id"), Problem::Missing));
+            };
+            if finding_id.trim().is_empty() {
+                return Err((format!("{at}.finding_id"), Problem::Empty));
+            }
+            Effect::ChatDraftReview(finding_id)
+        }
+        Some(Data::String(kind))
+            if kind == "chat_refresh_reviews" || kind == "chat_refresh_greptile" =>
+        {
+            Effect::ChatRefreshReviews
+        }
+        Some(Data::String(kind))
+            if kind == "chat_trigger_review" || kind == "chat_trigger_greptile" =>
+        {
+            Effect::ChatTriggerReview
+        }
         _ => return Err(expected(at, KINDS)),
     };
     if let Some(key) = map.into_keys().next() {
@@ -147,7 +176,7 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
     Ok(effect)
 }
 
-const KINDS: &str = "herdr.run(...), herdr.timer(...), herdr.send(...), or a chat effect";
+const KINDS: &str = "sheprd.run(...), sheprd.timer(...), sheprd.send(...), or a chat effect";
 
 fn expected(at: &str, expected: &'static str) -> (String, Problem) {
     (at.to_owned(), Problem::Expected { expected })

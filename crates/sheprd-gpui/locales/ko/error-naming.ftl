@@ -1,4 +1,3 @@
-error-naming-blocked = { $agent }이(가) 답을 기다리고 있습니다. 먼저 답하세요
 error-naming-core = herdr-core에 연결할 수 없습니다: { $error }
 error-naming-empty = 아직 여기서 말하거나 보여 준 것이 없습니다
 error-naming-gone = 에이전트가 답하기 전에 떠났습니다

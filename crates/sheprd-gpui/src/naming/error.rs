@@ -3,10 +3,6 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
-    #[error("{agent} is waiting for an answer; reply to it first")]
-    Blocked { agent: String },
-    #[error(transparent)]
-    Chat(#[from] crate::chat::Error),
     #[error(transparent)]
     Claude(#[from] sheprd_client::one_shot::Error),
     #[error("Cannot reach herdr-core: {0}")]
@@ -15,8 +11,6 @@ pub enum Error {
     Empty,
     #[error("The agent left before it answered")]
     Gone,
-    #[error(transparent)]
-    Host(#[from] crate::pane_move::Error),
     #[error("{agent} did not suggest a name")]
     NoName { agent: String },
     #[error("Herdr could not reach the pane: {0}")]

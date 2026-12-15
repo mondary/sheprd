@@ -89,9 +89,11 @@ async fn browser_share_fixture() {
                 Support {
                     invitations: scenario != "ended",
                     cards: scenario != "ended",
+                    static_max_secs: None,
                 },
                 &[],
                 Policy {
+                    mode: ShareMode::Live,
                     history: ShareHistory::All,
                     include_tools: true,
                     card: if scenario == "history" {
@@ -118,7 +120,10 @@ async fn browser_share_fixture() {
         if scenario == "revocation" {
             signal(&dir, "update").await;
             transcript.entries.push(Entry { id:EntryId(5),kind:EntryKind::Agent {
-                text:"**Regression test passes.**\n![image](https://example.invalid/image)\n<img src=x>".into()
+                text:"**Regression test passes.**\n![image](https://example.invalid/image)\n<img src=x>\n\n\
+                    :::loud Rotate the :big[staging] key. :::\n\n:::modal Ship it?\nchoices: Yes | No\n:::\n\n\
+                    :::oauth Sign in\nurl: https://login.example.invalid/device\ncode: SIGN-IN-CODE\n:::\n\n\
+                    ::confetti\n::next Commit and open a PR".into()
             }});
             cursor.seq += 1;
             tx.send(snapshot(cursor, transcript.clone())).unwrap();
@@ -135,7 +140,7 @@ async fn browser_share_fixture() {
         signal(&dir, &format!("finish-{scenario}")).await;
         if scenario != "expiry" {
             service
-                .revoke(ShareId(created.share.share), None)
+                .revoke(None, ShareId(created.share.share), None)
                 .await
                 .unwrap();
         }

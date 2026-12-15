@@ -1873,6 +1873,7 @@ const vmLive = {
   open: false,
   name: "",
   host: "",
+  url: "",
   mode: savedVmMode,
   paused: false,
   hash: "",
@@ -1882,7 +1883,89 @@ const vmLive = {
   timer: null,
   abort: null,
   blobUrl: "",
+  unavailable: false,
 };
+
+// The web viewer already receives occasional JPEGs. Draw only those into a
+// private canvas. No browser screen or camera permission is needed.
+let vmClip = null;
+
+function finishVmClip() {
+  const clip = vmClip;
+  if (!clip || clip.stopping) return;
+  clip.stopping = true;
+  clearTimeout(clip.limit);
+  clearInterval(clip.hold);
+  if (clip.writer.state !== "inactive") clip.writer.stop();
+  updateVmControls();
+}
+
+function toggleVmClip() {
+  if (vmClip) return finishVmClip();
+  const image = document.querySelector("#chat-vm-panel [data-vm-img]");
+  if (!vmLive.open || vmLive.paused || vmLive.unavailable || !image?.naturalWidth || image.src !== vmLive.blobUrl)
+    return flash("Wait for a live picture before recording.");
+  let stream;
+  try {
+    if (image.naturalWidth > 4096 || image.naturalHeight > 4096 ||
+        image.naturalWidth * image.naturalHeight > 4096 * 2560) throw new Error();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    const draw = (img) => {
+      if (img !== canvas && (img.naturalWidth > img.naturalHeight) !== (canvas.width > canvas.height))
+        return finishVmClip();
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    };
+    draw(image);
+    stream = canvas.captureStream(60);
+    const mimeType = ["video/mp4", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) throw new Error();
+    const writer = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4000000 });
+    const clip = { writer, draw, stopping: false, limit: null };
+    const chunks = [];
+    let bytes = 0;
+    let failed = false;
+    writer.ondataavailable = ({ data }) => {
+      if (!data.size) return;
+      chunks.push(data);
+      bytes += data.size;
+      // Stop before a long demonstration can consume the browser's memory.
+      if (bytes >= 96 * 1024 * 1024 && vmClip === clip) finishVmClip();
+    };
+    writer.onerror = () => {
+      failed = true;
+      if (vmClip === clip) finishVmClip();
+    };
+    writer.onstop = () => {
+      clearTimeout(clip.limit);
+      clearInterval(clip.hold);
+      stream.getTracks().forEach((track) => track.stop());
+      if (vmClip === clip) vmClip = null;
+      updateVmControls();
+      if (failed || !bytes) return flash("Recording failed.");
+      const url = URL.createObjectURL(new Blob(chunks, { type: mimeType }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Sheprd-" + Date.now() + (mimeType === "video/mp4" ? ".mp4" : ".webm");
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      flash("Check Downloads for " + link.download);
+    };
+    writer.start(1000);
+    vmClip = clip;
+    draw(image);
+    // Conditional reads can go quiet for the rest of the clip. Keep
+    // advancing the encoder clock without fetching more screenshots.
+    clip.hold = setInterval(() => draw(canvas), 250);
+    clip.limit = setTimeout(finishVmClip, 10 * 60 * 1000);
+    updateVmControls();
+  } catch {
+    stream?.getTracks().forEach((track) => track.stop());
+    flash("This browser cannot record the live picture.");
+  }
+}
 
 function stopVmLive() {
   if (vmLive.timer) clearTimeout(vmLive.timer);
@@ -1892,6 +1975,7 @@ function stopVmLive() {
 }
 
 function clearVmPreview(panel) {
+  finishVmClip();
   if (vmLive.blobUrl) {
     URL.revokeObjectURL(vmLive.blobUrl);
     vmLive.blobUrl = "";
@@ -1911,6 +1995,7 @@ function resetVmLive() {
   vmLive.open = false;
   vmLive.name = "";
   vmLive.host = "";
+  vmLive.url = "";
   vmLive.paused = false;
   vmLive.hash = "";
   vmLive.streak = 0;
@@ -1930,6 +2015,12 @@ function updateVmControls() {
   if (speed) speed.textContent = VM_MODE_LABELS[vmLive.mode] || "Live";
   const refresh = panel.querySelector("[data-vm-refresh]");
   if (refresh) refresh.classList.toggle("hidden", vmLive.mode !== "action" && !vmLive.paused);
+  const record = panel.querySelector("[data-vm-record]");
+  if (record) {
+    record.textContent = vmClip?.stopping ? "Saving…" : vmClip ? "● Stop" : "Record";
+    record.disabled = !!vmClip?.stopping || vmLive.paused;
+    record.classList.toggle("text-red", !!vmClip);
+  }
   const pause = panel.querySelector("[data-vm-pause]");
   if (pause) pause.textContent = vmLive.paused ? "Resume" : "Pause";
 }
@@ -1947,10 +2038,12 @@ function syncVmAction() {
   }
   const name = toggle.getAttribute("data-vm-toggle") || "";
   const host = toggle.getAttribute("data-vm-host") || "";
+  const url = toggle.getAttribute("data-vm-url") || "";
   const seq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
   const action = toggle.getAttribute("data-vm-action") || "";
   panel.dataset.vmName = name;
   panel.dataset.vmHost = host;
+  panel.dataset.vmUrl = url;
   const title = panel.querySelector("[data-vm-title]");
   if (title) title.textContent = name;
   const pill = panel.querySelector("[data-vm-action-pill]");
@@ -1958,7 +2051,7 @@ function syncVmAction() {
     pill.textContent = action;
     pill.classList.toggle("hidden", !action);
   }
-  if (vmLive.open && (vmLive.name !== name || vmLive.host !== host)) {
+  if (vmLive.open && (vmLive.name !== name || vmLive.host !== host || vmLive.url !== url)) {
     stopVmLive();
     clearVmPreview(panel);
     if (!name) {
@@ -1968,6 +2061,7 @@ function syncVmAction() {
     }
     vmLive.name = name;
     vmLive.host = host;
+    vmLive.url = url;
     vmLive.hash = "";
     vmLive.streak = 0;
     vmLive.actionSeq = seq;
@@ -2002,12 +2096,14 @@ async function pollVmFrame(singleShot = false) {
     !vmLive.name ||
     panel.dataset.vmName !== vmLive.name ||
     (panel.dataset.vmHost || "") !== vmLive.host ||
+    (panel.dataset.vmUrl || "") !== vmLive.url ||
     !app.session?.token
   ) {
     return resetVmLive();
   }
   const reqName = vmLive.name;
   const reqHost = vmLive.host;
+  const reqUrl = vmLive.url;
   const width = vmLive.mode === "slow" ? Math.min(vmLive.width, 480) : vmLive.width;
   const quality = vmLive.mode === "slow" ? 45 : vmLive.mode === "action" ? 65 : 55;
   const params = new URLSearchParams({ width: String(width), quality: String(quality) });
@@ -2017,12 +2113,16 @@ async function pollVmFrame(singleShot = false) {
   vmLive.abort = ctrl;
   const started = performance.now();
   let changed = false;
+  const endpoint = reqUrl
+    ? `${app.origin}${reqUrl}?${params}`
+    : `${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`;
   try {
-    const res = await fetch(`${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`, {
+    const res = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${app.session.token}` },
       signal: ctrl.signal,
     });
-    if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+    if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+      return;
     const rtt = performance.now() - started;
     if (rtt > 600) vmLive.width = Math.max(256, Math.floor((vmLive.width * 3) / 4));
     else if (rtt < 200) vmLive.width = Math.min(640, vmLive.width + 64);
@@ -2031,13 +2131,26 @@ async function pollVmFrame(singleShot = false) {
     const modeLabel = VM_MODE_LABELS[vmLive.mode] || "Live";
     if (res.status === 200) {
       const blob = await res.blob();
-      if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+      if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+        return;
       const url = URL.createObjectURL(blob);
       const img = panel.querySelector("[data-vm-img]");
       const placeholder = panel.querySelector("[data-vm-placeholder]");
       if (img) {
         if (vmLive.blobUrl) URL.revokeObjectURL(vmLive.blobUrl);
         vmLive.blobUrl = url;
+        img.onload = () => {
+          if (vmLive.blobUrl !== url) return;
+          vmLive.unavailable = false;
+          if (!vmClip || vmClip.stopping) return;
+          try { vmClip.draw(img); } catch { finishVmClip(); }
+        };
+        img.onerror = () => {
+          if (vmLive.blobUrl !== url) return;
+          vmLive.hash = "";
+          vmLive.unavailable = true;
+          finishVmClip();
+        };
         img.src = url;
         img.classList.remove("hidden");
       }
@@ -2046,15 +2159,21 @@ async function pollVmFrame(singleShot = false) {
       const kb = Math.max(1, Math.ceil(blob.size / 1024));
       setVmStatus(`${modeLabel} · ${kb} KB`);
     } else if (res.status === 304) {
+      vmLive.unavailable = false;
       setVmStatus(`${modeLabel} · idle`);
     } else {
+      vmLive.unavailable = true;
+      finishVmClip();
       setVmStatus(`Unavailable (${res.status})`);
     }
   } catch (err) {
-    if (err?.name === "AbortError") return;
+    if (err?.name === "AbortError" || vmLive.abort !== ctrl) return;
+    vmLive.unavailable = true;
+    finishVmClip();
     setVmStatus("Reconnecting…");
   }
-  if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+  if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+    return;
   if (vmLive.mode === "action" || singleShot || vmLive.paused) {
     return;
   }
@@ -2070,9 +2189,10 @@ document.addEventListener("click", (event) => {
   if (toggle) {
     const name = toggle.getAttribute("data-vm-toggle") || "";
     const host = toggle.getAttribute("data-vm-host") || "";
+    const url = toggle.getAttribute("data-vm-url") || "";
     const panel = document.getElementById("chat-vm-panel");
     if (!panel || !name) return;
-    if (vmLive.open && vmLive.name === name && vmLive.host === host) {
+    if (vmLive.open && vmLive.name === name && vmLive.host === host && vmLive.url === url) {
       resetVmLive();
       panel.classList.add("hidden");
       return;
@@ -2081,12 +2201,14 @@ document.addEventListener("click", (event) => {
     vmLive.open = true;
     vmLive.name = name;
     vmLive.host = host;
+    vmLive.url = url;
     vmLive.paused = false;
     vmLive.hash = "";
     vmLive.streak = 0;
     vmLive.actionSeq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
     panel.dataset.vmName = name;
     panel.dataset.vmHost = host;
+    panel.dataset.vmUrl = url;
     const title = panel.querySelector("[data-vm-title]");
     if (title) title.textContent = name;
     updateVmControls();
@@ -2119,11 +2241,13 @@ document.addEventListener("click", (event) => {
     pollVmFrame(true);
     return;
   }
+  if (event.target.closest?.("[data-vm-record]")) return toggleVmClip();
   const pause = event.target.closest?.("[data-vm-pause]");
   if (pause) {
     vmLive.paused = !vmLive.paused;
     updateVmControls();
     if (vmLive.paused) {
+      finishVmClip();
       stopVmLive();
       setVmStatus("Paused");
     } else {
@@ -2135,6 +2259,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
+    finishVmClip();
     stopVmLive();
     return stopStream();
   }
@@ -2144,6 +2269,20 @@ document.addEventListener("visibilitychange", () => {
   if (target?.stream && app.session?.expires > Date.now() + 60_000) startStream(target.stream);
   else start();
 });
+// An action button whose link expires (`data-expires`, Unix seconds)
+// turns muted and stops opening it once that time passes.
+function expireActionButtons() {
+  const now = Date.now() / 1000;
+  for (const button of document.querySelectorAll("a.action-btn[data-expires]")) {
+    if (now < Number(button.dataset.expires)) continue;
+    button.removeAttribute("href");
+    button.classList.remove("action-btn-primary");
+    button.classList.add("action-btn-expired");
+    button.setAttribute("aria-disabled", "true");
+    button.title = "This link has expired";
+  }
+}
+setInterval(expireActionButtons, 15_000);
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (event.data?.navigate) navigate(event.data.navigate);
 });

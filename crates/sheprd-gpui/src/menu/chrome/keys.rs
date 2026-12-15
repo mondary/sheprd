@@ -86,7 +86,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn menu_key_down(
+    pub(in crate::menu) fn menu_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -124,6 +124,11 @@ impl SheprdWindow {
         {
             return;
         }
+        // The prompt edits itself; Enter creates and Shift-Enter breaks the
+        // line there, so only Escape is left for the dialog.
+        if self.worktree_prompt_focused(window, cx) && self.worktree_prompt_key(event, window, cx) {
+            return;
+        }
         // The name field edits itself; only Escape and Enter are left
         // for the dialog, and neither may reach the branch draft.
         let naming = self.worktree_name_focused(window, cx);
@@ -137,7 +142,13 @@ impl SheprdWindow {
         {
             return;
         }
-        if let Some(input) = self.menu.input.as_mut().filter(|_| !listing && !naming) {
+        let prompting = self.worktree_prompt_focused(window, cx);
+        if let Some(input) = self
+            .menu
+            .input
+            .as_mut()
+            .filter(|_| !listing && !naming && !prompting)
+        {
             if input.key(&event.keystroke, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -205,6 +216,10 @@ impl SheprdWindow {
             self.share_session_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::ContinueShare) {
+            self.continue_share_key(event, window, cx);
+            return;
+        }
         if self.menu.page == Some(Page::DeviceRoute) {
             self.device_route_key(event, window, cx);
             return;
@@ -242,6 +257,10 @@ impl SheprdWindow {
             self.group_menu_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::NavigationHistory) {
+            self.navigation_history_menu_key(event, window, cx);
+            return;
+        }
         if matches!(
             self.menu.page,
             Some(
@@ -262,25 +281,6 @@ impl SheprdWindow {
             window.prevent_default();
             return;
         }
-        if self
-            .menu
-            .page
-            .and_then(crate::menu::devices::rail::Source::of)
-            .is_some()
-            && self.add_device_rail_key(event, window, cx)
-        {
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        if self.menu.page == Some(Page::AddWsl) {
-            self.add_wsl_key(event, window, cx);
-            return;
-        }
-        if self.menu.page == Some(Page::AddNearby) {
-            self.add_nearby_key(event, window, cx);
-            return;
-        }
         if self.menu.page == Some(Page::RemoveMerged) {
             self.merged_sweep_key(event, window, cx);
             return;
@@ -293,26 +293,8 @@ impl SheprdWindow {
             self.sessions_key(event, window, cx);
             return;
         }
-        if matches!(self.menu.page, Some(Page::Devices | Page::AddDevice)) {
+        if self.menu.page == Some(Page::Devices) {
             self.devices_key(event, window, cx);
-            return;
-        }
-        #[cfg(feature = "cloud")]
-        if let Some(Page::AddCloud(provider)) = self.menu.page {
-            self.add_cloud_key(provider, event, window, cx);
-            return;
-        }
-        #[cfg(feature = "cloud")]
-        if self.menu.page == Some(Page::AddProvider) {
-            self.add_provider_key(event, window, cx);
-            return;
-        }
-        #[cfg(feature = "coder")]
-        if self.menu.page == Some(Page::AddCoder) {
-            if self.coder_key(event, window, cx) {
-                cx.stop_propagation();
-                window.prevent_default();
-            }
             return;
         }
         if self.menu.page == Some(Page::CodeSearch) {
@@ -486,13 +468,16 @@ impl SheprdWindow {
                 self.act_on_version_mismatch(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Install) => {
-                cx.open_url(crate::about::WEBSITE);
+                cx.open_url(crate::constants::HERDR_WEBSITE);
             }
             "enter"
                 if self.menu.page == Some(Page::Keybinds)
                     && self.menu.shortcut_editor.is_none() =>
             {
                 self.dismiss_menu(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::PurgeLibrary) => {
+                self.confirm_library_purge(window, cx);
             }
             "enter"
                 if self.menu.page == Some(Page::RevokeDevice)
@@ -506,7 +491,6 @@ impl SheprdWindow {
             {
                 self.dismiss_menu(window, cx);
             }
-            "enter" if self.menu.page == Some(Page::AppUpdate) => self.app_update_enter(window, cx),
             "enter"
                 if matches!(
                     self.menu.page,

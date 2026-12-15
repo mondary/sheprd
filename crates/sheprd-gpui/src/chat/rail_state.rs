@@ -3,9 +3,15 @@
 //! fold state for agent panels and nested groups, and local interactive values
 //! for agent-panel checkboxes, toggles, and choices.
 
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet};
 
-use sheprd_chat_protocol::{RailComponent, RailPanel};
+use sheprd_chat_protocol::{RailComponent, RailPanel, WorktreeRailPanel};
+
+/// Namespaced state key for a worktree-scoped rail panel so it never collides
+/// with a tab-scoped panel sharing the same `id`.
+pub(crate) fn worktree_state_key(id: &str) -> String {
+    format!("worktree:{id}")
+}
 
 #[cfg(test)]
 mod tests;
@@ -68,8 +74,10 @@ pub(crate) struct RailPanelState {
     pub(crate) pinned_open: bool,
     /// Whether the inline `Sections` visibility & order panel is open.
     pub(crate) customize_open: bool,
-    /// Agent panel ids the user folded (`id -> folded`).
-    panel_folded: BoundedMap<String, bool>,
+    /// GitHub job IDs the person expanded, independent of check order.
+    open_jobs: BoundedMap<u64, ()>,
+    /// A panel remembers its initial state even if another chat changes the default.
+    panel_open: RefCell<BoundedMap<String, bool>>,
     /// Nested group folds keyed by `(panel_id, group_key)`.
     group_open: BoundedMap<(String, String), bool>,
     /// User-toggled interactive checkbox values keyed by `(panel_id, item_id)`.
@@ -82,78 +90,104 @@ pub(crate) struct RailPanelState {
 
 impl RailPanelState {
     /// Drops local UI state for panels and controls that no longer exist in
-    /// the transcript's active `panels`.
-    pub(crate) fn retain_panels(&mut self, panels: &[RailPanel]) {
-        if panels.is_empty() {
-            self.panel_folded = BoundedMap::default();
+    /// the transcript's active tab or worktree panels.
+    pub(crate) fn retain_panels(
+        &mut self,
+        panels: &[RailPanel],
+        worktree_panels: &[WorktreeRailPanel],
+    ) {
+        if panels.is_empty() && worktree_panels.is_empty() {
+            self.panel_open.get_mut().entries.clear();
             self.group_open = BoundedMap::default();
             self.checks = BoundedMap::default();
             self.toggles = BoundedMap::default();
             self.choices = BoundedMap::default();
             return;
         }
-        let mut live_panels = HashSet::with_capacity(panels.len());
-        let mut live_groups = HashSet::new();
-        let mut live_checks = HashSet::new();
-        let mut live_toggles = HashSet::new();
-        let mut live_choices = HashSet::new();
-        for panel in panels {
-            let pid = panel.id.as_str();
-            live_panels.insert(pid);
+        let mut live_panels: HashSet<String> =
+            HashSet::with_capacity(panels.len() + worktree_panels.len());
+        let mut live_groups: HashSet<(String, String)> = HashSet::new();
+        let mut live_checks: HashSet<(String, String)> = HashSet::new();
+        let mut live_toggles: HashSet<(String, String)> = HashSet::new();
+        let mut live_choices: HashSet<(String, String)> = HashSet::new();
+        let groups = &mut self.group_open;
+        let mut collect = |pid: String, panel: &RailPanel| {
             for comp in &panel.body {
                 match comp {
                     RailComponent::Checklist { items, .. } => {
                         for item in items {
-                            live_checks.insert((pid, item.id.as_str()));
+                            live_checks.insert((pid.clone(), item.id.clone()));
                         }
                     }
                     RailComponent::Group {
-                        id, title, items, ..
+                        id,
+                        title,
+                        items,
+                        open,
+                        ..
                     } => {
-                        let gkey = id.as_deref().unwrap_or(title.as_str());
-                        live_groups.insert((pid, gkey));
+                        let gkey = id.as_deref().unwrap_or(title.as_str()).to_owned();
+                        let key = (pid.clone(), gkey);
+                        if groups.get(&key).is_none() && groups.entries.len() < MAX_STATE_ENTRIES {
+                            groups.insert(key.clone(), *open);
+                        }
+                        live_groups.insert(key);
                         for item in items {
-                            live_checks.insert((pid, item.id.as_str()));
+                            live_checks.insert((pid.clone(), item.id.clone()));
                         }
                     }
                     RailComponent::Toggle { id, .. } => {
-                        live_toggles.insert((pid, id.as_str()));
+                        live_toggles.insert((pid.clone(), id.clone()));
                     }
                     RailComponent::Choice { id, .. } => {
-                        live_choices.insert((pid, id.as_str()));
+                        live_choices.insert((pid.clone(), id.clone()));
                     }
                     _ => {}
                 }
             }
+            live_panels.insert(pid);
+        };
+        for panel in panels {
+            collect(panel.id.clone(), panel);
         }
-        self.panel_folded
-            .retain(|pid| live_panels.contains(pid.as_str()));
-        self.group_open
-            .retain(|(pid, gid)| live_groups.contains(&(pid.as_str(), gid.as_str())));
-        self.checks
-            .retain(|(pid, cid)| live_checks.contains(&(pid.as_str(), cid.as_str())));
-        self.toggles
-            .retain(|(pid, tid)| live_toggles.contains(&(pid.as_str(), tid.as_str())));
-        self.choices
-            .retain(|(pid, cid)| live_choices.contains(&(pid.as_str(), cid.as_str())));
+        for entry in worktree_panels {
+            collect(worktree_state_key(&entry.panel.id), &entry.panel);
+        }
+        self.panel_open
+            .get_mut()
+            .retain(|pid| live_panels.contains(pid));
+        self.group_open.retain(|key| live_groups.contains(key));
+        self.checks.retain(|key| live_checks.contains(key));
+        self.toggles.retain(|key| live_toggles.contains(key));
+        self.choices.retain(|key| live_choices.contains(key));
     }
 
-    pub(crate) fn is_panel_open(&self, panel_id: &str) -> bool {
-        !self
-            .panel_folded
-            .get(&panel_id.to_owned())
-            .copied()
-            .unwrap_or(false)
+    pub(crate) fn job_open(&self, job: u64) -> bool {
+        self.open_jobs.get(&job).is_some()
     }
 
-    pub(crate) fn toggle_panel(&mut self, panel_id: &str) {
-        let next_folded = self.is_panel_open(panel_id);
-        let key = panel_id.to_owned();
-        if next_folded {
-            self.panel_folded.insert(key, true);
+    pub(crate) fn toggle_job(&mut self, job: u64) {
+        if self.job_open(job) {
+            self.open_jobs.remove(&job);
         } else {
-            self.panel_folded.remove(&key);
+            self.open_jobs.insert(job, ());
         }
+    }
+
+    pub(crate) fn is_panel_open(&self, panel_id: &str, starts_open: bool) -> bool {
+        let key = panel_id.to_owned();
+        let mut panels = self.panel_open.borrow_mut();
+        if let Some(open) = panels.get(&key) {
+            return *open;
+        }
+        panels.insert(key, starts_open);
+        starts_open
+    }
+
+    pub(crate) fn toggle_panel(&mut self, panel_id: &str) -> bool {
+        let open = !self.is_panel_open(panel_id, true);
+        self.panel_open.get_mut().insert(panel_id.to_owned(), open);
+        open
     }
 
     pub(crate) fn is_group_open(
@@ -171,11 +205,8 @@ impl RailPanelState {
     pub(crate) fn toggle_group(&mut self, panel_id: &str, group_key: &str, default_open: bool) {
         let next = !self.is_group_open(panel_id, group_key, default_open);
         let key = (panel_id.to_owned(), group_key.to_owned());
-        if next == default_open {
-            self.group_open.remove(&key);
-        } else {
-            self.group_open.insert(key, next);
-        }
+        // A later panel update can change the supplied default.
+        self.group_open.insert(key, next);
     }
 
     pub(crate) fn is_checked(&self, panel_id: &str, item_id: &str, default: bool) -> bool {

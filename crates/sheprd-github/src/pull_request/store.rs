@@ -3,10 +3,14 @@
 //! flight. Two windows showing the same checkouts then ask GitHub once, and a
 //! rate limit one window hit pauses the others. Bounded like a single cache.
 
-use super::{Input, Origin, PullRequest};
-use std::time::Instant;
+use crate::pull_request::{Input, Origin, PullRequest, State};
+use std::time::{Duration, Instant};
 
 pub(super) const CACHE_LIMIT: usize = 128;
+/// Pull requests kept after no checkout points to them any more.
+const RECENT_LIMIT: usize = 32;
+/// How long one of those still answers [`Store::by_url`] after it was read.
+const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
 
 /// Whose lookups an entry is: the device the checkout is on and the GitHub
 /// account that read it. A window refreshes only its selected device's view,
@@ -36,6 +40,13 @@ pub(super) struct StoredPullRequest {
     pub(super) url: String,
     pub(super) value: PullRequest,
     pub(super) checked: Instant,
+}
+
+/// The most recently read of `list` at the canonical address `key`.
+fn freshest<'a>(list: &'a [StoredPullRequest], key: &str) -> Option<&'a StoredPullRequest> {
+    list.iter()
+        .filter(|stored| stored.url == key)
+        .max_by_key(|stored| stored.checked)
 }
 
 fn canonical_url(url: &str) -> Option<String> {
@@ -73,8 +84,15 @@ pub(super) struct Pause {
 
 #[derive(Default)]
 pub struct Store {
+    confirmed: std::collections::VecDeque<String>,
+    merge_revision: u64,
     pub(super) entries: Vec<Entry>,
     pub(super) pull_requests: Vec<StoredPullRequest>,
+    /// Pull requests no checkout points to any more, such as one whose entry
+    /// a full cache evicted, kept so a reader by address (a chat's rail)
+    /// shows the last answer until a lookup gives a new one rather than
+    /// blinking out meanwhile. Bounded by [`RECENT_LIMIT`].
+    pub(super) recent: Vec<StoredPullRequest>,
     pub(super) hidden: Vec<HiddenRepository>,
     pub(super) pauses: Vec<Pause>,
     /// Checkouts some window is asking about, so another does not ask too.
@@ -85,6 +103,38 @@ pub struct Store {
 }
 
 impl Store {
+    /// Confirmed writes also cover PRs opened by URL without a checkout.
+    pub fn mark_merged(&mut self, url: &str) {
+        let Some(key) = canonical_url(url) else {
+            return;
+        };
+        if self.confirmed.contains(&key) {
+            return;
+        }
+        if self.confirmed.len() == CACHE_LIMIT {
+            self.confirmed.pop_front();
+        }
+        for stored in self.pull_requests.iter_mut().chain(&mut self.recent) {
+            if stored.url == key {
+                stored.value.state = State::Merged;
+                stored.value.is_in_merge_queue = false;
+            }
+        }
+        self.confirmed.push_back(key);
+        self.merge_revision = self.merge_revision.wrapping_add(1);
+        self.changed();
+    }
+
+    pub fn merge_revision(&self) -> u64 {
+        self.merge_revision
+    }
+
+    pub fn confirmed_merged(&self, url: &str) -> bool {
+        self.confirmed
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case(url))
+    }
+
     pub(super) fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
@@ -118,14 +168,21 @@ impl Store {
         }
     }
 
-    /// The freshest cached pull request at `url` across views.
+    /// The freshest cached pull request at `url` across views, else the
+    /// last one dropped within [`RECENT_FOR`].
     pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
         let key = canonical_url(url)?;
-        self.pull_requests
-            .iter()
-            .filter(|stored| stored.url == key)
-            .max_by_key(|stored| stored.checked)
+        freshest(&self.pull_requests, &key)
+            .or_else(|| {
+                freshest(&self.recent, &key).filter(|stored| stored.checked.elapsed() < RECENT_FOR)
+            })
             .map(|stored| &stored.value)
+    }
+
+    /// Whether a checkout's lookup holds the pull request at `url` now,
+    /// rather than only [`Self::recent`] remembering it.
+    pub(super) fn live_by_url(&self, url: &str) -> bool {
+        canonical_url(url).is_some_and(|key| freshest(&self.pull_requests, &key).is_some())
     }
 
     /// Whether a branch ending at `head` has work no pull request carries.
@@ -136,9 +193,7 @@ impl Store {
     pub(super) fn entry_unopened(&self, entry: &Entry, head: &str) -> bool {
         entry.message.is_none()
             && self.value(entry).is_none_or(|pr| {
-                pr.state != super::State::Open
-                    && !pr.head_ref_oid.is_empty()
-                    && pr.head_ref_oid != head
+                pr.state != State::Open && !pr.head_ref_oid.is_empty() && pr.head_ref_oid != head
             })
     }
 
@@ -149,12 +204,19 @@ impl Store {
         pr: Option<PullRequest>,
         now: Instant,
     ) -> EntryValue {
-        let Some(pr) = pr else {
+        let Some(mut pr) = pr else {
             return EntryValue::None;
         };
         let Some(url) = canonical_url(&pr.url) else {
             return EntryValue::Inline(Box::new(pr));
         };
+        // A read started before a merge can arrive afterwards. A merged
+        // PR cannot reopen, but a new PR on this branch has a different URL.
+        if self.confirmed.contains(&url) {
+            pr.state = State::Merged;
+            pr.is_in_merge_queue = false;
+        }
+        self.recent.retain(|recent| recent.url != url);
         if let Some(stored) = self
             .pull_requests
             .iter_mut()
@@ -176,15 +238,37 @@ impl Store {
 
     /// Drops pull requests no checkout entry still points to, keeping
     /// `pull_requests` bounded by `entries.len() <= CACHE_LIMIT`.
+    /// What is dropped moves to `recent`, the oldest of which make room.
     pub(super) fn prune_pull_requests(&mut self) {
         let entries = &self.entries;
-        self.pull_requests.retain(|stored| {
-            entries.iter().any(|entry| {
-                entry.view == stored.view
-                    && entry.input.branch == stored.branch
-                    && matches!(&entry.value, EntryValue::Url(url) if *url == stored.url)
-            })
-        });
+        let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pull_requests)
+            .into_iter()
+            .partition(|stored| {
+                entries.iter().any(|entry| {
+                    entry.view == stored.view
+                        && entry.input.branch == stored.branch
+                        && matches!(&entry.value, EntryValue::Url(url) if *url == stored.url)
+                })
+            });
+        self.pull_requests = kept;
+        for stored in dropped {
+            // Another checkout may still point to the same address.
+            if self.pull_requests.iter().any(|kept| kept.url == stored.url) {
+                continue;
+            }
+            self.recent.retain(|recent| recent.url != stored.url);
+            if self.recent.len() >= RECENT_LIMIT
+                && let Some(oldest) = self
+                    .recent
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, recent)| recent.checked)
+                    .map(|(index, _)| index)
+            {
+                self.recent.remove(oldest);
+            }
+            self.recent.push(stored);
+        }
     }
 
     pub(super) fn asking(&self, view: &View, input: &Input) -> bool {
@@ -236,8 +320,13 @@ impl Store {
             self.pauses.len(),
             self.asking.len(),
         );
+        if !login.is_empty() && !self.confirmed.is_empty() {
+            self.confirmed.clear();
+            self.merge_revision = self.merge_revision.wrapping_add(1);
+        }
         self.entries.retain(|entry| entry.view.login != login);
         self.prune_pull_requests();
+        self.recent.retain(|recent| recent.view.login != login);
         self.hidden.retain(|hidden| hidden.view.login != login);
         self.pauses
             .retain(|pause| !accounts.contains(&pause.login.as_str()));

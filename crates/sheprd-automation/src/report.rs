@@ -8,6 +8,27 @@ use serde::{Deserialize, Serialize};
 /// Bumped when a client could misread a report.
 pub const PROTOCOL: u32 = 1;
 
+/// Bounded stdin plan returned by `check-draft NAME --json`. The host
+/// compares the hash with its exact bytes before showing or saving a plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftPlan {
+    pub hash: String,
+    pub text: String,
+    pub uses_run: bool,
+}
+
+#[cfg(feature = "engine")]
+impl DraftPlan {
+    pub fn build(source: &crate::Source) -> crate::Result<Self> {
+        let plan = crate::Plan::build(source, crate::Limits::default())?;
+        Ok(Self {
+            hash: plan.hash.clone(),
+            text: plan.to_string(),
+            uses_run: plan.uses_run(),
+        })
+    }
+}
+
 /// The longest log text one answer carries.
 pub const MAX_LOG_BYTES: usize = 256 * 1024;
 
@@ -252,51 +273,96 @@ impl ItemRef {
     }
 }
 
+/// What the phone confirmed. The target digest also binds the layout boot
+/// and Git checkout. The worker asks the serving host to verify it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmedSpace {
+    pub target: String,
+    pub workspace: String,
+    pub cwd: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub script_hash: String,
+}
+
 /// What someone started an input-taking run for, limiting it to those items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunInput {
     pub kind: InputKind,
     pub items: Vec<ItemRef>,
+    /// The commit an `on_commit` run reviews, as the daemon saw it settle.
+    /// Boxed: most inputs have none, and `RunInput` travels inside commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<Box<CommitRange>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<Box<ConfirmedSpace>>,
+}
+
+/// The commit an `on_commit` run is for, and where its review starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitRange {
+    /// The commit that settled.
+    pub head: String,
+    /// The last commit a run of the trigger completed on in that space;
+    /// empty for none, when the review starts at `head`'s parent.
+    #[serde(default)]
+    pub since: String,
 }
 
 impl RunInput {
     pub fn new(kind: InputKind, items: Vec<ItemRef>) -> Self {
-        Self { kind, items }
+        Self {
+            kind,
+            items,
+            commit: None,
+            confirmed: None,
+        }
     }
 
     /// A single PR selected through the chat pane working on it (legacy `--pane` on a PR trigger).
     pub fn pr_pane(pane: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::Pr,
-            items: vec![ItemRef::Pr {
+        Self::new(
+            InputKind::Pr,
+            vec![ItemRef::Pr {
                 repo: None,
                 number: None,
                 pane: Some(pane.into()),
             }],
-        }
+        )
+    }
+
+    pub fn confirmed_space(space: ConfirmedSpace) -> Self {
+        let item = ItemRef::Space {
+            id: Some(space.workspace.clone()),
+            path: Some(space.cwd.clone()),
+            name: None,
+        };
+        let mut input = Self::new(InputKind::Space, vec![item]);
+        input.confirmed = Some(Box::new(space));
+        input
     }
 
     /// Spaces referenced by Herdr workspace ID.
     pub fn spaces(ids: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            kind: InputKind::Space,
-            items: ids
-                .into_iter()
+        Self::new(
+            InputKind::Space,
+            ids.into_iter()
                 .map(|id| ItemRef::Space {
                     id: Some(id),
                     path: None,
                     name: None,
                 })
                 .collect(),
-        }
+        )
     }
 
     /// Panes referenced by pane/terminal ID.
     pub fn panes(ids: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            kind: InputKind::Pane,
-            items: ids.into_iter().map(|id| ItemRef::Pane { id }).collect(),
-        }
+        Self::new(
+            InputKind::Pane,
+            ids.into_iter().map(|id| ItemRef::Pane { id }).collect(),
+        )
     }
 
     /// When this input holds a single pane ID (from `--pane`), returns it so a
@@ -330,6 +396,9 @@ impl<'de> Deserialize<'de> for RunInput {
             Current {
                 kind: InputKind,
                 items: Vec<ItemRef>,
+                #[serde(default)]
+                commit: Option<Box<CommitRange>>,
+                confirmed: Option<Box<ConfirmedSpace>>,
             },
             LegacyPane {
                 pane: String,
@@ -339,7 +408,17 @@ impl<'de> Deserialize<'de> for RunInput {
             },
         }
         Ok(match Wire::deserialize(deserializer)? {
-            Wire::Current { kind, items } => Self { kind, items },
+            Wire::Current {
+                kind,
+                items,
+                commit,
+                confirmed,
+            } => Self {
+                kind,
+                items,
+                commit,
+                confirmed,
+            },
             Wire::LegacyPane { pane } => Self::pr_pane(pane),
             Wire::LegacySpaces { spaces } => Self::spaces(spaces),
         })
@@ -355,6 +434,10 @@ pub enum Reason {
     Late,
     /// Someone started it.
     Manual,
+    /// A space settled on a new commit (`sheprd.on_commit`).
+    Commit,
+    /// GitHub reported a pull request's new state (`sheprd.on_pr`).
+    PullRequest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

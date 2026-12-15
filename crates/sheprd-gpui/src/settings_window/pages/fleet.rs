@@ -83,15 +83,8 @@ pub(crate) enum Pending {
 /// Opens Settings at Fleet, asking what `pending` says.
 pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, pending: Pending, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(move |cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        move |view, window, cx| {
             view.select_section(Section::Fleet, window, cx);
             match pending {
                 Pending::Nothing => {}
@@ -104,8 +97,9 @@ pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, pending: Pending, cx
                 Pending::Join(machine) => view.fleet.join_through = machine,
             }
             cx.notify();
-        });
-    });
+        },
+        cx,
+    );
 }
 
 impl SettingsWindow {
@@ -186,6 +180,19 @@ impl SettingsWindow {
                     ui::row(theme, "fleet-error", fl!("settings-fleet-failed"))
                         .description(crate::notifications::safe_text(error, 300))
                         .dot(theme.ink(theme.palette[1]))
+                        .last(),
+                ),
+            );
+        }
+        // The notice shows whole: every host name it lists is sanitized
+        // and bounded where it enters (`plain::homed_notice`), so no list
+        // length loses a name or the words that end it.
+        if let Some(notice) = Fleet::notice(cx) {
+            page = page.child(
+                ui::card(theme).mt(px(8.)).child(
+                    ui::row(theme, "fleet-notice", fl!("settings-fleet-homed-notice"))
+                        .description(notice)
+                        .dot(theme.ink(theme.palette[3]))
                         .last(),
                 ),
             );

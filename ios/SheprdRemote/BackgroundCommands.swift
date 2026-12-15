@@ -79,12 +79,51 @@ enum BackgroundCommands {
         return try await session.client.newOptions(bearer: session.token)
     }
 
+    static func newSources(computer fingerprint: String, cwd: String) async throws -> NewSources? {
+        let session = try await signIn(fingerprint)
+        return try await session.client.newSources(cwd: cwd, bearer: session.token)
+    }
+
+    /// Fetches `GET /api/v2/home` for a paired computer while the app is not in front
+    /// (used by the Share Extension to list existing worktrees and PR numbers).
+    static func home(computer fingerprint: String) async throws -> Home {
+        let session = try await signIn(fingerprint)
+        return try await session.client.home(bearer: session.token)
+    }
+
+    /// Uploads shared screenshots via `POST /api/v2/uploads` and starts a new
+    /// ACP chat inside an existing worktree (`POST /api/v2/workspaces/{id}/chats`).
+    static func startChatInWorktreeFromShare(
+        _ request: NewChatRequest,
+        workspace: String,
+        pictures: [Data],
+        computer fingerprint: String
+    ) async throws {
+        let session = try await signIn(fingerprint)
+        var uploadIds: [String] = []
+        for picture in pictures {
+            uploadIds.append(try await session.client.uploadImage(picture, bearer: session.token))
+        }
+        var built = request
+        if !uploadIds.isEmpty {
+            built.attachments = uploadIds
+        }
+        let expectsPrompt = !built.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploadIds.isEmpty
+        let created = try await session.client.startChat(built, workspace: workspace, bearer: session.token)
+        if expectsPrompt && !created.prompted {
+            throw Failure.rejected(
+                "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+            )
+        }
+    }
+
     /// Uploads shared screenshots via `POST /api/v2/uploads`, starts a new
     /// worktree + ACP chat (`POST /api/v2/creations`, falling back to
     /// `POST /api/v2/workspaces` on older computers), and waits until creation
     /// finishes and the initial prompt/attachments are actually delivered.
     static func startWorktreeFromShare(
         _ request: NewWorkspaceRequest,
+        choices: RecentWorkspace.Made,
         pictures: [Data],
         computer fingerprint: String,
         onStep: (@Sendable (CreationStep) -> Void)? = nil
@@ -105,12 +144,23 @@ enum BackgroundCommands {
             onStep?(accepted.step)
             created = try await awaitCreation(
                 id: accepted.id,
+                timeout: built.shareCreationTimeout,
                 client: session.client,
                 bearer: session.token,
                 onStep: onStep
             )
         } catch RemoteError.status(404, _) {
             created = try await session.client.createWorkspace(built, bearer: session.token)
+        }
+        // Creation succeeded even if first-prompt delivery failed. A failure
+        // to sync preferences must never invite a duplicate worktree.
+        var made = choices
+        made.workspace.updatedMs = UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
+        ShareOptionsCache.recentWorkspace = made
+        if let kept = try? await session.client.madeWorkspace(made.workspace, bearer: session.token),
+           ShareOptionsCache.recentWorkspace == made {
+            made.workspace.updatedMs = kept.updatedMs
+            ShareOptionsCache.recentWorkspace = made
         }
         if expectsPrompt && !created.prompted {
             throw Failure.rejected(
@@ -121,11 +171,12 @@ enum BackgroundCommands {
 
     private static func awaitCreation(
         id: String,
+        timeout: Duration,
         client: RemoteClient,
         bearer: String,
         onStep: (@Sendable (CreationStep) -> Void)?
     ) async throws -> Created {
-        let deadline = ContinuousClock.now + .seconds(90)
+        let deadline = ContinuousClock.now + timeout
         var lastStep: CreationStep?
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()

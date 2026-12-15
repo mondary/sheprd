@@ -429,7 +429,8 @@ impl SheprdWindow {
                 }
                 let row_id = format!("rail-list-{panel_id}-{comp_idx}-{i}");
                 let mut row = div()
-                    .id(SharedString::from(row_id))
+                    .id(SharedString::from(row_id.clone()))
+                    .debug_selector(move || row_id.clone())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -602,7 +603,10 @@ impl SheprdWindow {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            crate::window::clipboard::write::write_item(
+                                ClipboardItem::new_string(copy_text.clone()),
+                                cx,
+                            );
                             this.show_flash(
                                 crate::window::Flash::success(crate::i18n::fl!("chat-rail-copied")),
                                 cx,

@@ -1,5 +1,10 @@
 # Sheprd for iOS
 
+[Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
+
+
+See [Mobile chat inbox](../docs/mobile-inbox.md) for bulk actions, snoozing and one-time quota recovery.
+
 Sheprd is the display name on iPhone, iPad, Apple Watch, widgets, and the share
 sheet. The Xcode targets and Swift modules use `SheprdRemote*`.
 
@@ -11,13 +16,36 @@ Do not rename them when preparing an update to the existing App Store app.
 The bundle-ID changes below are for an independently signed fork only.
 
 The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
+- Open [GitHub Projects](../docs/mobile-projects.md) from GitHub → Issues
+  to browse saved views, discuss an issue and create a linked worktree.
+- [Virtual devices](../docs/mobile-devices.md) let you watch an attached simulator or emulator and request control of isolated targets.
+- [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control. Phone previews remain separate.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
+- **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.
+- **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
+  apart at the bottom right: one search across your computers' workspaces,
+  chats, messages, and terminals, then pull requests and issues. The avatar at
+  the top right of each opens the account sheet: at half height it shows your
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and each
+  account's plan limit, tightest first; scrolling up raises it into every setting.
+  The avatar is your GitHub picture, and its dot is green when every computer
+  is connected, gray while one connects, and orange when one needs a look. New
+  Workspace sits in the bar above the tabs and folds into a + beside them as
+  you scroll down. iPad keeps Settings as a sidebar tab and searches in its
+  sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
+- **Share This Session:** Choose **Relay** under **Share type** for a live link or snapshot. Saved HTTPS relays appear in Settings order, followed by any others the chat computer offers. If the computer doesn’t know a saved relay, **Add Relay** lets just that computer listen there until you remove it in Settings. Each link uses one relay, which determines snapshot support and expiry choices. Older computers need an update to honor the selection.
+- In **New Workspace → Chat**, tap the summary below the agent grid to choose the model, thinking level and mode the computer offers. **Auto-accept** lets tools run without asking. New workspaces follow the existing chat defaults until you edit them here. Changes save immediately for this agent on this computer, including when you cancel the form. Other chat launches keep their own defaults.
+- **New Workspace** remembers **Create in background** on this device (off by default). Turn it on to stay on the current screen while the workspace starts. Tap **Open** on the completion notice to visit it. Older computers keep the form open until creation finishes.
+- **Usage → Machines** shows CPU and memory history as heatmaps, lines or bars. Hardware advice uses daily peaks even when you change the chart range.
+- **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
+- **[Review changes](../docs/mobile-design-system.md#reviewing-a-response):** Compare a completed response with other turns or browse live Git changes. Hide test files, quote lines into a draft, or send comments and up to four images in one prompt to that chat. Sending a review preserves the composer draft.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
   (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
   invisible ink revealed by a tap, and `::confetti` and the other screen
@@ -28,6 +56,12 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   Dynamic Island.
 - **Launch:** it draws the last state from its cache at once, then catches up
   over one live socket per computer.
+- **Settings → Privacy & Storage** shows chat snapshots, Library previews, and
+  other local data including the search index. Across all paired computers, the
+  app keeps up to 32 MiB of chat snapshots and 12 MiB of previews. Automatic
+  cleanup leaves drafts alone. **Clear Cache and Drafts** also removes unsent
+  drafts. In the Library picture viewer, only the current picture and its
+  neighbors need full-size temporary copies.
 
 | Path | What |
 | --- | --- |
@@ -44,9 +78,44 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemoteWidgets/` | The lock screen and Dynamic Island layouts |
 | `Shared/` | The Live Activity's attributes, compiled into both targets |
 | `Mockups/` | The SwiftUI mockups the screens were picked from (`just ios-mockups`); the `effects` round draws text sizes and message effects with the app's own `Views/Effects` |
-| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
+| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonframe/tree/main/runtimes/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
+
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
+
+**Settings → Version** opens the changelog. Recent betas share one list
+above the production releases, newest first. Tap **View all** for the
+full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
+when promoting a build.
+
+## Chat continuity
+
+[Hold a completed response to continue in a new chat](../docs/rich-chat.md#fork-from-this-response-on-a-phone).
+Open Agent history from the workspace or session menu, or type `/resume`.
+These actions need a connected, updated host. Existing chats and queued sends
+remain with the original pane.
+
+## Pull requests
+
+Open the native PR detail from a workspace or GitHub to review a specific
+commit, inspect checks, send a log privately, manage reviewers and merge.
+See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
+permissions, protected local drafts, offline patches and revision recovery.
+
+## Workspace Files
+
+Open Files beside Changes in a supported workspace to search the checkout,
+select source lines for an agent and edit small text files. See
+[Workspace Files](../docs/mobile-worktree-files.md) for access, local drafts,
+conflicts and limits.
+
+Use **+** in a chat or type `@` or `#` to collect
+[draft context](../docs/mobile-draft-context.md) before sending.
+
+## Continue on another computer
+
+In Session, [review and move an idle chat](../docs/chat-continuation.md) to another authorized fleet computer.
 
 ## Build and test
 
@@ -132,9 +201,12 @@ and nothing goes through your phone.
      opens a chat, as tapping a Live Activity does.
    - `-openTerm PANE` opens a terminal; `-type TEXT` then types into it
      (a newline presses Enter).
-   - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
+   - `-tab search -search TEXT` types into the Search tab, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-tab search` shows the
+     Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every
@@ -150,9 +222,8 @@ and nothing goes through your phone.
    - `-renameWorkspace YES` opens a workspace's rename alert. It lists the
      local Herdr daemon's real workspaces, so pressing Rename changes one.
      `-renamePending NAME` shows a rename to NAME on its way, sending nothing.
-     `-askAgentName YES` asks the workspace's most recent agent chat for a
-     short name and renames the workspace to it, as the alert's Ask button
-     does; that prompts the chat's agent once.
+     `-askAgentName YES` uses the latest active chat’s agent in a fresh
+     session to name the workspace, as the alert’s Ask button does.
    - `-summarizeFirst YES` asks for the row summary of a workspace's first
      chat with a reply, as its row's swipe does. It runs Claude Code once
      on the computer, which costs a model call.
@@ -160,6 +231,9 @@ and nothing goes through your phone.
      worktree, Delete Worktree. Both act on the paired computer's real
      workspaces, so try them on one made for the purpose.
    - `-newWorkspace YES` opens the new workspace form.
+   - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
+     signature, which cannot be signed there. `-tab settings -openSigning YES`
+     opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.
@@ -195,8 +269,34 @@ MoonKit from the same model: `PullRequestsProvider` publishes the lists,
 searched and sorted by the same Swift, as `app.pulls`, and opens what a
 row asks for. Luau has no network and opens nothing itself. Settings ›
 Developer › PRs Tab switches between SwiftUI (the default) and Luau at once.
-Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
-`Luau/`, so dropping it is one revert.
+
+Settings › Developer › Agents List independently switches the Home list
+between UIKit (default) and Luau (`Luau/agents`). MoonKit composes the
+section headers, titles, previews and footers. The table keeps its measured
+heights, cached artwork, question cards, accessibility and gestures. Fleet
+changes wait until scrolling stops. The iPad sidebar is unchanged.
+
+**Caching a Luau layout.** Xcode resolves MoonKit from the root Swift package
+of Moonframe at the commit in `project.yml`. That revision includes the Luau
+runtime and its shared components. For a single-file, pure view, MoonKit’s
+`MoonTemplate` runs the script once and compiles its nodes to a typed Swift layout.
+Agents has four row variants (chat or terminal, read or unread).
+`HomeListBuilder` binds fresh values like `{title}` only when building a
+row. No per-agent data crosses into Luau. The saved property list contains
+only layout data. MoonKit checks the payload, source, prelude and host schema
+before reusing it. Bump `LuauAgents.Layout.schema` when changing how a node
+is interpreted. With Luau selected, the app starts preparation in the
+background at launch. A list that opens sooner displays native rows.
+If the header and all four row variants preserve native output, publishing
+the template keeps the existing rows and measurements without scheduling a
+refresh. New and changed rows bind through MoonKit. Each window observes
+the layout revision for edits that change the output, respecting the usual
+pause during scrolling. Keep the identity checks in sync with the bindings.
+Debug overlays bypass the saved layout. A missing or undecodable cache
+rebuilds from the bundle, and an invalid layout falls back to native rows.
+Use a normal workspace for views that read providers, state or app context.
+
+In a debug build, edit this screen with `sheprd phone luau ios/Luau/agents --watch`.
 
 - **Live from the computer:** in a debug build, `sheprd phone luau
   ios/Luau/pull-requests --watch` lays the folder's files over the bundled
@@ -206,9 +306,21 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `--reset` goes back to the bundle. In the simulator loop,
   `tools/remote_control.py STATE phone '{"command":"snapshot"}'` asks the
   sandbox daemon directly.
-- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so only
-  the bundled Luau runs. `tools/luau_store_audit.sh` (in CI) builds Release
-  and fails on any trace of live editing.
+- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so the
+  app's own screens are only the bundled Luau. `tools/luau_store_audit.sh`
+  (in CI) builds Release and fails on any trace of live editing. Agents'
+  components, below, do run in store builds.
+- **Agents' components:** a `sheprd-luau` fence in a chat runs as a view
+  (`docs/rich-chat.md`): `ChatComponent.swift` runs it in a sandboxed MoonKit
+  `Workspace`, on MoonKit's background thread, through a dialect of two bundled chunks,
+  `design/components/kit.luau`, shared with Android and tested against the
+  desktop, and `Luau/chat/moonui.luau`, which draws its tree with MoonUI. It
+  can draw in its message, keep one timer, open an `https` page from a tap,
+  and put a result in the message box from a tap, and nothing else. Timers
+  wait while the chat is off screen and stop once they ran it for 5 seconds
+  since the last tap; a component goes when its message does.
+  `-sampleChat components` opens one, and the Design Catalog's Agent Views
+  page shows each look.
 - **Measuring:** `tools/prs_bench.sh SIMULATOR_UDID [RUNS]` builds optimized,
   then launches with `-gitHubDemo bench` (50 pull requests in each section)
   and `-prsBench YES`, once per engine and run. Each run opens the tab, times
@@ -218,11 +330,23 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `PRS_BENCH` log line.
 - **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
   builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
-  about 180 agents) with its computers reporting every 0.3 s
+  80 agents in the default demo) with its computers reporting every 0.3 s
   (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
   timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
   Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
   any of those screens (`SKIP_BUILD=1` reuses the installed build).
+  For Agents compare the default run with
+  `ENGINE=luau SKIP_BUILD=1 tools/home_bench.sh SIMULATOR_UDID 3 20` at
+  the same scale. `firstPopulationMs` includes engine setup and the first
+  nonempty model, excluding table layout and painting. Compare
+  `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches.
+  `firstPopulationUsedLuau` records whether the first model already used the
+  template. A ready layout at revision zero can reuse every native row
+  until the data changes. `luauRows` counts bindings only. The benchmark
+  rejects failed or unfinished preparation. With demo churn enabled, it
+  also requires Luau to bind rows as the fleet changes.
+  The [Agents benchmark record](../docs/investigations/ios-agents-luau/README.md)
+  includes the trial data, Swift harnesses and startup handoff analysis.
 
 ## Files shared in chat
 
@@ -239,19 +363,83 @@ and Install hands the `itms-services` link to iOS.
 ## Over-the-air builds
 
 `just ios-ota` builds the app signed for the team's registered devices
-(Development signing with the Xcode account signed in on the Mac; no App
-Store Connect key or YubiKey) and runs `sheprd phone share` on the `.ipa`.
+(Development signing) and runs `sheprd phone share` on the `.ipa`.
 Tap the link in the chat, then Install: iOS fetches the app through a relay
 this computer listens on and installs it over the current copy, from any
 network. The relay must serve install links (`--install-links on`); the
 command prints why when none does, and the link's page, which also installs
 it from Safari, when one does. A link works for an hour after it is opened.
 
+- **Interactive Mac session:** with no headless signing files present,
+  `ios/tools/ota.sh` uses the Mac's login keychain and Xcode's signed-in
+  account (no App Store Connect key or YubiKey).
+- **Headless / SSH / agent sessions:** when the login keychain is locked,
+  `codesign` fails with `errSecInternalComponent`. Run `just ios-ota-key`
+  once on the Mac (tapping your YubiKey if `pass` asks) to restore the
+  Apple Development `.p12`, its passphrase, and the App Store Connect API
+  key into `~/.config/sheprd/ios-ota` (mode `700`/`600`; override with
+  `IOS_OTA_SIGNING_DIR` or `--force` to replace). Subsequent `just ios-ota`
+  runs import the `.p12` into a temporary unlocked keychain
+  (`ios/tools/signing.sh`), authenticate provisioning updates with the API
+  key, and clean up the temporary keychain on exit. Environment variables
+  (`IOS_SIGNING_P12_BASE64` / `IOS_SIGNING_P12_PATH`,
+  `IOS_SIGNING_P12_PASSWORD`, `ASC_KEY_P8` / `ASC_KEY_PATH`, `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`) override the files on disk.
+
 Unlike every other relay session, the app crosses the relay readable: the
-relay, and anyone holding the link, can fetch it while it is open. A
-development build replaces a TestFlight one, gets push alerts through the
-sandbox, and needs Developer Mode on the phone; reinstall from TestFlight to
-go back.
+relay, and anyone holding the link, can fetch it while it is open. iOS does
+not let a development OTA overwrite a TestFlight copy directly: open the
+install page in Safari, delete Sheprd (paired computers stay in Keychain),
+then install; subsequent OTA builds replace each other in place. A
+development build gets push alerts through the sandbox and needs Developer
+Mode on the phone; delete it and reinstall from TestFlight to go back.
+
+### Checking an installed IPA
+
+Share any signed IPA with `sheprd phone share path/to/App.ipa` and open its
+`sheprd://file/…` link in the paired chat. **Install requested** means iOS
+opened the link. Confirm in the system alert, then watch the Home Screen.
+iOS gives Sheprd no download progress, cancellation or completion signal.
+**Retry Install** requests a fresh link. Safari and Share Install Page still
+work without verification. Only share that page with trusted recipients.
+
+The daemon adds optional `ios` details to its existing install response.
+The app name, bundle ID, marketing version and build come from the main
+`Payload/*.app/Info.plist`, independent of the IPA filename. A small loose
+app icon PNG can accompany them (up to 96 KiB and 512 pixels square).
+Catalog-only icons and unreadable images use a generic tile. Older daemons
+supply the bundle ID through the relay page and omit the build. If either
+version field is missing, or the app doesn't participate, open it manually
+and compare its About screen. For a Sheprd update, reopen the original
+link after relaunch to compare with the running copy.
+
+#### Opting another app into verification
+
+1. Add the top-level **string** `SheprdInstallVerification` with value `1`
+   to Info.plist. Register the app's own bundle ID as a custom URL scheme
+   under `CFBundleURLTypes` → `CFBundleURLSchemes`. Use a dotted ASCII ID
+   starting with a letter, with only letters, digits and hyphens in each
+   component. Sheprd never launches a URL supplied in the plist.
+2. After the user taps **Open App**, accept only the exact URL
+   `org.example.Reader://verify-install/UUID` for your scheme. Parse a
+   single UUID, reject extra fields, paths, queries and fragments. No
+   expected version, relay credentials or return URL travel with it.
+3. Offer **Verify in Sheprd**. On approval read your running
+   `Bundle.main.bundleIdentifier`, `CFBundleShortVersionString` and
+   `CFBundleVersion`. Open the fixed callback
+   `sheprd://install-check/UUID/org.example.Reader/1.2/42` with the original
+   uppercase UUID and those three values. Use one to three dotted decimal
+   components (32 bytes maximum per version or build). A build may end in
+   `d`, `a`, `b` or `fc` followed by digits. Preserve case and leading zeros.
+
+Only the latest request survives relaunch. A new check or install request
+supersedes the previous one. The first well-formed reply with the expected
+UUID and bundle within five minutes consumes the check, even for a mismatch.
+Reopen the link to see the result for up to an hour. Existing unmarked
+`so.pen.tempo` builds use their original `sheprd://tempo-install/UUID/version/build`
+reply exclusively. Custom schemes can be claimed by another app. A match
+reports the running app's claim, cannot authenticate its binary or signer,
+and cannot prove that a particular download completed.
 
 ## Speaking voices and dictation
 
@@ -373,6 +561,15 @@ call with `FleetError.demo`, so nothing is sent; widgets, the badge, and
 Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
+
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
 
 ## Pair
 
@@ -550,6 +747,11 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
      first.
    - **Finished turns:** Reply, whose text becomes the next prompt. Reply
      asks for Face ID or the passcode on a locked phone.
+   - **Ready to Merge** in Settings > Notifications is off by default.
+     Turn it on to hear when an open workspace pull request on a paired
+     computer becomes ready. A tap opens the pull request. Each computer
+     needs a version that supports these alerts and refreshes PR badges.
+     The setting syncs when the phone reaches each computer.
    - **Where they run:** an action runs in the app without opening it,
      and signs in with the device key.
 4. **Clears and badges.** An answer given elsewhere sends a background

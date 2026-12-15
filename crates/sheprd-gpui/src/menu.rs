@@ -45,9 +45,13 @@ mod workspace;
 mod workspace_close;
 pub(crate) mod worktree_backend;
 mod worktree_base;
+mod worktree_draft;
+mod worktree_hosted;
 mod worktree_note;
 mod worktree_open;
+mod worktree_prompt;
 mod worktree_render;
+mod worktree_review;
 mod worktree_shortcut;
 mod worktree_source;
 #[cfg(test)]
@@ -78,7 +82,7 @@ pub(crate) use {
     colors::{accent, danger, online, teleported, tint},
     page::{Page, WorkspaceAction},
     pr::snapshot_workspace_input,
-    state::{MenuState, Removal},
+    state::{KeptRemoval, MenuState, Removal},
     version_mismatch::Notice as VersionNotice,
     workspace::{
         Creations, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, SpaceCreationClaim,

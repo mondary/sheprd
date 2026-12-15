@@ -18,7 +18,9 @@ pub enum Error {
     Luau(#[from] sheprd_luau::Error),
     #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
-    #[error("the script declares no trigger; add sheprd.at, sheprd.every or sheprd.cron")]
+    #[error(
+        "the script declares no trigger; add sheprd.at, sheprd.every, sheprd.cron, sheprd.on_commit or sheprd.on_pr"
+    )]
     NoTriggers,
     #[error("could not read {}", path.display())]
     Read {
@@ -92,6 +94,11 @@ pub enum Refusal {
     StepOutsideTrigger(&'static str),
     #[error("{0}() can be called only in a trigger declared with for_each = \"pr\"")]
     StepOutsidePr(&'static str),
+    /// It merges what a person picked, so nothing but a person may start it.
+    #[error(
+        "{0}() merges a pull request, so it can be called only in a sheprd.manual or sheprd.action trigger that takes one pull request at a time (accepts = \"pr\"), never on a schedule"
+    )]
+    StepNeedsPickedPr(&'static str),
     /// Stops a run: a step failed and the script did not ask for its result.
     #[error("step {} failed", .0 + 1)]
     StepFailed(usize),
@@ -141,6 +148,8 @@ pub enum Problem {
     Empty(&'static str),
     #[error("`{0}` is missing")]
     Missing(&'static str),
+    #[error("invalid rail panel: {0}")]
+    RailPanel(String),
     #[error("`{field}` must be {range}")]
     Range {
         field: &'static str,

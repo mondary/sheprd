@@ -1,17 +1,25 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// New workspaces being made in the background, one capsule each above
-/// the tab bar: what the computer is doing and for how long, then Open
-/// when it is made while the person was elsewhere, or why it failed with
-/// Retry. Shown with the connection toast, and kept away from screens with
-/// their own input at the bottom, as it is.
+extension View {
+    /// A navigation stack can draw its toolbar over a safe area inset.
+    /// Keep the stack in place in the view hierarchy as notices come and go.
+    func creationNoticesAbove(when shown: Bool) -> some View {
+        VStack(spacing: 0) {
+            if shown { CreationToast() }
+            self
+        }
+    }
+}
+
+/// Shows progress for each new workspace, then Open for a workspace
+/// waiting for a tap or Retry for a failed creation.
 struct CreationToast: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(model.creations) { item in
+            ForEach(model.creations.filter { !$0.closed }) { item in
                 CreationCapsule(item: item)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -25,47 +33,34 @@ private struct CreationCapsule: View {
     let item: PendingCreation
 
     var body: some View {
-        HStack(spacing: 10) {
+        // A tap closes one that ended; one still running keeps going
+        // whether shown or not, so it stays.
+        let tap = { if item.outcome != nil { model.dismissCreation(item.id) } }
+        let close = { model.closeCreation(item.id) }
+        Group {
             switch item.outcome {
             case nil:
-                ProgressView().controlSize(.small)
-                lines(item.name, detail: {
+                ToastCapsule(lead: .progress, title: item.name, tap: tap, close: close) {
                     TimelineView(.periodic(from: item.started, by: 1)) { context in
                         Text("\(step) · \(Int(max(0, context.date.timeIntervalSince(item.started)))) s")
                             .monospacedDigit()
                     }
-                })
-            case .ready:
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                lines(item.name, detail: { Text("Ready") })
-                Spacer(minLength: 8)
-                Button("Open") { model.act(on: item.id) }
-                    .buttonStyle(.glass).controlSize(.small)
+                }
+            case let .ready(created):
+                ToastCapsule(
+                    lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: item.name,
+                    action: created.pane == nil && created.workspace == nil ? nil
+                        : SurfaceAction(label: "Open") { model.act(on: item.id) },
+                    tap: tap, close: close
+                ) { Text(item.openAutomatically ? "Ready" : "Workspace created") }
             case let .failed(error):
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                lines(item.name, detail: { Text("Not created: \(error)") })
-                Spacer(minLength: 8)
-                Button("Retry") { model.act(on: item.id) }
-                    .buttonStyle(.glass).controlSize(.small)
+                ToastCapsule(
+                    lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: item.name,
+                    action: item.issue == nil ? SurfaceAction(label: "Retry") { model.act(on: item.id) } : nil, tap: tap, close: close
+                ) { Text(item.issue == nil ? "Not created: \(error)" : "Check Workspaces · \(error)") }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .capsule)
-        // A tap closes one that ended; one still running keeps going
-        // whether shown or not, so it stays.
-        .contentShape(.capsule)
-        .onTapGesture { if item.outcome != nil { model.dismissCreation(item.id) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Close") { model.dismissCreation(item.id) }
-        .padding(.horizontal, 16).padding(.bottom, 8)
-    }
-
-    private func lines(_ title: String, @ViewBuilder detail: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-            detail().font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        }
+        .padding(.horizontal, Tokens.Space.xl).padding(.bottom, Tokens.Space.m)
     }
 
     /// The step, as the computer last said.
@@ -75,7 +70,7 @@ private struct CreationCapsule: View {
         case .fetching: "Fetching the pull request"
         case .checkingOut: "Git is checking out files"
         case .opening: "Opening the workspace"
-        case .startingChat: "Starting the chat"
+        case .startingChat: item.request.terminal == nil ? "Starting the chat" : "Waiting for the agent"
         case .done, .failed, .working: "Creating the workspace"
         }
     }

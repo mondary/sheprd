@@ -29,8 +29,8 @@ fn every_topic_reaches_the_view() {
         .collect::<Vec<_>>()
         .join(", ");
     let main = format!(
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
            return ui.text(app.hosts[1].name .. app.workspaces[1].tabs[1].name\n\
              .. app.agents.idle[1].name .. app.focus.host .. app.usage[1].used\n\
              .. app.pull_request.number .. app.chat.plan[1].content\n\
@@ -119,7 +119,10 @@ fn every_topic_reaches_the_view() {
                 repo: "sheprd".to_owned(),
                 url: "https://github.com/sheprd-labs/sheprd/pull/42".to_owned(),
                 tone: Some("accent".to_owned()),
+                mentioned: false,
             }],
+            reviews: None,
+            main_ci: None,
             labels: ChatLabels::default(),
         }),
     };
@@ -161,15 +164,40 @@ fn chat_rail_place_actions_and_effects_validate() {
             && b.action == Action::ChatStop("call-1".to_owned())
     ));
 
+    // Greptile draft, trigger & refresh actions validate on rows and buttons.
+    let greptile_node = view(
+        "ui.row { draft_greptile = 'sec-1', \
+          ui.text('SQLi'), \
+          ui.button { label = 'Review', trigger_greptile = true }, \
+          ui.button { label = 'Refresh', refresh_greptile = true } }",
+    )
+    .unwrap();
+    let Node::Row(g_row) = greptile_node else {
+        panic!("expected row");
+    };
+    assert_eq!(
+        g_row.action,
+        Some(Action::ChatDraftReview("sec-1".to_owned()))
+    );
+    assert!(matches!(
+        &g_row.children[1],
+        Node::Button(b) if b.action == Action::ChatTriggerReview
+    ));
+    assert!(matches!(
+        &g_row.children[2],
+        Node::Button(b) if b.action == Action::ChatRefreshReviews
+    ));
+    assert!(view("ui.row { draft_greptile = '   ', ui.text('x') }").is_err());
+
     // Malformed URLs with whitespace or newlines are refused at parse time.
     assert!(view("ui.row { open_url = 'https://example.com/a b', ui.text('x') }").is_err());
     assert!(view("ui.row { open_url = 'https://example.com/a\\nb', ui.text('x') }").is_err());
 
     let mut module = load(
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.chat_inspect('c1'), herdr.chat_stop('c2'), herdr.open_url('https://example.com') }\n\
+             return state, { sheprd.chat_inspect('c1'), sheprd.chat_stop('c2'), sheprd.open_url('https://example.com'), sheprd.chat_draft_greptile('sec-1'), sheprd.chat_refresh_greptile(), sheprd.chat_trigger_greptile() }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",
@@ -184,14 +212,17 @@ fn chat_rail_place_actions_and_effects_validate() {
             Effect::ChatInspect("c1".to_owned()),
             Effect::ChatStop("c2".to_owned()),
             Effect::OpenUrl("https://example.com".to_owned()),
+            Effect::ChatDraftReview("sec-1".to_owned()),
+            Effect::ChatRefreshReviews,
+            Effect::ChatTriggerReview,
         ]
     );
 
     let mut bad_url = load(
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.open_url('https://example.com/a b') }\n\
+             return state, { sheprd.open_url('https://example.com/a b') }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",
@@ -201,5 +232,53 @@ fn chat_rail_place_actions_and_effects_validate() {
         bad_url
             .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
             .is_err()
+    );
+}
+
+#[test]
+fn review_actions_and_effects_take_their_new_names() {
+    let node = view(
+        "ui.row { draft_review = 'mine:sec-1', \
+          ui.button { label = 'Review', trigger_review = true }, \
+          ui.button { label = 'Refresh', refresh_reviews = true } }",
+    )
+    .unwrap();
+    let Node::Row(row) = node else {
+        panic!("expected row");
+    };
+    assert_eq!(
+        row.action,
+        Some(Action::ChatDraftReview("mine:sec-1".to_owned()))
+    );
+    assert!(matches!(&row.children[0], Node::Button(b) if b.action == Action::ChatTriggerReview));
+    assert!(matches!(&row.children[1], Node::Button(b) if b.action == Action::ChatRefreshReviews));
+    assert!(matches!(
+        view("ui.button { label = 'Fix all', draft_all_reviews = true }").unwrap(),
+        Node::Button(b) if b.action == Action::ChatDraftAllReviews
+    ));
+    assert!(view("ui.row { draft_review = 'a', draft_all_reviews = true, ui.text('x') }").is_err());
+    // A row takes one action, whatever names it uses.
+    assert!(view("ui.row { draft_review = 'a', draft_greptile = 'b', ui.text('x') }").is_err());
+
+    let mut module = load(
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
+           update = function(state, msg)\n\
+             return state, { sheprd.chat_draft_review('mine:sec-1'), sheprd.chat_refresh_reviews(), sheprd.chat_trigger_review() }\n\
+           end,\n\
+           view = function() return ui.text('ok') end\n\
+         }",
+    )
+    .unwrap();
+    let effects = module
+        .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(
+        effects,
+        [
+            Effect::ChatDraftReview("mine:sec-1".to_owned()),
+            Effect::ChatRefreshReviews,
+            Effect::ChatTriggerReview,
+        ]
     );
 }

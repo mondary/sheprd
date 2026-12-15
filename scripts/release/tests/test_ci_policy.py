@@ -13,15 +13,14 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
 SECTIONS = re.split(r"^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
-PR_JOBS = ("zizmor", "commits", "checks", "windows", "windows-native", "build-macos", "relay-agent",
+PR_JOBS = ("zizmor", "commits", "source-checks", "checks", "windows", "windows-native", "build-macos", "relay-agent",
            "website", "checks-passed")
 # Jobs that never run on main: the release workflow builds those targets.
 PR_ONLY_JOBS = ("build-macos", "relay-agent")
 
 
-# The macOS jobs' runners, kept here so a change to them is deliberate.
+# The self-hosted build jobs' runners, kept here so a change to them is deliberate.
 MACOS_CHECKS = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}"
-LINUX_GATE = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && vars.CI_LINUX_ARM_RUNNER || '\"ubuntu-24.04\"') }}"
 MACOS_RELEASE = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '\"macos-15\"') }}"
 
 
@@ -78,6 +77,7 @@ class CiPolicy(unittest.TestCase):
             "needs.commits.outputs.full": "true",
             "needs.commits.outputs.macos_release": "true",
             "needs.commits.outputs.relay_agent": "true",
+            "needs.commits.outputs.scripts": "true",
             "needs.commits.outputs.website": "true",
             "needs.commits.outputs.windows": "true",
             "needs.commits.outputs.windows_native": "true",
@@ -194,6 +194,11 @@ class CiPolicy(unittest.TestCase):
             for job in PR_JOBS:
                 self.assertEqual(condition_matches(job, context),
                                  job not in ("checks", "windows"), (job, code))
+        # The source and script checks follow scripts, which code implies.
+        for scripts in ("false", ""):
+            context = self.context(**{"needs.commits.outputs.scripts": scripts})
+            for job in PR_JOBS:
+                self.assertEqual(condition_matches(job, context), job != "source-checks", (job, scripts))
         # The GUI tests and the macOS release builds follow their own inputs.
         for output, selected in (("windows_native", "windows-native"),
                                  ("macos_release", "build-macos"),
@@ -216,7 +221,11 @@ class CiPolicy(unittest.TestCase):
         def gate(code, checks, windows, native, commits, package_inputs="false", package="skipped",
                  event="push", macos=None, site_inputs="false", site="skipped", full="true",
                  native_inputs=None, macos_inputs=None, zizmor="success", relay_inputs="false",
-                 relay="skipped", windows_scope=None):
+                 relay="skipped", windows_scope=None, source=None, scripts=None):
+            if scripts is None:
+                scripts = code if code in ("true", "false") else "false"
+            if source is None:
+                source = checks
             if windows_scope is None:
                 windows_scope = full
             if native_inputs is None:
@@ -229,7 +238,7 @@ class CiPolicy(unittest.TestCase):
                 macos = "success" if selected else "skipped"
             return subprocess.run(
                 ["bash", "-e", "-c", script], capture_output=True,
-                env={**os.environ, "CODE": code, "RESULT": checks, "WINDOWS": windows,
+                env={**os.environ, "CODE": code, "SCRIPTS": scripts, "RESULT": checks, "SOURCE": source, "WINDOWS": windows,
                      "NATIVE": native, "NATIVE_INPUTS": native_inputs, "COMMITS": commits,
                      "FULL": full, "WINDOWS_SCOPE": windows_scope,
                      "PACKAGE_INPUTS": package_inputs, "PACKAGE": package,
@@ -237,6 +246,17 @@ class CiPolicy(unittest.TestCase):
                      "SITE_INPUTS": site_inputs, "SITE": site, "ZIZMOR": zizmor,
                      "RELAY_AGENT_INPUTS": relay_inputs, "RELAY_AGENT": relay},
             ).returncode == 0
+
+        # Scripts alone run the source and script checks, which must then pass.
+        self.assertTrue(gate("false", "skipped", "skipped", "skipped", "success", scripts="true",
+                             source="success"))
+        for source in ("skipped", "failure", "cancelled"):
+            self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", scripts="true",
+                                  source=source), source)
+        self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", scripts="false",
+                              source="success"))
+        self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", scripts="",
+                              source="skipped"))
 
         # A pull request needing every platform for macOS code leaves Windows
         # out (scripts/ci-scope.py): skipped passes, and a Windows run that
@@ -260,6 +280,11 @@ class CiPolicy(unittest.TestCase):
         for native in ("failure", "cancelled", "skipped"):
             self.assertFalse(gate("true", "success", "success", native, "success"), native)
         self.assertFalse(gate("false", "skipped", "skipped", "success", "success"))
+        # The source checks run, and must pass, exactly when the checks do.
+        for source in ("failure", "cancelled", "skipped"):
+            self.assertFalse(gate("true", "success", "success", "success", "success",
+                                  source=source), source)
+        self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", source="success"))
         # The workflow audit runs beside the other jobs, so only the gate holds it.
         for zizmor in ("failure", "cancelled", "skipped"):
             self.assertFalse(gate("true", "success", "success", "success", "success",
@@ -320,6 +345,14 @@ class CiPolicy(unittest.TestCase):
                                   site_inputs=inputs, site=site),
                              expected, (inputs, site))
 
+    def test_website_runs_browser_tests(self):
+        self.assertIn("\n          node website/tools/test_homepage.cjs\n", JOBS["website"])
+
+    def test_merges_do_not_cancel_the_run_on_main(self):
+        # Merges land faster than a full run takes.
+        self.assertIn("\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n"
+                      "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", WORKFLOW)
+
     def test_ci_has_no_privileged_trigger_or_credentials(self):
         triggers = WORKFLOW.split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M),
@@ -340,9 +373,9 @@ class CiPolicy(unittest.TestCase):
         # CI_MACOS_RUNNER, a repository variable only admins set; which runs
         # do is checked in test_ci_macos_runners.py.
         self.assertEqual(re.findall(r"^    runs-on: (.+)$", WORKFLOW, re.M), [
-            LINUX_GATE.replace("ubuntu-24.04", "ubuntu-latest"), LINUX_GATE, MACOS_CHECKS,
+            "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", MACOS_CHECKS,
             "${{ matrix.runner }}", "${{ matrix.runner }}", "windows-2025",
-            LINUX_GATE, LINUX_GATE, "${{ matrix.runner }}", MACOS_CHECKS, MACOS_RELEASE,
+            "ubuntu-24.04", "ubuntu-24.04", "${{ matrix.runner }}", MACOS_CHECKS, MACOS_RELEASE,
         ])
         for name in ("checks", "build-macos"):
             with self.subTest(job=name):

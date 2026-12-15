@@ -37,6 +37,9 @@ pub(super) const ERROR_BACKOFF: Duration = Duration::from_secs(300);
 /// App, a new token), and opening the Git menu asks sooner.
 pub(super) const HIDDEN_BACKOFF: Duration = Duration::from_secs(1800);
 pub(super) const IDLE_STRETCH: u32 = 5;
+/// How long a device's reported answers stand before another report
+/// replaces them; only bounds which entries the cache evicts first.
+const REPORTED_DUE: Duration = Duration::from_secs(600);
 
 /// How many checkouts one request asks for.
 pub(super) struct BatchSize(pub(super) usize);
@@ -207,6 +210,42 @@ impl Cache {
         changed
     }
 
+    /// Shows `view`, a device whose own computer reports its checkouts' pull
+    /// requests ([`Self::report`]), in place of lookups: nothing is asked
+    /// of GitHub for it, and the menus read its reported answers.
+    pub fn show_reported(&mut self, view: View) -> bool {
+        if self.scope.is_none() && self.token.is_none() && self.view == view {
+            return false;
+        }
+        self.suspend();
+        self.scope = None;
+        self.token = None;
+        self.view = view;
+        true
+    }
+
+    /// Replaces `view`'s answers with what its device reported: each
+    /// checkout's pull request, or none. Checkouts the report leaves out
+    /// are forgotten, as a lookup's gone checkouts are.
+    pub fn report(
+        &mut self,
+        view: &View,
+        answers: Vec<(Input, Option<PullRequest>)>,
+        now: Instant,
+    ) {
+        let Ok(mut store) = self.store.try_borrow_mut() else {
+            return;
+        };
+        store.entries.retain(|entry| {
+            &entry.view != view || answers.iter().any(|(input, _)| input == &entry.input)
+        });
+        for (input, value) in answers {
+            store.record(view, input, Some(value), None, (now, now + REPORTED_DUE));
+        }
+        store.prune_pull_requests();
+        store.changed();
+    }
+
     /// Drops this device's checkouts that are gone. Other devices' entries
     /// wait to be seen again, bounded by [`CACHE_LIMIT`] with the rest.
     pub fn retain(&mut self, current: impl Fn(&Input) -> bool) {
@@ -260,6 +299,13 @@ impl Cache {
         // Not urgent: an inactive window stretches this wait like any other.
         if now >= entry.checked + wait {
             entry.due = entry.due.min(now);
+        }
+    }
+
+    /// Publish the completed action to every window, even if focus moved.
+    pub fn mark_merged(&mut self, url: &str) {
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.mark_merged(url);
         }
     }
 
@@ -529,6 +575,14 @@ impl Cache {
         self.peek_input(view, &input)
     }
 
+    /// Changes whenever any window's lookup may have changed an answer, for
+    /// a view that prepared its text from them.
+    pub fn revision(&self) -> u64 {
+        self.store
+            .try_borrow()
+            .map_or(self.seen, |store| store.revision)
+    }
+
     /// Pure cache read of exactly `input`'s pull request, as `peek` is for a
     /// row named by daemon metadata. A local space without that metadata is
     /// looked up by its directory, which only its own input matches.
@@ -538,6 +592,15 @@ impl Cache {
     pub fn by_url(&self, url: &str) -> Option<Ref<'_, PullRequest>> {
         let store = self.store.try_borrow().ok()?;
         Ref::filter_map(store, |store| store.by_url(url)).ok()
+    }
+
+    /// Whether a checkout's lookup, which refreshes on its own, holds the
+    /// pull request at `url`, rather than [`Self::by_url`] answering only
+    /// from what it remembers of a dropped one.
+    pub fn has_live(&self, url: &str) -> bool {
+        self.store
+            .try_borrow()
+            .is_ok_and(|store| store.live_by_url(url))
     }
 
     pub fn peek_input(&self, view: &View, input: &Input) -> Option<Ref<'_, PullRequest>> {
@@ -568,6 +631,24 @@ impl Cache {
                 .entry(view, input)
                 .is_some_and(|entry| store.entry_unopened(entry, head))
         })
+    }
+
+    /// Whether `input`'s lookup under `view` finished and found no pull
+    /// request, unlike one not looked up yet or whose lookup failed.
+    pub fn found_none(&self, view: &View, input: &Input) -> bool {
+        self.store.try_borrow().is_ok_and(|store| {
+            store
+                .entry(view, input)
+                .is_some_and(|entry| entry.message.is_none() && store.value(entry).is_none())
+        })
+    }
+
+    /// Whether the store still holds an answer under `view` for each of
+    /// `inputs`: one recorded earlier may have been evicted since.
+    pub fn holds<'a>(&self, view: &View, mut inputs: impl Iterator<Item = &'a Input>) -> bool {
+        self.store
+            .try_borrow()
+            .is_ok_and(|store| inputs.all(|input| store.entry(view, input).is_some()))
     }
 
     /// Pure cache read of one checkout's lookup, local checkouts included:

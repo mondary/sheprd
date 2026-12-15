@@ -6,6 +6,8 @@ menus-command-palette = 명령 팔레트
 menus-settings = 설정
 menus-keyboard-shortcuts = 키보드 단축키
 menus-check-for-updates = 업데이트 확인...
+menus-update-all-sheprd = 모든 Sheprd 업데이트...
+menus-set-up-all-hosts = 모든 호스트 준비...
 menus-hide-herdr = Sheprd 가리기
 menus-hide-others = 기타 가리기
 menus-show-all = 모두 보기
@@ -42,8 +44,6 @@ menus-toggle-zen-mode = 젠 모드 전환
 menus-terminal = 터미널
 menus-split-vertically-right = 세로로 분할 (오른쪽)
 menus-split-horizontally-down = 가로로 분할 (아래)
-menus-next-tab = 다음 탭
-menus-previous-tab = 이전 탭
 menus-back = 뒤로
 menus-forward = 앞으로
 menus-toggle-pane-zoom = 패인 확대 전환
@@ -67,6 +67,8 @@ menus-new-window = 새 창
 menus-cycle-through-windows = 창 순환
 menus-close-window = 창 닫기
 menus-logs = 로그
+menus-help = 도움말
+menus-take-the-tour = 투어 시작
 
 ## QA 메뉴: qa_menu 기능을 켰을 때 손으로 확인하는 미리 보기입니다.
 
@@ -92,4 +94,14 @@ menus-qa-notification = 3초 뒤 알림 보내기
 
 menus-menu = 메뉴
 menus-menu-bar = 메뉴 막대
-menus-back-to = { $menu } 메뉴로 돌아가기
+
+menus-workspace = 워크스페이스
+menus-tab = 탭
+menus-pane = 패널
+menus-agent = 에이전트
+menus-tools = 도구
+menus-focus-workspace = 워크스페이스로 이동
+menus-focus-tab = 탭으로 이동
+menus-focus-agent = 에이전트로 이동
+menus-resize-pane = 패널 크기 조절
+menus-swap-pane = 패널 교환

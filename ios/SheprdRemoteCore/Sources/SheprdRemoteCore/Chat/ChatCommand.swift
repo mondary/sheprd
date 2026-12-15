@@ -6,9 +6,11 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// `attachments` are ids the daemon gave uploaded pictures, never paths.
     /// `spoken` says the person said it aloud and hears the answer read
     /// aloud. Its origin also says this app shows a `::next` suggestion as
-    /// a button (`suggests`); the daemon keeps only those two from the
-    /// origin the phone sends.
-    case prompt(text: String, attachments: [String] = [], spoken: Bool = false)
+    /// a button (`suggests`), and names `shortcuts`, the person's text
+    /// shortcuts it shows a `::next shortcut:ID` suggestion as
+    /// (`ShortcutHint.hints(for:)`); the daemon keeps only those three from
+    /// the origin the phone sends.
+    case prompt(text: String, attachments: [String] = [], spoken: Bool = false, shortcuts: [ShortcutHint] = [])
     /// Ends the running turn and declines its questions; the queue is held
     /// until a prompt in it is sent now or withdrawn.
     case cancel
@@ -18,6 +20,8 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     case answerQuestion(permission: PermissionId, answers: [String])
     case setMode(String)
     case setOption(id: String, value: OptionValue)
+    case editQueued(id: UUID, token: UUID, text: String, keep: [Int], uploads: [String])
+    case answerWithFile(permission: PermissionId, token: UUID, text: String, upload: String)
     case unqueue(UUID)
     /// Sends a queued or held prompt ahead of the others: into the running
     /// turn when the agent steers, else in place of it.
@@ -29,6 +33,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Hands the chat to another agent its `Harnesses` offers, by name,
     /// keeping the conversation; refused while a turn runs.
     case setAgent(String)
+    /// Hands the chat to another agent once the running turn ends, for the
+    /// next prompt; picking the running agent cancels a scheduled switch.
+    case switchAgentWhenIdle(String)
     /// What this phone's composer now holds unsent (`DraftSync`), shared
     /// with the chat's other composers; empty text clears it.
     case setDraft(text: String, editor: UUID)
@@ -38,6 +45,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     case submitAuthCode(value: String)
     /// Cancels an in-flight agent sign-in flow.
     case cancelAuth
+    /// Starts an agent that stopped again, continuing its session; only for
+    /// a chat whose `Status.restarts` says it can.
+    case restart
 
     /// Whether the sync bar follows it until the chat shows it: not a
     /// prompt, which shows as sending itself, nor a draft, which is no
@@ -55,17 +65,21 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
+        case editToken = "edit_token"
+        case fileToken = "file_token"
+        case keep, attachment
         case callId = "call_id"
         case methodId = "method_id"
+        case whenIdle = "when_idle"
     }
     enum ValueKeys: String, CodingKey { case type, id, value }
     enum AttachmentKeys: String, CodingKey { case path }
-    enum OriginKeys: String, CodingKey { case device, via, spoken, suggests }
+    enum OriginKeys: String, CodingKey { case device, via, spoken, suggests, shortcuts }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .prompt(text, attachments, spoken):
+        case let .prompt(text, attachments, spoken, shortcuts):
             try c.encode("prompt", forKey: .command)
             try c.encode(text, forKey: .text)
             var list = c.nestedUnkeyedContainer(forKey: .attachments)
@@ -79,6 +93,7 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
             try origin.encode("other", forKey: .via)
             if spoken { try origin.encode(true, forKey: .spoken) }
             try origin.encode(true, forKey: .suggests)
+            if !shortcuts.isEmpty { try origin.encode(shortcuts, forKey: .shortcuts) }
         case .cancel:
             try c.encode("cancel", forKey: .command)
         case let .answer(permission, option):
@@ -104,6 +119,19 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
                 try nested.encode("toggle", forKey: .type)
                 try nested.encode(on, forKey: .value)
             }
+        case let .editQueued(id, token, text, keep, uploads):
+            try c.encode("edit_queued", forKey: .command)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .editToken)
+            try c.encode(text, forKey: .text)
+            try c.encode(keep, forKey: .keep)
+            try c.encode(uploads.map { ["path": $0] }, forKey: .attachments)
+        case let .answerWithFile(permission, token, text, upload):
+            try c.encode("answer_with_file", forKey: .command)
+            try c.encode(permission, forKey: .permission)
+            try c.encode(token, forKey: .fileToken)
+            try c.encode(text, forKey: .text)
+            try c.encode(["path": upload], forKey: .attachment)
         case let .unqueue(id):
             try c.encode("unqueue", forKey: .command)
             try c.encode(id, forKey: .id)
@@ -119,6 +147,10 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case let .setAgent(agent):
             try c.encode("set_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
+        case let .switchAgentWhenIdle(agent):
+            try c.encode("switch_agent", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(true, forKey: .whenIdle)
         case let .setDraft(text, editor):
             try c.encode("set_draft", forKey: .command)
             try c.encode(text, forKey: .text)
@@ -131,6 +163,8 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
             try c.encode(value, forKey: .value)
         case .cancelAuth:
             try c.encode("cancel_auth", forKey: .command)
+        case .restart:
+            try c.encode("restart", forKey: .command)
         }
     }
 }

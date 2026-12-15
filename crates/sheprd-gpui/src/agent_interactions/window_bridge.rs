@@ -29,7 +29,7 @@ impl SheprdWindow {
     pub(crate) fn sync_chat_interactions(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let win_id = window.window_handle().window_id();
-        let volume = self.config.sound.volume;
+        let volume = self.sound.cue_volume();
         let window_modals = self.config.chat.agent_modals;
         let global_modals = self.config.chat.global_modals;
         let progress_pill = self.config.chat.progress_pill;
@@ -139,7 +139,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
-            let origin = Some(pane.target.origin());
+            let origin = Some(pane.target.origin(cx));
             let _ = pane.send(Command::Prompt {
                 attachments: Vec::new(),
                 origin,

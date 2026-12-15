@@ -98,6 +98,8 @@ pub enum CliError {
         family: &'static str,
         command: OsString,
     },
+    #[error("the panel is not valid: {0}")]
+    RailPanel(#[source] sheprd_chat_protocol::RailError),
     #[error("arguments must be UTF-8")]
     InvalidEncoding(OsString),
     #[error("invalid link: {0}")]
@@ -249,6 +251,8 @@ impl LaunchOptions {
                 // one, which only a launch without arguments opens; it
                 // changes nothing else, so builds without that window take it too.
                 Some("--classic") => {}
+                // Read by `instance::wants_new` before the launch gets here.
+                Some(crate::instance::NEW_INSTANCE) => {}
                 #[cfg(feature = "integration-test")]
                 Some(flag @ ("--integration-test" | "--sidebar-test" | "--performance-test")) => {
                     let next = match flag {

@@ -3,6 +3,7 @@
 
 pub(crate) const LOG_TARGETS: &[&str] = &[
     // keep-sorted start
+    "sheprd_announcements",
     "sheprd_automation",
     "sheprd_backend",
     "sheprd_chat_protocol",
@@ -16,7 +17,9 @@ pub(crate) const LOG_TARGETS: &[&str] = &[
     "sheprd_github",
     "sheprd_gpui",
     "sheprd_i18n",
+    "sheprd_library",
     "sheprd_luau",
+    "sheprd_machine_protocol",
     "sheprd_mcp",
     "sheprd_memory",
     "sheprd_mods",
@@ -28,8 +31,10 @@ pub(crate) const LOG_TARGETS: &[&str] = &[
     "sheprd_relay_directory",
     "sheprd_remote",
     "sheprd_remote_control",
+    "sheprd_review",
     "sheprd_rex",
     "sheprd_session",
+    "sheprd_t3",
     "sheprd_terminal",
     "sheprd_tmux",
     "sheprd_traces",

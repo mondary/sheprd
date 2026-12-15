@@ -52,7 +52,7 @@ mod groups;
 #[cfg(any(target_os = "macos", windows))]
 mod notes;
 
-/// Results a local page sends with `herdr.send`, queued as notes.
+/// Results a local page sends with `sheprd.send`, queued as notes.
 mod page_results;
 
 /// A machine's setup guide.
@@ -135,6 +135,8 @@ mod status_tooltip;
 /// they draw above the window (Windows and Linux X11).
 #[cfg(not(target_os = "macos"))]
 mod overlays;
+#[cfg(windows)]
+mod tour_cover;
 
 /// What closing a workspace does to its browser tabs.
 mod workspace_close;

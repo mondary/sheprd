@@ -132,7 +132,7 @@ enum Action {
 
 impl Action {
     /// The adjacent pane a directional move trades places with.
-    fn neighbor<'a>(self, target: &'a Target) -> Option<&'a str> {
+    fn neighbor(self, target: &Target) -> Option<&str> {
         match self {
             Self::MoveRight => target.neighbors.right.as_deref(),
             Self::MoveLeft => target.neighbors.left.as_deref(),
@@ -289,6 +289,31 @@ pub(super) struct PaneMenu {
 }
 
 impl SheprdWindow {
+    /// A sidebar click navigates before the new surface arrives. Refresh an
+    /// open menu from the authoritative current surface, not the old frame.
+    pub(crate) fn refresh_pane_menu_neighbors(&mut self, cx: &mut Context<Self>) {
+        if self.menu.page != Some(Page::Pane) {
+            return;
+        }
+        let ready = self.input_ready() && self.menu_target_current();
+        let Some(menu) = &mut self.menu.pane else {
+            return;
+        };
+        let next = if ready {
+            self.live
+                .surface
+                .as_ref()
+                .map(|surface| Neighbors::of(surface, &menu.target.pane))
+                .unwrap_or_default()
+        } else {
+            Neighbors::default()
+        };
+        if menu.target.neighbors != next {
+            menu.target.neighbors = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_pane_menu_at(
         &mut self,
         position: Point<Pixels>,

@@ -2,6 +2,7 @@
 //! The caller supplies the compile-time HERDR_UPDATE_PUBLIC_KEY, never a secret.
 
 use super::UpdateChannel;
+mod changelog;
 mod format;
 mod host;
 mod host_agent;
@@ -9,6 +10,7 @@ mod host_chat;
 mod packed;
 mod repository;
 use super::error::{Error, Result};
+pub use changelog::{Change, ChangeKind, ReleaseChanges, is_newer, is_release, release_changes};
 pub(super) use format::Format;
 pub use host::{HOST_TARGETS, download_host_build};
 pub use host_agent::{AGENT_TARGETS, download_host_agent};
@@ -28,24 +30,33 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::OpenOptionsExt;
 
 const MANIFEST_LIMIT: usize = 64 * 1024;
-const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
+/// Upper bound on any single release asset or downloaded update archive.
+const ARCHIVE_LIMIT: u64 = 1024 * 1024 * 1024;
+/// Maximum number of assets accepted on a GitHub release (raised from 128).
+const RELEASE_ASSET_LIMIT: usize = 256;
 const METADATA_LIMIT: usize = 1024 * 1024;
 /// Each listed release carries its full asset metadata (~2 KiB per asset), so
 /// the short page the beta channel reads needs more room than one release.
-const RELEASE_LIST_LIMIT: usize = 4 * 1024 * 1024;
+const RELEASE_LIST_LIMIT: usize = 8 * 1024 * 1024;
 pub const RELEASES_PAGE: &str = "https://github.com/sheprd-labs/sheprd/releases";
 /// GitHub's latest release is never a prerelease: this is the stable channel.
 const LATEST_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases/latest";
-/// The newest published releases of both kinds, for the beta channel.
+/// The newest published releases of both kinds, for the beta channel. Android
+/// releases share this listing, so later pages are read until one reaches back
+/// past the newest desktop release's day (see `newest_release`).
 const RELEASES_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10";
-/// The listing the grouped notes are read from. One page, sized to the cap, so
-/// a full page can be held under its own budget below.
+/// The listing the grouped notes are read from, a page at a time. A page is sized
+/// to the cap, so a full one can be held under its own budget below.
 const HISTORY_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=20";
 /// A published release carries up to 136 assets, each about 2 KiB of metadata, so
 /// a page of twenty runs to roughly 5.5 MiB before any release bodies. The beta
 /// channel's 4 MiB budget would truncate that request, which fails closed: the
 /// update would fall back to the target's notes with nothing said.
 const HISTORY_LIMIT: usize = 12 * 1024 * 1024;
+/// How far either listing is followed. A check runs unattended against GitHub's
+/// 60 requests an hour, so both stop well short of reading every release.
+const RELEASES_MAX_PAGES: usize = 10;
+const HISTORY_MAX_PAGES: usize = 5;
 /// A user months behind is dozens of releases back; past this the grouped list
 /// stops being readable long before it stops growing.
 const MAX_GROUPED_RELEASES: usize = 20;
@@ -428,6 +439,8 @@ struct Release {
     /// listing would otherwise fail the whole check.
     #[serde(default)]
     body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -438,6 +451,13 @@ struct ReleaseAsset {
 }
 
 impl Release {
+    /// The version of a published desktop release; `None` for a draft and for
+    /// any other tag, such as the Android app's `android-v...`.
+    fn published(&self) -> Option<(u64, u64)> {
+        let version = parse_version(self.version.strip_prefix('v')?)?;
+        (!self.draft).then_some(version)
+    }
+
     // Only called after validate_release has bound every URL to the exact
     // version/name in one of the two approved repositories.
     fn asset_url(&self, name: &str) -> Result<&str> {
@@ -459,27 +479,94 @@ fn parse_release(bytes: &[u8]) -> Result<Release> {
 }
 
 /// The beta channel: the highest-versioned published release, beta or stable.
-/// GitHub lists newest-created first, but a promoted beta keeps its creation
-/// date, so every listed release is compared by version rather than position.
-/// Releases whose tags are not calendar versions are never candidates.
-fn parse_releases(bytes: &[u8]) -> Result<Release> {
+/// GitHub lists them by the day of their commit and then by tag name as text,
+/// which puts `.99` ahead of `.131`, so a page is read for the versions on it
+/// and never for their position. Releases whose tags are not calendar versions
+/// are never candidates.
+fn parse_releases(bytes: &[u8]) -> Result<Vec<Release>> {
     if bytes.len() > RELEASE_LIST_LIMIT {
         return Err(Error::MetadataLimit);
     }
-    let releases: Vec<Release> = serde_json::from_slice(bytes).map_err(Error::ReleaseJson)?;
-    let (_, newest) = releases
-        .into_iter()
-        .filter(|release| !release.draft)
-        .filter_map(|release| {
-            let version = parse_version(release.version.strip_prefix('v')?)?;
-            Some((version, release))
-        })
-        .max_by_key(|(version, _)| *version)
-        .ok_or(Error::NoPublishedRelease)?;
+    serde_json::from_slice(bytes).map_err(Error::ReleaseJson)
+}
+
+/// The address of one page of a listing; the first is the listing itself.
+fn page_url(listing: &str, page: usize) -> String {
+    match page {
+        1 => listing.to_owned(),
+        page => format!("{listing}&page={page}"),
+    }
+}
+
+/// The beta channel's release. A day of Android releases can fill whole pages
+/// ahead of it, and a page can end between two desktop releases of one day with
+/// the newer one second, so pages are read until one lists a desktop release of
+/// an earlier day than the newest found, or the listing ends.
+fn newest_release(mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>) -> Result<Release> {
+    let mut newest: Option<((u64, u64), Release)> = None;
+    let mut oldest_day = u64::MAX;
+    for page in 1..=RELEASES_MAX_PAGES {
+        let listing = parse_releases(&fetch(&page_url(RELEASES_URL, page), RELEASE_LIST_LIMIT)?)?;
+        let ended = listing.is_empty();
+        for release in listing {
+            let Some(version) = release.published() else {
+                continue;
+            };
+            oldest_day = oldest_day.min(version.0);
+            if newest.as_ref().is_none_or(|(found, _)| version > *found) {
+                newest = Some((version, release));
+            }
+        }
+        let passed = newest
+            .as_ref()
+            .is_some_and(|((day, _), _)| oldest_day < *day);
+        if ended || passed {
+            break;
+        }
+    }
+    let (_, newest) = newest.ok_or(Error::NoPublishedRelease)?;
     validate_release(newest, UpdateChannel::Beta)
 }
 
-/// The notes for every release between the installed version and the target,
+/// The releases the grouped notes come from: pages until one reaches back past
+/// the installed version's day, since that day's own releases are not listed in
+/// version order, or there are as many as the notes can show.
+fn history(
+    current: (u64, u64),
+    mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>,
+) -> Result<Vec<Release>> {
+    let mut releases = Vec::new();
+    for page in 1..=HISTORY_MAX_PAGES {
+        let listing = parse_history(&fetch(&page_url(HISTORY_URL, page), HISTORY_LIMIT)?)?;
+        let complete = listing.is_empty()
+            || listing.iter().any(|release| {
+                release
+                    .published()
+                    .is_some_and(|version| version.0 < current.0)
+            });
+        // Every target already includes its preceding betas. Only production
+        // releases need separate headings in the compact dialog.
+        releases.extend(
+            listing
+                .into_iter()
+                .filter(|release| !release.prerelease && release.published().is_some()),
+        );
+        // One more than shown, so the notes can say that some were left out.
+        if complete || releases.len() > MAX_GROUPED_RELEASES {
+            break;
+        }
+    }
+    Ok(releases)
+}
+
+fn parse_history(bytes: &[u8]) -> Result<Vec<Release>> {
+    if bytes.len() > HISTORY_LIMIT {
+        return Err(Error::MetadataLimit);
+    }
+    serde_json::from_slice(bytes).map_err(Error::ReleaseJson)
+}
+
+/// The notes for production releases between the installed version and the target,
 /// newest first, each under its own heading: what a user several versions
 /// behind is actually getting, rather than only the newest release's notes.
 ///
@@ -488,25 +575,16 @@ fn parse_releases(bytes: &[u8]) -> Result<Release> {
 /// target's own body. Notes are display-only and untrusted; they are parsed as
 /// text and never interpreted.
 fn history_notes(
-    metadata: &[u8],
+    releases: Vec<Release>,
     current: (u64, u64),
     target: &str,
     target_body: Option<&str>,
-    channel: UpdateChannel,
 ) -> Result<Option<String>> {
-    if metadata.len() > HISTORY_LIMIT {
-        return Err(Error::MetadataLimit);
-    }
     let target_version = parse_version(target).ok_or(Error::ReleaseVersion)?;
-    let releases: Vec<Release> = serde_json::from_slice(metadata).map_err(Error::ReleaseJson)?;
     let mut shown: Vec<((u64, u64), String, String)> = releases
         .into_iter()
-        .filter(|release| !release.draft)
-        // A stable installation never included a prerelease, so its notes are
-        // not part of what this user is being offered.
-        .filter(|release| channel == UpdateChannel::Beta || !release.prerelease)
         .filter_map(|release| {
-            let version = parse_version(release.version.strip_prefix('v')?)?;
+            let version = release.published()?;
             let body = release.body.unwrap_or_default();
             let body = body.trim();
             // The target is added explicitly below, from the release the
@@ -569,7 +647,7 @@ fn validate_release(mut release: Release, channel: UpdateChannel) -> Result<Rele
         return Err(Error::UnstableRelease);
     }
     release.version = version.to_owned();
-    if release.assets.len() > 128 {
+    if release.assets.len() > RELEASE_ASSET_LIMIT {
         return Err(Error::ReleaseAssetCount);
     }
     for (index, asset) in release.assets.iter().enumerate() {
@@ -640,14 +718,9 @@ fn check_with(
     cancelled(cancel)?;
     let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
     VerifyingKey::from_bytes(&hex32(key_hex)?).map_err(Error::PublicKey)?;
-    let (url, limit) = match channel {
-        UpdateChannel::Stable => (LATEST_URL, METADATA_LIMIT),
-        UpdateChannel::Beta => (RELEASES_URL, RELEASE_LIST_LIMIT),
-    };
-    let metadata = fetch(url, limit)?;
     let release = match channel {
-        UpdateChannel::Stable => parse_release(&metadata)?,
-        UpdateChannel::Beta => parse_releases(&metadata)?,
+        UpdateChannel::Stable => parse_release(&fetch(LATEST_URL, METADATA_LIMIT)?)?,
+        UpdateChannel::Beta => newest_release(&mut fetch)?,
     };
     if parse_version(&release.version).ok_or(Error::ReleaseVersion)? <= current {
         return Ok(None);
@@ -686,18 +759,12 @@ fn check_with(
     // The grouped history is a nicety, so a listing that cannot be read — a
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
-    let notes = fetch(HISTORY_URL, HISTORY_LIMIT)
+    let notes = history(current, &mut fetch)
         .ok()
-        .and_then(|listing| {
-            history_notes(
-                &listing,
-                current,
-                &release.version,
-                release.body.as_deref(),
-                channel,
-            )
-            .ok()
-            .flatten()
+        .and_then(|releases| {
+            history_notes(releases, current, &release.version, release.body.as_deref())
+                .ok()
+                .flatten()
         })
         .unwrap_or_else(|| release.body.clone().unwrap_or_default());
     cancelled(cancel)?;

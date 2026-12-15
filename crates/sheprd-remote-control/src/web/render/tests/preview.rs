@@ -88,7 +88,7 @@ fn demo_transcript() -> Transcript {
     transcript.entries = vec![
         entry(1, EntryKind::User { guest: None, text: "Add the remote control plan".into(), files: 0, note: None}),
         entry(2, EntryKind::Agent { text: "Done.".into() }),
-        entry(3, EntryKind::Turn(TurnSummary { duration_ms: 125_000, ended_ms: None, end: TurnEnd::Done, tokens: None })),
+        entry(3, EntryKind::Turn(TurnSummary { patch: None, duration_ms: 125_000, ended_ms: None, end: TurnEnd::Done, tokens: None })),
         entry(4, EntryKind::User { guest: None, text: "Write the plan in docs/ and give me mockups".into(), files: 0, note: None}),
         entry(5, EntryKind::Tool(Tool {
             call_id: "1".into(),
@@ -217,11 +217,19 @@ fn write_preview_pages() {
                     number,
                     url: format!("https://github.com/sheprd-labs/sheprd/pull/{number}"),
                     tone,
+                    title: String::new(),
+                    state: Default::default(),
+                    details: None,
+                    facts: None,
+                    head_oid: String::new(),
                 }
             })
             .collect(),
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
+        recap_seen: None,
+        absent: Vec::new(),
     };
     let lists = Lists {
         pull_requests: Some(&pull_requests),

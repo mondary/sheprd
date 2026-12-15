@@ -25,16 +25,25 @@ pub(super) type Phase =
 pub(super) type Report =
     sheprd_control_protocol::protocol::app::TracePeer<Arc<sheprd_traces::Error>>;
 
-pub(super) struct Wanted {
-    label: String,
-    host: Host,
+pub(crate) struct Wanted {
+    pub(crate) label: String,
+    pub(crate) host: Host,
     target: sheprd_client::ConnectTarget,
 }
 
-pub(super) fn wanted(cx: &gpui::App) -> BTreeMap<String, Wanted> {
+pub(crate) fn wanted(cx: &gpui::App) -> BTreeMap<String, Wanted> {
+    wanted_for(cx, |_| true)
+}
+
+pub(crate) fn wanted_for(
+    cx: &gpui::App,
+    include: impl Fn(&SheprdWindow) -> bool,
+) -> BTreeMap<String, Wanted> {
     let mut wanted = BTreeMap::new();
     for window in MainWindow::all(cx) {
-        if let Ok(view) = window.read(cx) {
+        if let Ok(view) = window.read(cx)
+            && include(view)
+        {
             for (key, host) in hosts(view) {
                 wanted.entry(key).or_insert(host);
             }

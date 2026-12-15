@@ -10,6 +10,7 @@ mod tabs;
 pub(crate) use tabs::{Ends, strip_height};
 
 pub(crate) use decorations::controls;
+pub(crate) use decorations::controls_width;
 pub(crate) use decorations::frame;
 pub(crate) use decorations::show_controls;
 
@@ -112,6 +113,7 @@ impl SheprdWindow {
                 pr.additions,
                 pr.deletions,
                 pr.url.clone(),
+                pr.has_details(),
             )),
             _ => None,
         };
@@ -154,7 +156,7 @@ impl SheprdWindow {
                     )
                 })
                 .map(|button| match pr {
-                    Some((number, color, additions, deletions, url)) => button
+                    Some((number, color, additions, deletions, url, details)) => button
                         .child(
                             div()
                                 .id("titlebar-git-pr-link")
@@ -183,6 +185,8 @@ impl SheprdWindow {
                                 .child(
                                     div()
                                         .debug_selector(|| "titlebar-git-pr-lines".into())
+                                        // A host's report may not say.
+                                        .when(!details, |lines| lines.hidden())
                                         .row()
                                         .child(
                                             div()
@@ -647,6 +651,15 @@ const LEADING: f32 = if cfg!(target_os = "macos") {
 } else {
     MARGIN
 };
+/// Room a full-width row at the window's top leaves for the traffic lights.
+pub(crate) fn leading_room(window: &Window) -> f32 {
+    if window.is_fullscreen() {
+        MARGIN
+    } else {
+        LEADING
+    }
+}
+
 /// Room before the first control where nothing else needs clearing.
 const MARGIN: f32 = 8.;
 
@@ -680,7 +693,7 @@ pub(crate) fn sidebar_glyph(expanded: bool, theme: &crate::config::Theme) -> Div
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod git_button_tests;

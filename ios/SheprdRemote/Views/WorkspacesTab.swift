@@ -39,13 +39,19 @@ extension EnvironmentValues {
 struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
+    @Environment(\.stackPush) private var stackPush
+    /// A phone's tabs put New Workspace under the thumb instead.
+    @Environment(\.newWorkspaceInBar) private var newWorkspaceInBar
+    @Environment(\.searchInTab) private var searchInTab
     /// Shared with the iPad sidebar's Chats tab, so one search follows
     /// the person across both.
     @Binding var query: String
-    /// A workspace opened by tapping a row in the UIKit table.
+    /// A workspace opened by tapping a row in the UIKit table, where the
+    /// stack takes no routes (the iPad's sidebar).
     @State private var openedWorkspace: WorkspaceKey?
     /// The computer whose page is open from its header menu.
     @State private var details: String?
+    @State private var automationDevice: String?
     @State private var forgetting: Computer?
     /// What the table shows, as the toolbar needs it: updated only when a
     /// value changes so live fleet reports never rebuild this view tree.
@@ -57,11 +63,13 @@ struct WorkspacesTab: View {
         }
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
-        // No title, as Home and Settings have none; the search names it.
+        // A phone searches in its Search tab instead.
+        .searchable($query, prompt: "Workspaces, chats, terminals", when: searchInTab)
+        // No title, as Home and Settings have none.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
-        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
+        .navigationDestination(item: $automationDevice) { AutomationScreen(device: $0) }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .onChange(of: model.pendingComputer, initial: true) { _, device in
             guard let device else { return }
@@ -88,10 +96,13 @@ struct WorkspacesTab: View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                    .disabled(!summary.hasMachines)
+            if newWorkspaceInBar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
+                        .disabled(!summary.hasMachines)
+                }
             }
+            AccountToolbarItem()
         }
     }
 
@@ -102,10 +113,15 @@ struct WorkspacesTab: View {
             model: model,
             summary: summary,
             actions: WorkspacesListController.Actions(
-                openWorkspace: { openedWorkspace = $0 },
+                openWorkspace: { key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
+                },
+                openAutomations: { automationDevice = $0 },
                 openDetails: { details = $0 },
                 forget: { forgetting = $0 },
-                pairAgain: { window?.pairing = true }
+                pairAgain: { window?.pairing = true },
+                openServerDeploy: { deployingServer = true },
+                dismissFailedDeploy: { model.serverDeploy.dismissFailedDeploy() }
             )
         )
         .equatable()
@@ -192,13 +208,14 @@ struct MachineStatus: View {
 struct LoadGauge: View {
     var label: String
     var percent: Int
+    var barColor: Color? = nil
 
     var body: some View {
         HStack(spacing: 5) {
             Text(label).font(.caption2.weight(.semibold))
             Capsule().fill(.quaternary).frame(width: 34, height: 5)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(percent >= 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    Capsule().fill(barColor ?? (percent >= 80 ? .orange : .secondary))
                         .frame(width: 34 * CGFloat(min(max(percent, 0), 100)) / 100, height: 5)
                 }
             Text("\(percent)%").font(.caption2.monospacedDigit())
@@ -209,28 +226,6 @@ struct LoadGauge: View {
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label) \(percent) percent")
-    }
-}
-
-/// A repository's initial on a tile, in a color its name picks.
-struct RepositoryAvatar: View {
-    var label: String
-    var size: CGFloat = 20
-
-    private static let tints: [Color] = [.green, .orange, .blue, .purple, .pink, .teal, .indigo, .brown]
-
-    /// The color `label` picks, here and on tag pills.
-    static func tint(_ label: String) -> Color {
-        tints[label.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % tints.count]
-    }
-
-    var body: some View {
-        Text(label.first.map { String($0).uppercased() } ?? "?")
-            .font(.system(size: size * 0.55, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Self.tint(label).gradient, in: .rect(cornerRadius: size * 0.3))
-            .accessibilityHidden(true)
     }
 }
 
@@ -277,35 +272,6 @@ struct WorkspaceRow: View {
     }
 }
 
-/// A workspace's most pressing agent, as the desktop's sidebar marks it:
-/// in its colors (`Home.AgentStatus.color`): a dot when it needs you or
-/// finished, an orbit while it works, a ring when idle.
-struct WorkspaceMark: View {
-    var workspace: Home.Workspace
-
-    var body: some View {
-        Group {
-            if workspace.asking {
-                Circle().fill(Home.AgentStatus.blocked.color).accessibilityLabel("Needs you")
-            } else {
-                switch workspace.status {
-                case .blocked:
-                    Circle().fill(Home.AgentStatus.blocked.color).accessibilityLabel("Needs you")
-                case .working:
-                    WorkingOrbit()
-                case .done:
-                    Circle().fill(Home.AgentStatus.done.color).accessibilityLabel("Done")
-                case .idle:
-                    Circle().strokeBorder(Home.AgentStatus.idle.color, lineWidth: 1.5).accessibilityLabel("Idle")
-                case .unknown, nil:
-                    Circle().strokeBorder(.tertiary, lineWidth: 1.5).accessibilityHidden(true)
-                }
-            }
-        }
-        .frame(width: 10, height: 10)
-    }
-}
-
 /// What a workspace's row says of its pull request: the one it has, or that
 /// its commits still need one.
 struct WorkspacePullRequestBadge: View {
@@ -323,90 +289,6 @@ struct WorkspacePullRequestBadge: View {
             PullRequestPill(pullRequest: pullRequest)
         } else if let commits = workspace.unopenedCommits {
             UnopenedPill(commits: commits)
-        }
-    }
-}
-
-/// Commits on a branch with no pull request yet, in the number's place and
-/// the color Sheprd's sidebar gives it.
-struct UnopenedPill: View {
-    var commits: Int
-
-    var body: some View {
-        Text(verbatim: "+PR")
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.yellow)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Color.yellow.opacity(0.15), in: .capsule)
-            .accessibilityLabel(commits == 1 ? "1 commit, no pull request" : "\(commits) commits, no pull request")
-    }
-}
-
-/// Uncommitted changes in a checkout: the pencil in a yellow square that
-/// Sheprd's sidebar draws.
-struct UncommittedMark: View {
-    var size: CGFloat = 20
-
-    var body: some View {
-        Image(systemName: "pencil").font(.system(size: size * 0.55, weight: .semibold))
-            .foregroundStyle(.yellow)
-            .frame(width: size, height: size)
-            .background(Color.yellow.opacity(0.15), in: .rect(cornerRadius: size * 0.28))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(Color.yellow.opacity(0.55), lineWidth: 1))
-            .accessibilityLabel("Uncommitted changes")
-    }
-}
-
-/// A pull request's number, colored as Sheprd colors its state.
-struct PullRequestPill: View {
-    var pullRequest: Home.PullRequest
-
-    var body: some View {
-        let color = pullRequest.tone.color
-        Text(verbatim: "#\(pullRequest.number)")
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(color)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.15), in: .capsule)
-            .accessibilityLabel("Pull request \(pullRequest.number), \(pullRequest.tone.label)")
-    }
-}
-
-extension Home.PullRequest.Tone {
-    var color: Color {
-        switch self {
-        case .attention: .red
-        case .held: .orange
-        case .merged: .purple
-        case .queued: .brown
-        case .ready: .green
-        case .waiting: .yellow
-        case .other: .secondary
-        }
-    }
-
-    /// The state as an icon; `label` says it to VoiceOver.
-    var symbol: String {
-        switch self {
-        case .attention: "xmark.circle.fill"
-        case .held: "exclamationmark.triangle.fill"
-        case .merged: "arrow.triangle.merge"
-        case .queued: "hourglass.circle.fill"
-        case .ready: "checkmark.circle.fill"
-        case .waiting: "clock.fill"
-        case .other: "pencil.circle.fill"
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .attention: "needs attention"
-        case .held: "blocked or behind"
-        case .merged: "merged"
-        case .queued: "queued to merge"
-        case .ready: "ready to merge"
-        case .waiting: "checks or review pending"
-        case .other: "draft"
         }
     }
 }

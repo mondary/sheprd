@@ -23,7 +23,6 @@ use std::{
 mod catalog;
 mod config_reload;
 mod follow;
-mod history;
 mod online;
 mod order;
 pub(crate) mod origin;
@@ -36,7 +35,12 @@ mod tailscale;
 mod wake;
 
 pub(super) use catalog::Catalog;
-pub(crate) use history::Step;
+/// Direction along a navigation trail or MRU cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Back,
+    Forward,
+}
 pub(super) use release::{Release, ReleasePhase};
 use tailscale::PendingCheck;
 pub(super) use wake::WakeClock;
@@ -49,6 +53,11 @@ const SAVED_PREFIX: &str = "ssh:";
 /// Saved WSL distributions are keyed `wsl:<distribution>`; a distribution is
 /// saved at most once.
 pub(crate) const WSL_PREFIX: &str = "wsl:";
+
+/// The endpoint ID of the saved SSH profile `profile`.
+pub(crate) fn saved_endpoint_id(profile: &str) -> String {
+    format!("{SAVED_PREFIX}{profile}")
+}
 
 /// The catalog profile ID behind a saved SSH endpoint's ID, which is what the
 /// `herdr machine` commands and per-device credentials are keyed by.
@@ -92,8 +101,6 @@ pub(super) struct Endpoint {
     pub live: LiveState,
     /// Each tab's last frame before `live` moved on, for Go To's preview.
     pub(crate) last_seen: crate::palette::LastSeen,
-    /// Back and Forward through the panes `live` has focused.
-    pub(crate) history: history::History,
     pub generation: u64,
     pub(crate) toasts: crate::notifications::Toasts,
     /// Derived from `live.snapshot`; refreshed by `sync_live` whenever `live` changes.
@@ -129,6 +136,10 @@ pub(super) struct Endpoint {
     /// When the window last stopped showing this host.
     left_at: Option<Instant>,
     sounds: crate::sound::Policy,
+    /// What this host's own daemon last reported of its checkouts' pull
+    /// requests, as copied into the store; `None` while none is shown and
+    /// this computer looks them up itself.
+    pub(crate) reported_prs: Option<crate::remote::host_pull_requests::apply::Shown>,
 }
 
 impl Endpoint {
@@ -177,12 +188,6 @@ impl Endpoint {
         if let Some(warning) = self.live.local_peer_warning.take() {
             self.toasts.receive([warning.notice(Instant::now())]);
         }
-        // Without surface support there is no navigation fence to watch, so
-        // a travel waits for the next focus change instead.
-        let navigating = self.live.snapshot.is_some()
-            && (self.live.activation_pending() || !self.live.supports_surface);
-        self.history
-            .observe(self.live.snapshot.as_deref(), navigating);
         self.config_diagnostic.sync(
             self.live
                 .snapshot
@@ -206,7 +211,6 @@ impl Endpoint {
             collapsed_repos: HashSet::new(),
             live: LiveState::default(),
             last_seen: Default::default(),
-            history: Default::default(),
             generation: 0,
             toasts: Default::default(),
             config_diagnostic: Default::default(),
@@ -224,6 +228,7 @@ impl Endpoint {
             focus_requested: false,
             left_at: None,
             sounds: Default::default(),
+            reported_prs: None,
         }
     }
 
@@ -568,6 +573,14 @@ impl SheprdWindow {
         self.endpoints[index].connection.start_local_herdr =
             self.endpoints[index].starts_herdr(self.config.terminal_backend, cx);
         self.endpoints[index].connect(self.options, index == 0);
+        // The host's herdr-core is asked again too: one found missing is
+        // otherwise never dialed until an install from this app, so a core
+        // the user installed there another way would stay unseen.
+        if self.endpoints[index].connection.target.is_remote() {
+            let host =
+                crate::core_terminals::Host::of(&crate::browser::scope(&self.endpoints[index]));
+            self.core_installed(&host);
+        }
         self.reset_selected(cx);
     }
 
@@ -605,6 +618,7 @@ impl SheprdWindow {
             image.cancel();
         }
         self.clear_pending_input();
+        self.menu.close_standalone_worktree();
         self.menu.reset();
         self.selection_epoch += 1;
         self.discard_composition(cx);

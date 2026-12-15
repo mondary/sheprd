@@ -2,6 +2,7 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -28,6 +29,21 @@ class CoreModelFixtureTests {
     }
 
     @Test
+    fun labelEditsEchoTheOriginalChatAndTerminalTargets() {
+        val event = SheprdJson.decodeFromString<LiveEvent.HomeEvent>(v2Fixture("home.json").readText())
+        val space = event.home.workspaces.first()
+        val chat = space.chats.first()
+        val terminal = space.terminals.first()
+        val chatTarget = requireNotNull(chat.labelTarget)
+        val terminalTarget = requireNotNull(terminal.agent?.labelTarget)
+        assertTrue(chatTarget != terminalTarget)
+        val chatDraft = requireNotNull(AgentLabels.from(HomeRow.Chat(ChatItem(DemoData.studio, space, chat))))
+        val terminalDraft = requireNotNull(AgentLabels.from(HomeRow.AgentTerminal(TerminalItem(DemoData.studio, space, terminal))))
+        assertEquals(chatTarget, chatDraft.copy(agent = listOf("Review")).edit?.target)
+        assertEquals(terminalTarget, terminalDraft.copy(shared = listOf("Review")).edit?.target)
+    }
+
+    @Test
     fun decodesAllV2LiveEventFixtures() {
         val homeEvent = SheprdJson.decodeFromString<LiveEvent>(v2Fixture("home.json").readText())
         assertTrue(homeEvent is LiveEvent.HomeEvent)
@@ -36,6 +52,8 @@ class CoreModelFixtureTests {
         assertEquals(3, home.workspaces.size)
         assertEquals(1, home.waiting)
         assertEquals(2, home.sessionGroups().size)
+        assertEquals("new_branch", home.recentWorkspace?.start)
+        assertEquals("codex", home.recentWorkspace?.agent)
 
         assertTrue(SheprdJson.decodeFromString<LiveEvent>(v2Fixture("bye.json").readText()) is LiveEvent.Bye)
         assertTrue(SheprdJson.decodeFromString<LiveEvent>(v2Fixture("chat_changes.json").readText()) is LiveEvent.ChatChanges)
@@ -146,6 +164,7 @@ class CoreModelFixtureTests {
     @Test
     fun decodesCreationFixturesAndEncodesDaemonFields() {
         val newOpts = SheprdJson.decodeFromString<NewOptions>(v2Fixture("new.json").readText())
+        assertTrue(newOpts.issueTasks)
         assertTrue(newOpts.agents.any { it.id == "claude" })
         assertEquals(listOf("/Users/me/code/herdr-gpui"), newOpts.recent)
         assertEquals(listOf("/Users/me/code"), newOpts.rootPaths)
@@ -271,5 +290,74 @@ class CoreModelFixtureTests {
         assertTrue(encoded.contains("\"attachments\":[\"up1\",\"up2\"]"))
         assertTrue(encoded.contains("\"model\":\"opus\""))
         assertTrue(encoded.contains("\"thought_level\":\"high\""))
+    }
+    @Test
+    fun liveTargetForPrefersDirectPaneBindingsOverWorkspaceVm() {
+        val home = Home(
+            api = 1,
+            computer = "Studio",
+            fingerprint = "AA:BB",
+            connected = true,
+            waiting = 0,
+            machines = listOf(
+                Home.Machine(
+                    name = "workspace-vm",
+                    os = "linux",
+                    state = "running",
+                    panes = listOf("w1:vm-pane"),
+                    workspaces = listOf("w1"),
+                ),
+            ),
+            displays = listOf(
+                Home.Display(
+                    id = "dsp-pixel",
+                    target = "android:emulator-5554",
+                    kind = "android_device",
+                    label = "Pixel 9",
+                    state = "device",
+                    panes = listOf("w1:android-pane"),
+                ),
+            ),
+        )
+
+        val boundDisplay = home.liveTargetFor("w1:android-pane", "w1")
+        assertEquals("dsp-pixel", boundDisplay?.displayId)
+        assertEquals("Pixel 9", boundDisplay?.name)
+
+        val boundVm = home.liveTargetFor("w1:vm-pane", "w1")
+        assertEquals(null, boundVm?.displayId)
+        assertEquals("workspace-vm", boundVm?.name)
+
+        val fallbackVm = home.liveTargetFor("w1:other", "w1")
+        assertEquals(null, fallbackVm?.displayId)
+        assertEquals("workspace-vm", fallbackVm?.name)
+    }
+
+    @Test
+    fun `workspace share query searches PR numbers, branches, and multi-tokens`() {
+        val ws = Home.Workspace(
+            id = "w1",
+            label = "Share sheets",
+            labels = listOf("mobile", "android"),
+            branch = "feat/share-sheets",
+            cwd = "/Users/me/code/sheprd-wt",
+            worktree = Home.Worktree(key = "/repo", label = "sheprd", linked = true),
+            pullRequest = Home.PullRequest(
+                number = 2048L,
+                url = "https://github.com/sheprd-labs/sheprd/pull/2048",
+                tone = Home.PullRequest.Tone.READY,
+            ),
+        )
+        assertTrue(ws.matchesShareQuery(""))
+        assertTrue(ws.matchesShareQuery("2048"))
+        assertTrue(ws.matchesShareQuery("#2048"))
+        assertTrue(ws.matchesShareQuery("PR#2048"))
+        assertTrue(ws.matchesShareQuery("pr 2048"))
+        assertTrue(ws.matchesShareQuery("204"))
+        assertTrue(ws.matchesShareQuery("sheprd #2048"))
+        assertTrue(ws.matchesShareQuery("feat/share android"))
+        assertFalse(ws.matchesShareQuery("2049"))
+        assertFalse(ws.matchesShareQuery("#999"))
+        assertFalse(ws.matchesShareQuery("sheprd 2049"))
     }
 }

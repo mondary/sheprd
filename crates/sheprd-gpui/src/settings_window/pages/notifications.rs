@@ -25,7 +25,6 @@ impl SettingsWindow {
         let base_position = position_name(&TOAST_POSITIONS, &base_position);
         let sound = shared.is_some_and(|shared| shared.sound_enabled);
         let finished = self.config.notifications.finished;
-        let source_alive = self.source.upgrade().is_some();
         let delivery_card = ui::card(theme)
             .child(
                 ui::row(theme, "notif-delivery", fl!("settings-notif-delivery"))
@@ -108,31 +107,24 @@ impl SettingsWindow {
                 )),
         );
 
-        let sound_card = ui::card(theme)
-            .child(
+        let sound_card =
+            ui::card(theme).child(
                 self.gate_shared(
                     ui::row(theme, "notif-sound", fl!("settings-notif-sound"))
                         .tag(ui::Source::Herdr)
-                        .description(if source_alive {
-                            fl!("settings-notifications-sound-description")
-                        } else {
-                            fl!("settings-notifications-sound-description-no-window")
-                        }),
+                        .description(fl!("settings-notif-sound-description"))
+                        .last(),
                 )
                 .control(
                     ui::button(
                         theme,
-                        "notif-sound-test",
-                        fl!("settings-notifications-sound-test"),
-                        source_alive,
+                        "notif-open-sound",
+                        fl!("settings-section-sound"),
+                        true,
                     )
-                    .when(source_alive, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(source) = this.source.upgrade() {
-                                source.read(cx).sound.preview();
-                            }
-                        }))
-                    }),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.select_section(crate::settings_window::Section::Sound, window, cx)
+                    })),
                 )
                 .switch(
                     ui::toggle(theme, "notif-sound-toggle", sound, ready).when(ready, |toggle| {
@@ -141,8 +133,7 @@ impl SettingsWindow {
                         }))
                     }),
                 ),
-            )
-            .child(self.volume_row(cx));
+            );
 
         div()
             .flex()
@@ -165,6 +156,7 @@ impl SettingsWindow {
                 None,
             ))
             .child(sound_card)
+            .children(self.suggestions_settings(cx))
     }
 
     /// The "when closed" row's description, with what the service last
@@ -215,39 +207,17 @@ impl SettingsWindow {
                 ))
             })
             .collect();
-        let current = options.get(selected).cloned().unwrap_or_default();
-        let view = cx.entity().downgrade();
-        let (opener, picker, dismisser) = (view.clone(), view.clone(), view);
-        ui::row(
-            &self.theme,
+        self.dropdown_row(
+            cx,
+            FIELD,
             "notif-quiet-hours",
             fl!("settings-notif-quiet-hours"),
+            fl!("settings-notif-quiet-hours-description"),
+            options,
+            selected,
+            true,
         )
         .tag(ui::Source::Sheprd)
-        .description(fl!("settings-notif-quiet-hours-description"))
-        .control(ui::dropdown(
-            &self.theme,
-            FIELD.selector(),
-            current,
-            false,
-            !self.quitting && self.closing.is_none(),
-            self.dropdown.as_ref().filter(|open| open.field == FIELD),
-            move |window, cx| {
-                let options = options.clone();
-                let _ = opener.update(cx, |this, cx| {
-                    this.open_dropdown(FIELD, options, selected, window, cx)
-                });
-            },
-            move |index, window, cx| {
-                let _ = picker.update(cx, |this, cx| {
-                    this.pick_dropdown(FIELD, index, cx);
-                    window.focus(&this.focus, cx);
-                });
-            },
-            move |window, cx| {
-                let _ = dismisser.update(cx, |this, cx| this.close_dropdown(window, cx));
-            },
-        ))
     }
 
     /// The delay in seconds: a typed field with steppers, and a reset when the
@@ -292,41 +262,6 @@ impl SettingsWindow {
                     })),
                 )
             })
-    }
-
-    /// The local sound volume: a slider and a typed percentage, editable
-    /// even where Herdr's shared sound settings are read-only, since it lives
-    /// in this app's own file.
-    fn volume_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let on_change = on_value(cx, |this, change, _, cx| {
-            this.commit_number(NumberField::SoundVolume, change, cx)
-        });
-        let value = self.number_value(
-            NumberField::SoundVolume,
-            f32::from(self.config.sound.volume),
-        );
-        let view = cx.entity().downgrade();
-        ui::row(&self.theme, "notif-volume", fl!("settings-notif-volume"))
-            .tag(ui::Source::Sheprd)
-            .description(fl!("settings-notif-volume-description"))
-            .control(ui::number(
-                &self.theme,
-                ui::Number {
-                    id: NumberField::SoundVolume.selector(),
-                    value,
-                    range: NumberField::SoundVolume.range(),
-                    unit: ui::Unit::Percent,
-                    look: ui::Look::Slider,
-                    enabled: true,
-                },
-                self.number_edit_for(NumberField::SoundVolume),
-                on_change,
-                move |window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.begin_number_edit(NumberField::SoundVolume, value, window, cx)
-                    });
-                },
-            ))
     }
 }
 

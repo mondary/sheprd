@@ -1,5 +1,5 @@
 //! Explicit in-window confirmation for results posted by local pages opened in
-//! the system browser (`herdr.send` over loopback HTTP).
+//! the system browser (`sheprd.send` over loopback HTTP).
 //!
 //! Nothing reaches an agent from the HTTP request itself: the user sees the
 //! page's summary and optional JSON data in a Sheprd notice card that the page
@@ -41,7 +41,7 @@ fn open_window_ids(cx: &App) -> Vec<u64> {
 
 impl SheprdWindow {
     /// Syncs the window's theme to the loopback server, drains any newly posted
-    /// `herdr.send` results, and refreshes this window's cached confirmation
+    /// `sheprd.send` results, and refreshes this window's cached confirmation
     /// card. Runs on every window tick.
     pub(super) fn poll_loopback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !cx.has_global::<Loopback>() {
@@ -77,7 +77,7 @@ impl SheprdWindow {
         }
     }
 
-    /// Notice card asking the user to confirm before a local page's `herdr.send`
+    /// Notice card asking the user to confirm before a local page's `sheprd.send`
     /// result is delivered to its agent.
     pub(crate) fn page_result_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (result, count) = self.browser.loopback_result.as_ref()?;
@@ -270,7 +270,7 @@ impl SheprdWindow {
         };
         let text = format_prompt(&result);
         let Some(recipient) = result.page.recipient.clone() else {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
             self.show_flash(Flash::success(fl!("browser-loopback-result-copied")), cx);
             return;
         };
@@ -332,7 +332,10 @@ impl SheprdWindow {
         let Some(result) = self.take_loopback_result(id, window, cx) else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(format_prompt(&result)));
+        crate::window::clipboard::write::write_item(
+            ClipboardItem::new_string(format_prompt(&result)),
+            cx,
+        );
         self.show_flash(Flash::success(fl!("browser-loopback-result-copied")), cx);
     }
 

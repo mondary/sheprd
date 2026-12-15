@@ -29,9 +29,12 @@ pub(super) struct Saved {
     pub(super) projects: Vec<ClosedProject>,
 }
 
+/// Reads the closed projects beside `tabs_path`, owning and saving them only
+/// when `wait` gives how long to wait for their lock; `None` reads them as
+/// they are and keeps them in memory.
 pub(super) fn load(
     tabs_path: Option<&Path>,
-    wait: std::time::Duration,
+    wait: Option<std::time::Duration>,
 ) -> (
     Vec<ClosedProject>,
     Option<state_file::Writer<Saved>>,
@@ -40,6 +43,9 @@ pub(super) fn load(
     let Some(path) = tabs_path.map(path_for_tabs) else {
         return (Vec::new(), None, None);
     };
+    let Some(wait) = wait else {
+        return (read(&path), None, None);
+    };
     let owner = match super::own(&path, wait) {
         Ok(owner) => owner,
         Err(error) => {
@@ -47,7 +53,13 @@ pub(super) fn load(
             return (Vec::new(), None, None);
         }
     };
-    let projects = state_file::read(&path, MAX_CLOSED_PROJECT_FILE_BYTES)
+    let projects = read(&path);
+    let writer = state_file::Writer::start("closed-projects", path).ok();
+    (projects, writer, Some(owner))
+}
+
+fn read(path: &Path) -> Vec<ClosedProject> {
+    state_file::read(path, MAX_CLOSED_PROJECT_FILE_BYTES)
         .ok()
         .flatten()
         .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
@@ -56,9 +68,7 @@ pub(super) fn load(
             saved.projects.truncate(MAX_CLOSED_PROJECTS);
             saved.projects
         })
-        .unwrap_or_default();
-    let writer = state_file::Writer::start("closed-projects", path).ok();
-    (projects, writer, Some(owner))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

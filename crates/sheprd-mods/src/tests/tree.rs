@@ -52,7 +52,7 @@ fn every_element_has_a_builder() {
         .map(|name| format!("assert(ui.{name} ~= nil, \"{name}\")\n"))
         .collect::<String>();
     load(&format!(
-        "local ui = require(\"@herdr/ui\")\n{checks}{}",
+        "local ui = require(\"@sheprd/ui\")\n{checks}{}",
         view_mod("ui.spacer()")
     ))
     .unwrap();
@@ -123,9 +123,9 @@ fn functions_cannot_hide_in_messages() {
 #[test]
 fn trees_are_bounded() {
     let (_, problem) = tree_problem(
-        "(function() local r = ui.column {} for i = 1, 500 do r[i] = ui.spacer() end return r end)()",
+        "(function() local r = ui.column {} for i = 1, 700 do r[i] = ui.spacer() end return r end)()",
     );
-    assert_eq!(problem, Problem::Nodes { limit: 200 });
+    assert_eq!(problem, Problem::Nodes { limit: 600 });
     let (_, problem) = tree_problem(
         "(function() local n = ui.spacer() for i = 1, 20 do n = ui.row { n } end return n end)()",
     );

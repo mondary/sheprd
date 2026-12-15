@@ -46,18 +46,12 @@ struct Editing {
 /// Opens Settings at Text Shortcuts, as the chat's popover does.
 pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(|cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        |view, window, cx| {
             view.select_section(crate::settings_window::Section::TextShortcuts, window, cx);
-        });
-    });
+        },
+        cx,
+    );
 }
 
 impl SettingsWindow {
@@ -151,9 +145,12 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_text_shortcuts(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let list = Store::current(cx);
-        let count = list.shortcuts.len();
+        // A reserved shortcut, such as the phones' issue prompt, is kept but
+        // never listed; it still takes its place toward the limit.
+        let shown: Vec<&TextShortcut> = list.visible().collect();
+        let count = shown.len();
         let editing = self.text_shortcuts.editing.as_ref();
-        let full = count >= MAX_SHORTCUTS;
+        let full = list.shortcuts.len() >= MAX_SHORTCUTS;
         let add = ui::row(
             theme,
             "text-shortcuts-add",
@@ -202,18 +199,16 @@ impl SettingsWindow {
         ));
         let new = editing.filter(|editing| list.shortcuts.iter().all(|own| own.id != editing.id));
         let form = new.map(|editing| self.text_shortcut_form(editing, cx));
-        let rows: Vec<AnyElement> = list
-            .shortcuts
+        let rows: Vec<AnyElement> = shown
             .iter()
             .enumerate()
             .map(
                 |(index, shortcut)| match editing.filter(|editing| editing.id == shortcut.id) {
                     Some(editing) => self.text_shortcut_form(editing, cx).into_any_element(),
                     None => {
-                        let can_up =
-                            index > 0 && list.shortcuts[index - 1].pinned == shortcut.pinned;
-                        let can_down = index + 1 < count
-                            && list.shortcuts[index + 1].pinned == shortcut.pinned;
+                        let can_up = index > 0 && shown[index - 1].pinned == shortcut.pinned;
+                        let can_down =
+                            index + 1 < count && shown[index + 1].pinned == shortcut.pinned;
                         self.text_shortcut_row(
                             index,
                             shortcut,

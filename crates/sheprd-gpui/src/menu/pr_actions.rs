@@ -3,7 +3,7 @@
 //! Every request is started by the user here and run by `pr_actions`.
 // i18n: migrated
 use super::{Page, accent, danger, git::Row};
-use crate::i18n::fl;
+use crate::i18n::{Localize, fl};
 use crate::{
     SheprdWindow,
     dialog_input::DialogInput,
@@ -23,6 +23,11 @@ impl SheprdWindow {
         self.pr_actions.track(target);
         let mut changed = self.pr_actions.poll();
         if self.pr_actions.take_settled() {
+            if let Some(outcome) = self.pr_actions.outcome() {
+                for url in &outcome.merged_urls {
+                    self.menu.pr_cache.mark_merged(url);
+                }
+            }
             if self.main_signed_in()
                 && let Some(input) = self.git_input()
             {
@@ -203,7 +208,7 @@ impl SheprdWindow {
                     .debug_selector(|| "pr-action-error".into())
                     .p(px(8.))
                     .text_color(danger(theme))
-                    .child(error.to_owned()),
+                    .child(error.localize()),
             );
         }
         panel

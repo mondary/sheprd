@@ -39,6 +39,27 @@ fn traces_commands_and_their_options() {
         }))
     );
     assert_eq!(
+        parse(args(&[
+            "traces",
+            "files",
+            "src/a.rs",
+            "--cwd",
+            "/work/repo",
+            "--hours",
+            "12",
+            "--limit",
+            "5",
+            "--json"
+        ])),
+        Ok(Parsed::Traces(Command::Files {
+            paths: vec!["src/a.rs".into()],
+            cwd: Some(PathBuf::from("/work/repo")),
+            hours: 12,
+            limit: 5,
+            json: true,
+        }))
+    );
+    assert_eq!(
         parse(args(&["traces", "activity", "--days", "7"])),
         Ok(Parsed::Traces(Command::Activity {
             days: 7,
@@ -64,6 +85,110 @@ fn traces_commands_and_their_options() {
             at: Some(42),
             json: true
         }))
+    );
+    assert_eq!(
+        parse(args(&[
+            "traces", "usage", "--range", "7d", "--host", "box", "--json"
+        ])),
+        Ok(Parsed::Traces(Command::Usage {
+            range: sheprd_traces::usage::summary::Range::Week,
+            host: Some("box".into()),
+            card: None,
+            design: sheprd_traces::usage::card::Design::Classic,
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "usage"])),
+        Ok(Parsed::Traces(Command::Usage {
+            range: sheprd_traces::usage::summary::Range::Month,
+            host: None,
+            card: None,
+            design: sheprd_traces::usage::card::Design::Classic,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--days", "7", "--json"])),
+        Ok(Parsed::Traces(Command::Credit {
+            days: 7,
+            factors: false,
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--factors"])),
+        Ok(Parsed::Traces(Command::Credit {
+            days: 30,
+            factors: true,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--range", "7d"])),
+        Err(Error::UnknownOption("--range".into()))
+    );
+    for design in sheprd_traces::usage::card::Design::ALL {
+        assert_eq!(
+            parse(args(&[
+                "traces",
+                "usage",
+                "--card",
+                "/tmp/cost.png",
+                "--design",
+                design.as_str()
+            ])),
+            Ok(Parsed::Traces(Command::Usage {
+                range: sheprd_traces::usage::summary::Range::Month,
+                host: None,
+                card: Some("/tmp/cost.png".into()),
+                design,
+                json: false,
+            }))
+        );
+    }
+    assert_eq!(
+        parse(args(&["traces", "usage", "--design", "poster"])),
+        Err(Error::MissingValue("--design"))
+    );
+    assert_eq!(
+        parse(args(&["traces", "usage", "--range", "1y"])),
+        Err(Error::MissingValue("--range"))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--range", "365d", "--json"])),
+        Ok(Parsed::Traces(Command::Habits {
+            range: sheprd_traces::habits::Range::Year,
+            host: None,
+            card: None,
+            design: sheprd_traces::habits::card::Design::Classic,
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&[
+            "traces",
+            "habits",
+            "--card",
+            "/tmp/you.png",
+            "--design",
+            "receipt"
+        ])),
+        Ok(Parsed::Traces(Command::Habits {
+            range: sheprd_traces::habits::Range::Month,
+            host: None,
+            card: Some("/tmp/you.png".into()),
+            design: sheprd_traces::habits::card::Design::Receipt,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--design", "poster"])),
+        Err(Error::MissingValue("--design"))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--range", "24h"])),
+        Err(Error::MissingValue("--range"))
     );
     assert_eq!(parse(args(&["traces", "--help"])), Ok(Parsed::Help));
 }

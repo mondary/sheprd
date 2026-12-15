@@ -113,6 +113,28 @@ struct PullRequestMergeTests {
         #expect(transport.requests.isEmpty)
     }
 
+    @Test func changedBaseStopsTheWriteBeforeDispatch() async throws {
+        let response = try GitHubFixtures.response("pr_detail")
+        var shown = try PullRequestDetailAnswer.parse(response, now: GitHubFixtures.start)
+        shown.baseRef = "previous-base"
+        lenders.answer("mac", GitHubFixtures.answer("t1"))
+        transport.enqueue(response)
+        let target = PullRequestTarget(host: GitHubFixtures.host, owner: "acme", repo: "app", number: shown.number)
+        let result = await reader().merge(shown, method: .squash, host: target.host, asLogin: "ana", verifying: target, source: source)
+        guard case .failure(.refused) = result else {
+            Issue.record("A changed base must invalidate confirmation")
+            return
+        }
+        #expect(transport.requests.count == 1)
+        #expect(!String(decoding: transport.requests[0].httpBody ?? Data(), as: UTF8.self).contains("mergePullRequest"))
+    }
+
+    @Test func acceptedButStillOpenIsNotMerged() throws {
+        let response = try answer(["data": ["mergePullRequest": ["pullRequest": ["state": "OPEN"]]]])
+        let outcome = try PullRequestMergeAnswer.parse(response, now: GitHubFixtures.start)
+        guard case .refused = outcome else { Issue.record("Unconfirmed merge"); return }
+    }
+
     @Test func aMergeReturnsTheNewState() async throws {
         lenders.answer("mac", GitHubFixtures.answer("t1"))
         transport.enqueue(try answer(["data": ["mergePullRequest": ["pullRequest": ["state": "MERGED"]]]]))
@@ -185,6 +207,28 @@ struct PullRequestMergeRefreshTests {
         let fresh = fence.begin()
         #expect(fence.accepts(fresh))
         #expect(!fence.accepts(stale))
+    }
+
+    @Test func confirmedMergeUpdatesBothListsAndOnlyItsRepository() {
+        let host = GitHubFixtures.host
+        let target = PullRequestTarget(host: host, owner: "Acme", repo: "App", number: 42)
+        var merges = ConfirmedMerges()
+        merges.record(target)
+        let pull = GitHubSearchPull(host: host, owner: "acme", repo: "app", number: 42, title: "Fix", headRefName: "fix")
+        var other = pull
+        other.repo = "another"
+        let stale = PullRequestLists(mine: [pull, other], reviewRequested: [pull])
+        let updated = merges.applying(to: stale)
+        #expect(updated.mine.map(\.state) == [.merged, .open])
+        #expect(updated.reviewRequested.first?.state == .merged)
+        #expect(merges.applying(to: stale) == updated)
+        #expect(target.methodKey(login: "A") != target.methodKey(login: "B"))
+        var next = target
+        next.number += 1
+        #expect(!merges.contains(next))
+        #expect(target.methodKey(login: "A") == next.methodKey(login: "a"))
+        #expect(PullRequestMergeMethod.lastUsed("SQUASH", allowed: [.merge]) == nil)
+        #expect(PullRequestMergeMethod.lastUsed("SQUASH", allowed: [.merge, .squash]) == .squash)
     }
 
     @Test func aMergeIsFinalAcrossLaggingAnswers() {

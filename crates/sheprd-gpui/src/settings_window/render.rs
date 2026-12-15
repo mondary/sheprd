@@ -20,6 +20,7 @@ impl Render for SettingsWindow {
         } else {
             self.section.label()
         };
+        self.viewport_width = f32::from(window.viewport_size().width);
         let content = if searching {
             self.render_search_results(cx)
         } else {
@@ -27,6 +28,7 @@ impl Render for SettingsWindow {
                 Section::Theme => self.render_theme(window, cx),
                 Section::Integrations => self.render_integration_controls(cx),
                 Section::Plugins => self.render_plugin_controls(cx),
+                Section::Providers => self.render_providers(cx),
                 Section::Code => self.render_code_controls(window, cx),
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),
@@ -53,7 +55,6 @@ impl Render for SettingsWindow {
                 self.section.lead(),
             )
         });
-        self.viewport_width = f32::from(window.viewport_size().width);
         let navigation = self.navigation(cx);
         let font_picker = self.render_control_font_picker(window, cx);
         let this = cx.entity().downgrade();

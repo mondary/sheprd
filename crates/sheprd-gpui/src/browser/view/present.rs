@@ -14,6 +14,7 @@ use gpui::*;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Overlay {
     Toasts,
+    Suggestions,
     FileTransfer,
     Notice(crate::window::NoticeCard),
 }
@@ -70,12 +71,16 @@ impl SheprdWindow {
         // takes every click, so pages refuse drops while one is open.
         #[cfg(target_os = "macos")]
         let (shown, settling) = {
-            self.browser.pages.refuse_drops(self.menu.page.is_some());
+            self.browser
+                .pages
+                .refuse_drops(self.menu.page.is_some() || self.tour_drawn());
             (live, false)
         };
         #[cfg(not(target_os = "macos"))]
         let (shown, settling) = self.uncovered(live);
         self.browser.pages.present(&shown);
+        // A page that came back into view may still want its preview.
+        self.preview_shown_chat_pages(&shown, cx);
         // The pages record where they draw as this frame lays out.
         self.browser.pages.next_frame();
         settling
@@ -92,7 +97,7 @@ impl SheprdWindow {
             return Vec::new();
         }
         let mut live = self.live_pages(cx);
-        live.extend(self.shown_chat_pages());
+        live.extend(self.shown_chat_pages(cx));
         #[cfg(target_os = "macos")]
         live.retain(|id| !self.machine_is_dark(*id, cx));
         live
@@ -115,17 +120,35 @@ impl SheprdWindow {
             // The dimming a closed dialog leaves is GPUI's, under the pages:
             // they stay hidden until it has lifted, rather than show over it.
             _ if self.menu_fading(crate::motion::now()) > 0. => Some(Cover::All),
+            // The tour dims the whole window, its fade out included.
+            _ if self.tour_drawn() => Some(Cover::All),
             (Some(_), _) => Some(self.menu.cover.get().settled(measured_for, open)),
             (None, Some(band)) => Some(Cover::Panel(band)),
             (None, None) => None,
         };
         // Toasts, notice cards, and the file-transfer card show over the
         // groups, and would be hidden, and unclickable, under a page they reach.
+        // Child windows intercept clicks even before a new list has been
+        // measured. Hide them for that frame, then use the list's bounds.
+        let measuring_list = self.suggestions.popover
+            && !self
+                .browser
+                .overlays
+                .borrow()
+                .drawn
+                .iter()
+                .any(|(kind, _)| *kind == Overlay::Suggestions);
         let overlays = self.present_overlays();
+        if measuring_list {
+            return (Vec::new(), false);
+        }
         let drawn = self.browser.pages.drawn();
         let drawn = drawn.borrow();
         let shown = live
             .into_iter()
+            // Leave the chat's layout record intact so its settle probe
+            // does not request frames continuously while a menu is open.
+            .filter(|id| !self.chat_menu_covers_page(*id))
             .filter(|id| !covered(cover, &overlays, drawn.get(id).copied()))
             .collect();
         (shown, cover == Some(Cover::Unknown))
@@ -136,6 +159,7 @@ impl SheprdWindow {
     #[cfg(all(test, not(target_os = "macos")))]
     pub(in crate::browser) fn pages_covered(&self) -> bool {
         self.menu.page.is_some()
+            || self.tour_drawn()
             || self.browser.tooltip_band.is_some()
             || !self.browser.overlays.borrow().presented.is_empty()
     }

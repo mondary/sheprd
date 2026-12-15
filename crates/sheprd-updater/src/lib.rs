@@ -40,8 +40,9 @@ pub mod windows;
 use windows as install;
 
 pub use release::{
-    AGENT_TARGETS, HOST_TARGETS, RELEASES_PAGE, download_host_agent, download_host_build,
-    download_host_chat, release_page,
+    AGENT_TARGETS, Change, ChangeKind, HOST_TARGETS, RELEASES_PAGE, ReleaseChanges,
+    download_host_agent, download_host_build, download_host_chat, is_newer, is_release,
+    release_changes, release_page,
 };
 
 use std::{
@@ -763,6 +764,9 @@ fn worker(
         } else {
             // Display text never carries remote diagnostics, so it is safe to log.
             result.unwrap_or_else(|error| {
+                if matches!(error, Error::PacmanManaged) {
+                    return State::Disabled(Disabled::Unsupported(error.into()));
+                }
                 tracing::warn!(category = "updater", %error, "update operation failed");
                 State::Error(error.into())
             })

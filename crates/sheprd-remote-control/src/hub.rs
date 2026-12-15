@@ -12,6 +12,7 @@ mod convert;
 mod core;
 mod daemon;
 mod launcher;
+pub(crate) use launcher::Continuation;
 mod layout;
 mod new_workspace;
 mod observed;
@@ -61,6 +62,8 @@ const LINK_CHECK: Duration = Duration::from_millis(50);
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error("{} is unavailable on this computer", .0.label())]
+    BackendUnavailable(sheprd_backend::WorktreeBackend),
     #[error("too many requests are waiting")]
     Busy,
     #[error("the chat program cannot be reached")]
@@ -351,8 +354,14 @@ impl Hub {
         if address.is_empty() {
             return None;
         }
-        let core_key = self
-            .core
+        let core_key = self.core_pane_for_address(address)?;
+        chats
+            .get(&core_key)
+            .map(|(endpoint, chat)| (endpoint.clone(), chat.clone()))
+    }
+
+    pub(crate) fn core_pane_for_address(&self, address: &str) -> Option<String> {
+        self.core
             .as_deref()
             .and_then(|core| core.pane_id_for_address(address))
             .or_else(|| {
@@ -360,10 +369,7 @@ impl Hub {
                     .boot
                     .strip_prefix("core:")
                     .map(|boot| crate::control::favorites::core_pane(boot, address))
-            })?;
-        chats
-            .get(&core_key)
-            .map(|(endpoint, chat)| (endpoint.clone(), chat.clone()))
+            })
     }
 
     pub(crate) async fn command(&self, pane: &str, command: Command) -> Result<Option<Rejection>> {
@@ -380,12 +386,23 @@ impl Hub {
         agent: Agent,
         cwd: Option<&str>,
     ) -> Result<String> {
+        self.continue_chat(workspace, agent, cwd, None).await
+    }
+
+    pub(crate) async fn continue_chat(
+        &self,
+        workspace: &str,
+        agent: Agent,
+        cwd: Option<&str>,
+        continuation: Option<Continuation>,
+    ) -> Result<String> {
         // The program here is this computer's: it cannot run in a
         // distribution, and its endpoint could not be reached there.
         if sessions::in_wsl(workspace) {
             return Err(Error::WslChat);
         }
-        let launcher = self.launcher().await?;
+        let mut launcher = self.launcher().await?;
+        launcher.continuation = continuation;
         let layout = self.layout();
         let folder = layout
             .workspace(workspace)
@@ -421,6 +438,21 @@ impl Hub {
         self.run_line(&pane, &command_line(&launcher, agent))
             .await?;
         Ok(pane)
+    }
+
+    pub(crate) fn can_receive_chat(&self) -> bool {
+        self.active_core().is_some()
+    }
+
+    pub(crate) async fn receive_chat(
+        &self,
+        cwd: String,
+        agent: Agent,
+        thread: sheprd_chat_protocol::thread::ThreadId,
+    ) -> Result<String> {
+        let core = self.active_core().ok_or(Error::NotConnected)?;
+        let launcher = self.launcher().await?;
+        on_core(move || core.receive_chat(agent, &launcher, &cwd, thread)).await
     }
 
     /// Waits up to `limit` for the chat in `pane` to be listed and linked,
@@ -682,7 +714,7 @@ fn locate_program() -> Option<PathBuf> {
 }
 
 /// The first runnable `program` where [`program_dirs`] looks.
-fn locate(program: &str) -> Option<PathBuf> {
+pub(crate) fn locate(program: &str) -> Option<PathBuf> {
     locate_on(program, std::env::var_os("PATH").as_deref())
 }
 
@@ -810,21 +842,29 @@ async fn chat_listed_and_linked(
 /// program comes from the tab's environment, so nothing typed depends on
 /// where it is installed.
 fn command_line(launcher: &Launcher, agent: Agent) -> String {
-    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
+        let args = launcher.words(agent, powershell_quote);
         format!("& $env:{PROGRAM_ENV} {args}")
     } else {
-        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {args}'")
+        // `sh` reads the words, and the pane's shell the whole script.
+        let args = launcher.words(agent, sheprd_client::shell_quote);
+        let script = format!("exec \"${PROGRAM_ENV}\" {args}");
+        format!(" sh -c {}", sheprd_client::shell_quote(&script))
     }
+}
+
+fn powershell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "''"))
 }
 
 /// The line for a pane made without the program in its environment.
 fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
     let program = launcher.program.to_string_lossy();
-    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
-        format!("& '{}' {args}", program.replace('\'', "''"))
+        let args = launcher.words(agent, powershell_quote);
+        format!("& {} {args}", powershell_quote(&program))
     } else {
+        let args = launcher.words(agent, sheprd_client::shell_quote);
         format!(" {} {args}", sheprd_client::shell_quote(&program))
     }
 }

@@ -213,3 +213,190 @@ fn file_card_reveal_action_sits_beside_open_and_reveals_the_file(cx: &mut TestAp
         false
     });
 }
+
+#[gpui::test]
+fn file_card_supports_downloading_and_copying_the_asset(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("report.pdf");
+    let contents = b"%PDF-1.4\nsynthetic asset bytes\n";
+    std::fs::write(&path, contents).unwrap();
+    let source = document_link("Report", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+
+    // Copy puts the canonical local file path on the pasteboard.
+    let copy_button = cx.debug_bounds("chat-file-copy").unwrap();
+    cx.simulate_click(copy_button.center(), Modifiers::default());
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.read_from_clipboard().is_some()
+    });
+    match cx.read_from_clipboard().unwrap().entries() {
+        [gpui::ClipboardEntry::ExternalPaths(paths)] => {
+            assert_eq!(
+                std::fs::canonicalize(&paths.paths()[0]).unwrap(),
+                std::fs::canonicalize(&path).unwrap()
+            );
+        }
+        other => panic!("expected copied file path, got {other:?}"),
+    }
+
+    // Download opens a save dialog and copies the file to the destination.
+    let dest_dir = tempfile::tempdir().unwrap();
+    let dest = dest_dir.path().join("downloaded-report.pdf");
+    let download_button = cx.debug_bounds("chat-file-download").unwrap();
+    cx.simulate_click(download_button.center(), Modifiers::default());
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.did_prompt_for_new_path()
+    });
+    let chosen = dest.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    wait_until(|| {
+        cx.run_until_parked();
+        dest.exists()
+    });
+    assert_eq!(std::fs::read(&dest).unwrap(), contents);
+}
+
+#[gpui::test]
+fn html_attachment_opens_an_isolated_page_even_with_editor_preference(cx: &mut TestAppContext) {
+    use crate::browser::{Location, Store};
+    if !crate::browser::embedded() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Agent report.HTML");
+    let html = "<h1>Attachment</h1>";
+    std::fs::write(&path, html).unwrap();
+    std::fs::write(directory.path().join("private.txt"), "private").unwrap();
+    let source = document_link("Report", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        view.config.open_files_in = crate::config::FileTarget::Editor
+    });
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| view.read(cx).browser_tab_ids(cx).is_empty()));
+    let button = cx.debug_bounds("chat-file-open").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.update(|_, cx| !view.read(cx).browser_tab_ids(cx).is_empty())
+    });
+    assert!(cx.opened_url().is_none());
+    let file = cx.update(|_, cx| {
+        let id = view.read(cx).browser_tab_ids(cx)[0];
+        Store::update(cx, |store| {
+            let Some(Location::Local { file }) = &store.get(id).unwrap().location else {
+                panic!("expected local page")
+            };
+            assert_eq!(
+                file.attachment().unwrap().canonicalize().unwrap(),
+                path.canonicalize().unwrap()
+            );
+            file.path()
+        })
+    });
+    assert_eq!(file.file_name(), path.file_name());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), html);
+    assert!(!file.with_file_name("private.txt").exists());
+    let outside = cx.debug_bounds("browser-external").unwrap();
+    cx.simulate_click(outside.center(), Modifiers::default());
+    assert_external(cx, &path);
+}
+
+fn assert_external(cx: &mut gpui::VisualTestContext, path: &std::path::Path) {
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.opened_url().is_some()
+    });
+    let opened = url::Url::parse(&cx.opened_url().unwrap())
+        .unwrap()
+        .to_file_path()
+        .unwrap();
+    assert_eq!(opened.canonicalize().unwrap(), path.canonicalize().unwrap());
+}
+
+#[gpui::test]
+fn audio_has_native_controls_and_can_open_in_the_system_player(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recording.MP3");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../../../../assets/sounds/done.mp3"),
+    )
+    .unwrap();
+    let source = document_link("Recording", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+    let button = cx.debug_bounds("chat-file-external").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    assert_external(cx, &path);
+    assert!(cx.update(|_, cx| view.read(cx).browser_tab_ids(cx).is_empty()));
+}
+
+#[gpui::test]
+fn video_keeps_the_system_player_and_never_opens_a_browser(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clip.mp4");
+    std::fs::write(&path, b"video").unwrap();
+    let source = document_link("Clip", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+    let button = cx.debug_bounds("chat-file-preview").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    assert_external(cx, &path);
+    assert!(cx.update(|_, cx| view.read(cx).browser_tab_ids(cx).is_empty()));
+}
+
+#[gpui::test]
+fn picture_card_uses_the_chat_viewer_and_opens_its_original_outside(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.png");
+    image::RgbaImage::new(10, 10).save(&path).unwrap();
+    let source = document_link("Picture", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+    let button = cx.debug_bounds("chat-file-open").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| view.read(cx).browser_tab_ids(cx).is_empty()));
+    let outside = cx.debug_bounds("chat-viewer-external").unwrap();
+    cx.simulate_click(outside.center(), Modifiers::default());
+    assert_external(cx, &path);
+}

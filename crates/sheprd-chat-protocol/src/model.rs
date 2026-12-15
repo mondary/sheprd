@@ -11,12 +11,14 @@ mod activity;
 mod pull_request;
 mod question;
 mod question_answers;
+mod standing;
 pub use activity::{
     Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, Running,
 };
 pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
 pub use question_answers::{MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT, valid_question_answers};
+pub use standing::Standing;
 
 /// An entry's identity, assigned by the program in increasing order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -45,9 +47,14 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// Accepts guarded delivery from a phone's outbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_delivery_v1: bool,
     /// Agent sign-in state when authentication is required or in progress (revision 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<crate::inbox::State>,
     /// Permission requests are answered with their allow option as they
     /// come, without asking.
     #[serde(default)]
@@ -96,6 +103,9 @@ pub struct Transcript {
     /// Agent-authored panels shown in the chat right sidebar (revision 10).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rail_panels: Vec<crate::RailPanel>,
+    /// Worktree-scoped panels shared across every chat in this worktree (revision 11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,
@@ -131,6 +141,18 @@ impl Transcript {
 
     pub fn entry(&self, id: EntryId) -> Option<&Entry> {
         self.position(id).map(|index| &self.entries[index])
+    }
+
+    /// The id of the current choice of the first select setting in
+    /// `category`, such as the model or the thinking level.
+    pub fn current_choice(&self, category: OptionCategory) -> Option<&str> {
+        self.options
+            .iter()
+            .filter(|option| option.category == category)
+            .find_map(|option| match &option.kind {
+                OptionKind::Select { current, .. } => Some(current.as_str()),
+                OptionKind::Toggle { .. } => None,
+            })
     }
 
     pub fn last_entry_id(&self) -> Option<EntryId> {
@@ -210,7 +232,13 @@ pub enum Status {
     /// A prompt turn is running.
     Working,
     /// The session could not start or the agent stopped answering.
-    Failed { message: String },
+    Failed {
+        message: String,
+        /// Whether [`Command::Restart`](crate::Command::Restart) starts the
+        /// agent again. A program that predates it leaves this out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
     /// The agent process ended.
     Exited {
         message: String,
@@ -575,6 +603,9 @@ pub struct Mode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Queued {
+    /// Present on editable rows only. Rotated by the session on every edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<CommandId>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     /// Who wrote it, for a guest's prompt the person allowed (revision 6).
@@ -626,6 +657,10 @@ impl Attachment {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// Saved thread IDs to live transcript IDs for entries replayed at startup.
+    /// Entries created in this session keep their own IDs.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub restored_entries: std::collections::BTreeMap<EntryId, EntryId>,
     /// The agent accepts a queued message inside its running turn.
     #[serde(default, skip_serializing_if = "is_false")]
     pub can_steer: bool,
@@ -692,6 +727,10 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The provider's cumulative unified diff for this turn, when available.
+    /// An empty patch means no net changes. Absent on older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
     /// Tokens the turn used, when the agent reports them.
     #[serde(default)]
     pub tokens: Option<Tokens>,
@@ -755,6 +794,31 @@ impl ConfigOption {
             (OptionKind::Toggle { .. }, OptionValue::Toggle { .. }) => true,
             _ => false,
         }
+    }
+
+    /// Finds a choice in a select option matching `query`: exact id first,
+    /// then case-insensitive id, then case-insensitive display name.
+    pub fn find_choice(&self, query: &str) -> Option<&Choice> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let OptionKind::Select { choices, .. } = &self.kind else {
+            return None;
+        };
+        choices
+            .iter()
+            .find(|choice| choice.id == query)
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.id.eq_ignore_ascii_case(query))
+            })
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.name.eq_ignore_ascii_case(query))
+            })
     }
 }
 

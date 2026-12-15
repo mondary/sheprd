@@ -14,11 +14,13 @@ fn the_coder_form_shows_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, window, cx| view.open_coder_fixture(window, cx));
+        let cx = crate::menu::devices::add_device_test_window(&view, cx);
+        cx.simulate_resize(size(px(1000.), px(900.)));
         draw(cx);
         let mut data: Vec<String> = view.read_with(cx, |view, cx| {
-            let wizard = view.menu.coder.as_ref().unwrap();
+            let wizard = view.menu.add.coder.as_ref().unwrap();
             let account = wizard.account.as_ref().unwrap();
             let mut data = vec![
                 format!("{} · {}", account.user.username, wizard.settings.base),

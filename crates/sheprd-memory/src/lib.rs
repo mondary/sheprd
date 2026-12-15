@@ -19,7 +19,9 @@ mod checkout;
 mod error;
 mod location;
 mod model;
+pub mod pod;
 mod recall;
+pub mod recent;
 mod safety;
 mod store;
 #[cfg(test)]

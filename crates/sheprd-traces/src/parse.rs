@@ -9,6 +9,7 @@
 use crate::{
     model::{Event, EventKind},
     redact::Redactor,
+    usage::{MAX_MODEL, Speed, Tokens, Usage},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,6 +51,9 @@ pub(crate) struct Parser {
     /// Claude writes one record per content block of a message, each with
     /// the message's usage; usage counts once per message.
     last_message: Option<String>,
+    /// Codex reports cumulative totals; each reply's usage is the change.
+    #[serde(default)]
+    codex_total: Option<Tokens>,
 }
 
 impl Parser {
@@ -57,11 +61,12 @@ impl Parser {
         Self {
             meta: Meta::default(),
             last_message: None,
+            codex_total: None,
         }
     }
 
-    /// Reads the record that starts at byte `offset` of the file, appending
-    /// its events to `events`.
+    /// [`Self::read`] without the usage, for tests of events and metadata.
+    #[cfg(test)]
     pub(crate) fn record(
         &mut self,
         agent: AgentKind,
@@ -69,6 +74,20 @@ impl Parser {
         line: &str,
         redactor: &Redactor,
         events: &mut Vec<Event>,
+    ) {
+        self.read(agent, offset, line, redactor, events, &mut Vec::new());
+    }
+
+    /// Reads the record that starts at byte `offset` of the file, appending
+    /// its events to `events` and what its model reply used to `usage`.
+    pub(crate) fn read(
+        &mut self,
+        agent: AgentKind,
+        offset: u64,
+        line: &str,
+        redactor: &Redactor,
+        events: &mut Vec<Event>,
+        usage: &mut Vec<Usage>,
     ) {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             return;
@@ -79,6 +98,8 @@ impl Parser {
             redactor,
             events,
             count: 0,
+            usage,
+            used: 0,
         };
         if let Some(at) = out.at {
             self.meta.started_at = Some(self.meta.started_at.map_or(at, |s| s.min(at)));
@@ -111,6 +132,8 @@ struct Out<'a> {
     redactor: &'a Redactor,
     events: &'a mut Vec<Event>,
     count: i64,
+    usage: &'a mut Vec<Usage>,
+    used: i64,
 }
 
 impl Out<'_> {
@@ -126,6 +149,41 @@ impl Out<'_> {
             text: bounded(&self.redactor.redact(text), MAX_TEXT),
         });
         self.count += 1;
+    }
+
+    /// Pushes a `ToolCall` event, redacting structured inputs once and keeping
+    /// target file paths at the front before truncating payloads over `MAX_TEXT`.
+    fn push_tool_call(&mut self, tool: Option<&str>, input: &Value) {
+        let text = tool_input_text(tool, input, self.redactor);
+        if self.count >= BLOCKS || (text.trim().is_empty() && tool.is_none()) {
+            return;
+        }
+        self.events.push(Event {
+            seq: self.base + self.count,
+            at: self.at,
+            kind: EventKind::ToolCall,
+            tool: tool.map(|tool| bounded(tool, MAX_FIELD)),
+            text: bounded(&text, MAX_TEXT),
+        });
+        self.count += 1;
+    }
+
+    /// Keeps what one model reply used. A record without a time, or a reply
+    /// that used nothing, is not counted.
+    fn used(&mut self, model: Option<&str>, speed: Speed, tokens: Tokens) {
+        let tokens = tokens.clamped();
+        let Some(at) = self.at else { return };
+        if tokens.is_empty() || self.used >= BLOCKS {
+            return;
+        }
+        self.usage.push(Usage {
+            seq: self.base + self.used,
+            at,
+            model: bounded(model.unwrap_or("unknown"), MAX_MODEL),
+            speed,
+            tokens,
+        });
+        self.used += 1;
     }
 }
 
@@ -146,6 +204,125 @@ fn millis(text: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|time| time.timestamp_millis())
+}
+
+/// Formats a tool call's input after redaction, preserving edited file paths
+/// ahead of large body fields (`content`, `new_string`, `patch`) when the
+/// serialized payload exceeds [`MAX_TEXT`].
+fn tool_input_text(tool: Option<&str>, value: &Value, redactor: &Redactor) -> String {
+    match value {
+        Value::String(raw) => {
+            if raw.trim_start().starts_with('{')
+                && let Ok(mut parsed @ Value::Object(_)) = serde_json::from_str::<Value>(raw)
+            {
+                redactor.json(&mut parsed, 0);
+                return format_tool_object(&parsed);
+            }
+            let redacted = redactor.redact(raw);
+            if redacted.len() > MAX_TEXT
+                && tool.is_some_and(|name| name.eq_ignore_ascii_case("apply_patch"))
+            {
+                return bounded(&preserve_patch_headers(&redacted), MAX_TEXT);
+            }
+            bounded(&redacted, MAX_TEXT)
+        }
+        Value::Object(_) => {
+            let mut clean = value.clone();
+            redactor.json(&mut clean, 0);
+            format_tool_object(&clean)
+        }
+        other => text_of(other, redactor),
+    }
+}
+
+fn format_tool_object(value: &Value) -> String {
+    let compact = value.to_string();
+    if compact.len() <= MAX_TEXT {
+        return compact;
+    }
+    let Some(map) = value.as_object() else {
+        return bounded(&compact, MAX_TEXT);
+    };
+    const PATH_KEYS: [&str; 4] = ["file_path", "notebook_path", "TargetFile", "path"];
+    let mut out = String::from("{");
+    let mut first = true;
+    let push_kv = |out: &mut String, first: &mut bool, key: &str, val: &str| {
+        if !*first {
+            out.push(',');
+        }
+        *first = false;
+        if let Ok(encoded_key) = serde_json::to_string(key) {
+            out.push_str(&encoded_key);
+            out.push(':');
+            out.push_str(val);
+        }
+    };
+    for key in PATH_KEYS {
+        if let Some(val) = map.get(key) {
+            push_kv(&mut out, &mut first, key, &val.to_string());
+        }
+    }
+    if let Some(Value::Array(edits)) = map.get("edits") {
+        // Keep every edit's target path before large diff bodies so MultiEdit
+        // never drops later files past MAX_TEXT.
+        let mut edit_paths = Vec::new();
+        for edit in edits {
+            for key in ["file_path", "path"] {
+                if let Some(path) = edit.get(key).and_then(Value::as_str) {
+                    let entry = serde_json::json!({ key: path }).to_string();
+                    if !edit_paths.contains(&entry) {
+                        edit_paths.push(entry);
+                    }
+                }
+            }
+        }
+        if !edit_paths.is_empty() {
+            push_kv(
+                &mut out,
+                &mut first,
+                "edits",
+                &format!("[{}]", edit_paths.join(",")),
+            );
+        }
+    }
+    for (key, val) in map {
+        if PATH_KEYS.contains(&key.as_str()) || key == "edits" {
+            continue;
+        }
+        if matches!(key.as_str(), "patch" | "input")
+            && let Some(text) = val.as_str()
+            && text.len() > MAX_TEXT
+        {
+            let preserved = preserve_patch_headers(text);
+            if let Ok(encoded) = serde_json::to_string(&preserved) {
+                push_kv(&mut out, &mut first, key, &encoded);
+                continue;
+            }
+        }
+        push_kv(&mut out, &mut first, key, &val.to_string());
+        if out.len() >= MAX_TEXT {
+            break;
+        }
+    }
+    out.push('}');
+    bounded(&out, MAX_TEXT)
+}
+
+fn preserve_patch_headers(patch: &str) -> String {
+    let mut headers = Vec::new();
+    for line in patch.lines() {
+        let is_header = line.starts_with("*** Update File: ")
+            || line.starts_with("*** Add File: ")
+            || line.starts_with("*** Delete File: ")
+            || line.starts_with("*** Move to: ");
+        if is_header && !headers.contains(&line) {
+            headers.push(line);
+        }
+    }
+    if headers.is_empty() {
+        return patch.to_owned();
+    }
+    format!("{}\n{patch}", headers.join("\n"))
 }
 
 /// The text of a tool's input or output: strings as they are, text blocks
@@ -177,8 +354,12 @@ fn text_of(value: &Value, redactor: &Redactor) -> String {
     }
 }
 
-/// `text` cut to at most `max` bytes on a character boundary.
+/// `text` without NUL characters, which replication refuses, cut to at most
+/// `max` bytes on a character boundary.
 pub(crate) fn bounded(text: &str, max: usize) -> String {
+    if text.contains('\0') {
+        return bounded(&text.replace('\0', ""), max);
+    }
     if text.len() <= max {
         return text.to_owned();
     }

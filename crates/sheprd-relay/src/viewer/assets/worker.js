@@ -1,8 +1,9 @@
-import init, { Guest, invitationId } from "./guest.js";
+import init, { Guest, invitationId, openStatic, richText, staticId } from "./guest.js";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const report = (state, extra) => postMessage(extra ? { state, ...extra } : { state });
 const MAX_RESPONSE = 256 * 1024;
+const MAX_STATIC = 1024 * 1024;
 
 // TCP chunks arriving as WebSocket messages can split or combine Noise frames.
 class Socket {
@@ -137,8 +138,49 @@ async function fetchInvitation(landing, id) {
   return sealed;
 }
 
+// A static snapshot, sealed under the secret in the fragment, is held by this
+// relay until it expires or is deleted; only its derived id is sent.
+async function fetchStatic(landing, id) {
+  const base = landing.slice(0, landing.length - "share/".length);
+  const response = await fetch(`${base}v1/snapshot/${id}`, {
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer"
+  });
+  if (response.status === 404) throw Error("gone");
+  if (!response.ok) throw Error("offline");
+  const sealed = new Uint8Array(await response.arrayBuffer());
+  if (!sealed.length || sealed.length > MAX_STATIC) throw Error("invalid");
+  return sealed;
+}
+
+// Agent replies carry how the page draws Sheprd's chat markup (effects,
+// buttons, suggested next messages), read by the rules Sheprd's own chat
+// uses. Reuse unchanged replies, retaining only the current transcript's
+// texts. One-off history pages get their own temporary map.
+function annotate(entries, previous) {
+  const current = new Map();
+  for (const entry of entries || []) {
+    const kind = entry && entry.kind;
+    if (!kind || kind.type !== "agent" || typeof kind.text !== "string") continue;
+    let rich = current.get(kind.text);
+    if (rich === undefined) rich = previous?.get(kind.text);
+    if (rich === undefined) {
+      try {
+        rich = JSON.parse(richText(kind.text));
+      } catch {
+        rich = null;
+      }
+    }
+    current.set(kind.text, rich);
+    kind.rich = rich;
+  }
+  return current;
+}
+
 // The main thread acknowledges each transcript and asks for older pages.
 let rendered = null;
+let richRead;
 let wantOlder = false;
 function listen({ data }) {
   if (data === "rendered") rendered?.();
@@ -157,6 +199,7 @@ function present(transcript, state, epoch) {
       rendered = null;
       resolve();
     };
+    richRead = annotate(transcript?.entries, richRead);
     postMessage({ state, transcript, epoch, ts: Date.now() });
   });
 }
@@ -168,6 +211,35 @@ self.onmessage = async ({ data: { landing, fragment } }) => {
   let sealed;
   try {
     await init();
+    const sid = staticId(fragment);
+    if (sid) {
+      while (failures < 3) {
+        try {
+          const blob = await fetchStatic(landing, sid);
+          const snapshot = JSON.parse(openStatic(landing, fragment, blob));
+          const expiry = Number(snapshot.expires_ms);
+          if (Date.now() >= expiry) {
+            report("expired");
+            return;
+          }
+          postMessage({
+            expiry,
+            created: Number(snapshot.created_ms),
+            staticSnapshot: true
+          });
+          await present(snapshot.transcript, "snapshot", "static");
+          return;
+        } catch (err) {
+          if (err.message === "invalid" || err.message === "version") throw err;
+          if (err.message === "gone" || ++failures >= 3) {
+            report("snapshot_gone");
+            return;
+          }
+          await pause(500 * failures);
+        }
+      }
+      return;
+    }
     const id = invitationId(fragment);
     while (failures < 3) {
       if (id && !sealed) {
@@ -224,7 +296,9 @@ self.onmessage = async ({ data: { landing, fragment } }) => {
           if (page) {
             wantOlder = false;
             pageTries = 0;
-            postMessage({ page: JSON.parse(page), epoch: guest.epoch() });
+            const shown = JSON.parse(page);
+            annotate(shown.entries);
+            postMessage({ page: shown, epoch: guest.epoch() });
           } else if (older && ++pageTries >= 3) {
             // The view kept changing under the request; let the reader retry.
             wantOlder = false;

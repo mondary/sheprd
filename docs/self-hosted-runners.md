@@ -15,16 +15,18 @@ Actions > Variables) holding a JSON list of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
-When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs and
-`build-macos` to runners with every label in it. `CI_LINUX_ARM_RUNNER` does
-the same for the `checks` legs on `ubuntu-24.04-arm`, for example with
+When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
+`relay-agent` on macOS, and `build-macos` to runners with every label in it.
+`CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
+`ubuntu-24.04-arm`, for example with
 `["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
-x86_64 `ubuntu-24.04` legs stay hosted. The jobs every run waits for
-(`zizmor`, `commits`, `website`, and the `checks-passed` gate) follow
-`CI_LINUX_ARM_RUNNER` too: hosted runners are shared with every repository
-of the account, and a run whose first job waits for one leaves our machines
-idle meanwhile. Both follow one rule, members' code
-only:
+x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
+(`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
+GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
+directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
+on the small self-hosted Linux VM pool (stalling every downstream job on
+`commits` and delaying mergeability on `checks-passed`). Both runner variables
+follow one rule, members' code only:
 
 | Run | macOS runner |
 |---|---|
@@ -42,14 +44,27 @@ simulator build run here too, on the macOS 27 VMs with Xcode 27; its
 TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
 and the release workflow stay hosted, as does x86_64 Linux.
 
+Android's JVM tests and debug APK builds share one macOS slot under the
+same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
+Android SDK, NDK, CMake and cargo-ndk. The guest keeps them, Gradle's local
+dependency and build caches, and Cargo's `target/` between jobs. The
+self-hosted job skips GitHub's Gradle cache transfers.
+
+[Tart supports nested virtualization only in Linux guests](https://tart.run/faq/).
+After the build, a GitHub-hosted Ubuntu runner downloads the Play debug and
+instrumentation APKs and runs them on an accelerated x86_64 emulator. It
+doesn't need Gradle or Maven Central. Release builds, signing and Google
+Play uploads stay on GitHub-hosted Ubuntu.
+
 A members' pull request runs its Linux checks on ARM64 rather than x86_64,
 so they land on our VMs too; x86_64 Linux runs on main and in the merge
 queue. Windows, hosted and the slowest platform, runs on a pull request only
 for what a Windows build reads (`scripts/ci-scope.py`).
 
-Every pull request runs the macOS default-features leg. One that needs every
-platform (`scripts/ci-scope.py`) also runs the all-features leg on our Macs;
-a fork's skips it, as it runs on the account's few hosted macOS runners.
+Every pull request runs the macOS default-features leg. The all-features leg
+runs on `main`, in the merge queue, and on a member's pull request labeled
+`full-ci`; a fork's never runs it, as its jobs use the account's few hosted
+macOS runners.
 
 Unset or empty, every job uses hosted runners, so deleting the variable is
 the way back.

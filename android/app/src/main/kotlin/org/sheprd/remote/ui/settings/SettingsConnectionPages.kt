@@ -56,6 +56,13 @@ import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.MachineStatusBadge
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Composable
@@ -71,6 +78,7 @@ internal fun ComputersSettingsPage(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        item(key = "shared-bots") { org.sheprd.remote.ui.workspaces.BotsEntry() }
         if (machines.isEmpty()) {
             item(key = "empty") {
                 EmptyStateView(
@@ -108,7 +116,7 @@ internal fun ComputersSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(icon = Icons.Rounded.Computer, tint = tint)
+                        SettingsIconTile(icon = Icons.Rounded.Computer, tint = tint)
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -214,7 +222,7 @@ internal fun FleetSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(icon = Icons.Rounded.Hub, tint = SettingsAccents.Fleet, size = 44.dp, iconSize = 22.dp)
+                        SettingsIconTile(icon = Icons.Rounded.Hub, tint = SettingsAccents.Fleet, size = 44.dp)
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = when {
@@ -376,7 +384,7 @@ internal fun FleetSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = Icons.Rounded.Computer,
                             tint = if (isPaired || isLinked) SheprdColors.StatusIdle else SettingsAccents.Computers,
                         )
@@ -436,7 +444,7 @@ internal fun FleetSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = if (isPhone) Icons.Rounded.Smartphone else Icons.Rounded.Devices,
                             tint = if (member.active) SettingsAccents.Fleet else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -503,7 +511,7 @@ internal fun RelaysSettingsPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    SettingsIconBadge(
+                    SettingsIconTile(
                         icon = Icons.Rounded.Router,
                         tint = if (relay.enabled) SettingsAccents.Relays else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

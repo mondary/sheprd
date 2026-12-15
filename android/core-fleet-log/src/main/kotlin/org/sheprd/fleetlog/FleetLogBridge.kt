@@ -33,7 +33,12 @@ object FleetLogNative {
         if (!isAvailable) {
             return """{"error":{"kind":"unavailable","message":"libsheprd_fleet_ffi.so not bundled in this build"}}"""
         }
-        return nativeCall(requestJson.toByteArray(Charsets.UTF_8)).decodeToString()
+        // A library built without the JNI entry point loads but cannot answer.
+        return try {
+            nativeCall(requestJson.toByteArray(Charsets.UTF_8)).decodeToString()
+        } catch (_: UnsatisfiedLinkError) {
+            """{"error":{"kind":"unavailable","message":"libsheprd_fleet_ffi.so has no JNI entry point"}}"""
+        }
     }
 }
 
@@ -70,6 +75,8 @@ data class FleetStatus(
     val linkedHostIds: Set<String> = emptySet(),
     val offers: List<FleetApiHost> = emptyList(),
     val busy: Boolean = false,
+    /** What a running add is doing now, shown on the fleet card while [busy]. */
+    val step: String? = null,
     val offerDismissed: Boolean = false,
 ) {
     val summary: String

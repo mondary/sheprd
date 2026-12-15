@@ -7,6 +7,7 @@ pub(crate) mod error;
 #[cfg(target_os = "linux")]
 mod hud_linux;
 pub(crate) mod hud_window;
+mod offered;
 pub(crate) mod parse;
 pub(crate) mod render_window;
 pub(crate) mod vault;
@@ -15,7 +16,7 @@ mod window_bridge;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use parse::{BlockDirective, ParsedInteraction, Payload};
+pub(crate) use parse::{BlockDirective, Defaults, ParsedInteraction, Payload};
 
 use crate::window::main_window::MainWindow;
 use gpui::{App, AppContext, Context, Entity, Global, WindowId};
@@ -168,6 +169,9 @@ pub(crate) struct ActiveInteraction {
     pub(crate) expires_at: Option<Instant>,
     /// Transient status line shown after a user clicks an action or vault submit.
     pub(crate) feedback: Option<String>,
+    /// For `sheprd modal secret` run in a chat: what phones may answer,
+    /// until someone does (`offered`).
+    pub(crate) offered: Option<offered::Offered>,
 }
 
 impl ActiveInteraction {
@@ -189,7 +193,7 @@ impl ActiveInteraction {
         };
         ModalSummary {
             id: self.id.clone(),
-            kind: self.parsed.directive.kind_name().to_owned(),
+            kind: self.parsed.directive.name().to_owned(),
             scope: self.parsed.scope,
             title: self.parsed.title.clone(),
             source: Some(format!("{} · {}", self.agent_label, self.workspace_label)),
@@ -314,6 +318,7 @@ impl InteractionStore {
             snoozed_until: None,
             expires_at,
             feedback: None,
+            offered: None,
         });
         while self.items.len() > MAX_ACTIVE {
             self.items.remove(0);

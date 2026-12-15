@@ -6,6 +6,11 @@ terminal view and Sheprd. The program is the only ACP client of the agent;
 everything here is the conversation as it already projected it, so a client
 needs no ACP types and no per-agent knowledge.
 
+Local scheduled tasks use `Command::BoundPrompt` on the selected attach
+socket. The chat recomputes the approved identity immediately before
+acceptance. Only a definite `WatchBusy` refusal allows a watch to retry.
+There is no fallback to an ordinary prompt on older programs.
+
 ## Model
 
 `Transcript` is the whole conversation a client draws: entries (user, agent,
@@ -80,7 +85,8 @@ another's replace its text only while none of its own waits to be sent.
 
 **History pagination** (revision 8): while the live `Transcript` stays bounded
 to fit in a single snapshot frame, a client reading revision 8 can page older
-entries from the thread's on-disk transcript file (`thread::page`) by sending
+entries from both the in-memory transcript (when it asked for a slim initial
+tail) and the thread's on-disk transcript file (`thread::page`) by sending
 `Command::LoadHistory { before, limit }`. The program answers the requesting
 connection directly with `ServerMessage::History { id, entries, has_more, trimmed }`
 followed by `Ack`, returning entries strictly older than `before` in ascending
@@ -88,6 +94,28 @@ id order within bounded entry, text, and media caps. Older programs reject
 `Command::LoadHistory` with `Rejection::Unsupported` without dropping the
 connection.
 
+**Slim initial snapshots and lazy media** (opt-in `Hello` capabilities): a
+client may set `Hello::initial_tail` (non-zero entry limit) to receive only the
+most recent entries in `ServerMessage::Snapshot` (marking `transcript.truncated`
+when older entries exist) and page earlier entries via `Command::LoadHistory`.
+Setting `Hello::lazy_media` lets the program strip inline base64 `Image::data`
+down to a content-addressed lowercase hex SHA-256 `Image::id` (with decoded
+`byte_len`) on snapshots, history pages, and changes; the client fetches image
+bytes on demand with `Command::LoadMedia { id }` and receives
+`ServerMessage::Media { id, media_id, image }` followed by `Ack`. Legacy clients
+that omit these fields continue receiving full snapshots with inline base64
+images.
+
+**Outline** (`outline`, revision 13): so a client shows a long conversation's
+whole timeline before paging any of it back, `Command::LoadOutline { before }`
+asks for every prompt older than `before` in that file. The program answers the
+requesting connection with `ServerMessage::Outline { id, turns, gap }` followed by
+`Ack`: each prompt's entry id, the start of its text, and the start of its
+reply, oldest first, within `MAX_OUTLINE_TURNS` and `MAX_OUTLINE_SUMMARIES`.
+The ids are those `LoadHistory` pages bring. Prompts trimmed from the file, or
+past the cap, are not named: `gap` counts each kind after the first,
+which is always kept, as each trimmed range in the file counts its prompts. Older programs reject it as they
+do `LoadHistory`.
 Sub-agents and background shells the agent started are `Activity` records
 in `activities`, keyed by the tool call that started them: a label (the
 sub-agent's description or the shell's command), when it started and ended,
@@ -120,6 +148,15 @@ completing the agent's slash commands, recalling earlier prompts, and stepping
 a setting or the agent. `display` formats durations, token counts, costs, and turn
 summaries alike in every client.
 
+A turn entry can carry an optional `patch` string containing the provider's
+cumulative unified diff. The Codex bridge keeps the latest matching
+`turn/diff/updated` and includes it once when the turn finishes. An empty
+string records no net change. Omission means no patch is available, including
+an update larger than the 256 KiB entry limit. Both the transcript and
+history pages count these bytes toward their limits. Old senders omit the
+field and old readers ignore it. Review clients may show successful tool
+edits separately when the field is absent.
+
 ## Wire
 
 Frames are a little-endian `u32` byte length and a JSON payload, at most
@@ -137,7 +174,11 @@ threads: `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`;
 revision 6 adds guests; revision 7 adds drafts: `Change::Draft` and
 `Transcript::draft`; revision 8 adds history pagination: `Command::LoadHistory`
 and `ServerMessage::History`. `Hello::drafts` asks for drafts whatever the revision,
-as the remote control daemon does for the phones that read them. A client
+as the remote control daemon does for the phones that read them. Revision 12
+adds `PullRequestAction::Viewed`: a client before it, which could take a pull
+request the agent only read for one it works on, is not sent those, unless
+`Hello::viewed` asks for them. Revision 13 adds the outline:
+`Command::LoadOutline` and `ServerMessage::Outline`. A client
 that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.
@@ -152,6 +193,11 @@ the command, not that the agent finished acting on it.
 A client that falls behind is disconnected rather than buffered without bound;
 it reconnects with its cursor and gets the changes it missed, or a snapshot when
 they are no longer kept.
+
+The optional `SyncHandoff` command asks the ACP writer to reread its private
+[move decision](../../docs/chat-continuation.md). The command cannot supply a
+decision or transcript. A successful change replaces the snapshot with a new
+epoch and the existing `read_only` flag.
 
 ## Discovery
 

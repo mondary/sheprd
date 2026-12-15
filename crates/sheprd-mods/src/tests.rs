@@ -4,8 +4,11 @@ use std::time::{Duration, SystemTime};
 mod budgets;
 mod data;
 mod effects;
+mod kit;
+mod legacy_names;
 mod manifest;
 mod pace;
+mod phone;
 mod runtime;
 mod sources;
 mod state;
@@ -32,8 +35,8 @@ fn load(main: &str) -> Result<Mod> {
 /// `app` in scope.
 fn view_mod(tree: &str) -> String {
     format!(
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {{ view = function(state, app) return {tree} end }}\n"
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {{ view = function(state, app) return {tree} end }}\n"
     )
 }
 

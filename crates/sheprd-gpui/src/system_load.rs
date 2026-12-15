@@ -33,15 +33,11 @@ pub(crate) use render::{
 };
 // The control socket reads samples too.
 pub(crate) use sample::Sample;
-// Tests elsewhere build samples with a GPU or disk.
-#[cfg(test)]
+// Settings' live preview and tests build samples with a GPU or disk.
 pub(crate) use gpu::Gpu;
-#[cfg(test)]
-pub(crate) use sample::Disk;
-#[cfg(not(test))]
-use sample::Disk;
-pub(crate) use sample::Memory;
+pub(crate) use sample::{Disk, Memory};
 use sample::{Os, Ticks};
+use sheprd_remote_control::disk::HomeDisk;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -244,48 +240,6 @@ fn demo_sample(count: u32) -> Sample {
     }
 }
 
-/// This machine's volume holding the home directory, found once: listing every
-/// mount on each sample would also touch slow network mounts.
-struct HomeDisk {
-    disks: sysinfo::Disks,
-    index: Option<usize>,
-}
-
-impl HomeDisk {
-    fn open() -> Self {
-        let disks = sysinfo::Disks::new_with_refreshed_list_specifics(
-            sysinfo::DiskRefreshKind::nothing().with_storage(),
-        );
-        let index = crate::config::home().ok().and_then(|home| {
-            home_volume(&home, disks.list().iter().map(sysinfo::Disk::mount_point))
-        });
-        Self { disks, index }
-    }
-
-    fn sample(&mut self) -> Option<Disk> {
-        let disk = self.disks.list_mut().get_mut(self.index?)?;
-        disk.refresh_specifics(sysinfo::DiskRefreshKind::nothing().with_storage());
-        Some(Disk {
-            available: disk.available_space().min(disk.total_space()),
-            total: disk.total_space(),
-        })
-        .filter(|disk| disk.total > 0)
-    }
-}
-
-/// The index of the mount point holding `home`: the longest one it lies under.
-fn home_volume<'a>(
-    home: &std::path::Path,
-    mounts: impl IntoIterator<Item = &'a std::path::Path>,
-) -> Option<usize> {
-    mounts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, mount)| home.starts_with(mount))
-        .max_by_key(|(_, mount)| mount.as_os_str().len())
-        .map(|(index, _)| index)
-}
-
 /// An Azure machine's `sh`, through the command its connection uses; see
 /// `crate::azure::monitor_command`.
 #[cfg(all(feature = "azure", unix))]
@@ -415,6 +369,15 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
+    /// A reading that took `samples` in order, for drawing without a host.
+    pub fn sampled(samples: impl IntoIterator<Item = Sample>) -> Self {
+        let mut reading = Self::default();
+        for sample in samples {
+            reading.apply(&Ok(sample));
+        }
+        reading
+    }
+
     pub fn latest(&self) -> Option<&Sample> {
         self.latest.as_ref()
     }
@@ -514,7 +477,7 @@ impl SystemLoad {
 
     /// Records `sample` for `host` as if its worker had answered; no worker
     /// is started for it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration-test"))]
     pub fn record(&mut self, host: Host, sample: Sample) {
         self.monitors
             .entry(host)

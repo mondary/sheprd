@@ -20,6 +20,7 @@ fn with(status: Status, entries: Vec<EntryKind>) -> Transcript {
 
 fn ended(end: TurnEnd) -> EntryKind {
     EntryKind::Turn(TurnSummary {
+        patch: None,
         duration_ms: 1000,
         ended_ms: None,
         end,
@@ -106,6 +107,7 @@ fn waiting_outranks_working_but_not_a_dead_agent() {
     let failed = with(
         Status::Failed {
             message: "gone".into(),
+            restarts: false,
         },
         Vec::new(),
     );

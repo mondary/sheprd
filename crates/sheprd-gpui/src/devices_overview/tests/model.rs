@@ -76,9 +76,11 @@ fn only_a_reachable_device_is_counted() {
     let tally = |endpoint: &crate::endpoint::Endpoint, live: &crate::state::LiveState| {
         let sessions = crate::session_model::Sessions {
             births: Default::default(),
+            order: Default::default(),
             core: None,
             core_answers: false,
             herdr_1: live.session(),
+            marks: Default::default(),
         };
         online_tally(endpoint, live, &sessions)
     };
@@ -162,9 +164,11 @@ fn herdr_2_agents_count_on_a_computer_without_herdr_1() {
     );
     let sessions = crate::session_model::Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(std::sync::Arc::new(core)),
         core_answers: true,
         herdr_1: None,
+        marks: Default::default(),
     };
     assert_eq!(
         online_tally(&endpoint, &live, &sessions).unwrap().blocked,

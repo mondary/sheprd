@@ -110,7 +110,10 @@ impl SheprdWindow {
         };
         match notice.mismatch {
             VersionMismatch::DaemonOutdated { .. } => {
-                cx.write_to_clipboard(ClipboardItem::new_string(UPDATE_COMMAND.into()));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(UPDATE_COMMAND.into()),
+                    cx,
+                );
                 self.show_flash(
                     Flash::success(fl!("version-mismatch-copied", command = UPDATE_COMMAND)),
                     cx,
@@ -118,11 +121,7 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             VersionMismatch::ClientOutdated { .. } => {
-                let unsolicited = self.menu.opened_without_user_gesture;
                 self.open_app_update(false, window, cx);
-                if unsolicited && self.menu.page == Some(Page::AppUpdate) {
-                    self.menu.opened_without_user_gesture = true;
-                }
             }
         }
     }

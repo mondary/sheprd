@@ -85,8 +85,7 @@ pub(crate) struct Sealed {
     /// in place of the first, silently. Older daemons leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) event: Option<String>,
-    /// Where the chat is, `workspace · title`, which the phone shows
-    /// under the title. Older daemons put it in `body` instead.
+    /// Optional context below the headline, such as the repository and PR number.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) subtitle: String,
     /// The GitHub pull request a finished turn created or pushed to,
@@ -99,6 +98,11 @@ pub(crate) struct Sealed {
     /// dropped before `pr` when the payload does not fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) next: Option<String>,
+    /// The agent's other suggestions after `next`, best first, at most two.
+    /// Left out when there are none, as older phones expect, and dropped
+    /// before `next` when the payload does not fit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) more: Vec<String>,
     /// Whether a terminal agent's conversation opens as a read-only chat on
     /// its pane, beside the terminal. Left out otherwise, as older phones
     /// expect.
@@ -174,7 +178,8 @@ impl Sealed {
             event: Some(notification.event.as_str().to_owned()),
             subtitle: notification.subtitle.clone(),
             pr: notification.pr.clone().filter(|url| pull_request_url(url)),
-            next: notification.next.clone(),
+            next: notification.next.first().cloned(),
+            more: notification.next.iter().skip(1).cloned().collect(),
             transcript: notification.transcript,
         }
     }
@@ -199,6 +204,7 @@ impl Sealed {
             subtitle: String::new(),
             pr: None,
             next: None,
+            more: Vec::new(),
             transcript: false,
         }
     }
@@ -305,7 +311,9 @@ fn drop_extras(sealed: &mut Sealed) -> bool {
     {
         return true;
     }
-    sealed.next.take().is_some() || sealed.pr.take().is_some()
+    !std::mem::take(&mut sealed.more).is_empty()
+        || sealed.next.take().is_some()
+        || sealed.pr.take().is_some()
 }
 
 /// The outer JSON for `sealed`.

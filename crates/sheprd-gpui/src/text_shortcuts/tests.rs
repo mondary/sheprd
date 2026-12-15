@@ -76,6 +76,16 @@ fn a_shortcut_joins_the_draft_a_space_apart() {
 }
 
 #[test]
+fn staging_a_shortcut_appends_a_trailing_newline() {
+    assert_eq!(drafted_line("", "carry on"), "carry on\n");
+    assert_eq!(drafted_line("  ", "carry on"), "carry on\n");
+    assert_eq!(drafted_line("carry on\n", "explain"), "carry on\nexplain\n");
+    assert_eq!(drafted_line("look at", "carry on"), "look at carry on\n");
+    assert_eq!(drafted_line("look at ", "carry on"), "look at carry on\n");
+    assert_eq!(drafted_line("", "already\n"), "already\n");
+}
+
+#[test]
 fn new_ids_are_ones_every_daemon_keeps() {
     let id = new_id();
     let kept = TextShortcuts::new([shortcut(&id, "", "text")], 1);
@@ -376,4 +386,123 @@ fn the_read_script_offers_nothing() {
     assert!(sync::READ_SCRIPT.contains("shortcuts 2>"));
     assert!(!sync::READ_SCRIPT.contains("--offer"));
     assert!(!sync::READ_SCRIPT.contains("install"));
+}
+
+fn issue_prompt() -> TextShortcut {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    shortcut(
+        ISSUE_PROMPT_ID,
+        "Issue worktree prompt",
+        "Work on {repository}#{number}: {url}",
+    )
+}
+
+/// The phones' issue prompt is hidden here, yet every edit made here keeps
+/// it: adding, editing, and deleting others, and taking a phone's edit.
+#[test]
+fn edits_here_keep_the_hidden_issue_prompt() {
+    let list = vec![used("a", "", "one", 2), issue_prompt()];
+    let kept = |list: &[TextShortcut]| list.contains(&issue_prompt());
+    assert!(kept(&with_saved(&list, shortcut("a", "One", "one!"))));
+    assert!(kept(&with_saved(&list, shortcut("b", "", "two"))));
+    assert!(kept(&without(&list, "a")));
+    let current = TextShortcuts::new(list.clone(), 10);
+    let sorted = edited_with_sort(
+        &current,
+        current.shortcuts.clone(),
+        ShortcutSort::Manual,
+        NOW,
+    );
+    assert!(kept(&sorted.shortcuts));
+    // A phone edits the prompt: the copy here takes it whole.
+    let mut edited_prompt = issue_prompt();
+    edited_prompt.text = "Fix {url}".into();
+    let phone = TextShortcuts::new([used("a", "", "one", 2), edited_prompt.clone()], 20);
+    let Settled::Take(taken) = settle(&current, 10, phone, None, false, NOW) else {
+        panic!("a newer copy is taken");
+    };
+    assert!(taken.shortcuts.contains(&edited_prompt));
+}
+
+#[gpui::test]
+fn the_store_keeps_the_issue_prompt_through_every_edit(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::new(
+                [
+                    shortcut("a", "", "one"),
+                    issue_prompt(),
+                    shortcut("b", "", "two"),
+                ],
+                1,
+            ),
+        );
+        let kept = |cx: &App| {
+            Store::current(cx)
+                .shortcuts
+                .iter()
+                .any(|own| *own == issue_prompt())
+        };
+        Store::record_use(
+            cx,
+            sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID,
+        );
+        assert_eq!(Store::current(cx).updated_ms, 1, "no use is recorded");
+        Store::record_use(cx, "b");
+        assert!(kept(cx));
+        Store::set_sort(cx, ShortcutSort::Manual);
+        Store::move_shortcut(cx, "a", true);
+        assert!(kept(cx));
+        Store::toggle_pin(cx, "a");
+        assert!(kept(cx));
+        let list = Store::current(cx);
+        let shown: Vec<_> = list.visible().map(|own| own.id.as_str()).collect();
+        assert_eq!(shown, ["a", "b"]);
+        Store::set(cx, without(&list.shortcuts, "a"));
+        assert!(kept(cx));
+    });
+}
+
+#[gpui::test]
+fn a_secondary_takes_the_newest_copy_until_it_edits_its_own(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Store {
+            sharing: true,
+            read_only: true,
+            ..Store::default()
+        });
+        Store::read(cx, "studio", Some(list(&["new"], 20)));
+        Store::read(cx, "laptop", Some(list(&["old"], 10)));
+        assert_eq!(
+            Store::current(cx).shortcuts[0].text,
+            "new",
+            "the newest stands"
+        );
+
+        Store::set(cx, vec![shortcut("a", "", "mine")]);
+        assert!(cx.global::<Store>().kept);
+        assert!(
+            cx.global::<Store>().links.values().all(|link| !link.due),
+            "nothing is offered to a computer"
+        );
+        Store::read(cx, "studio", Some(list(&["newer"], u64::MAX)));
+        assert_eq!(Store::current(cx).shortcuts[0].text, "mine");
+    });
+}
+
+#[gpui::test]
+fn a_secondary_keeps_the_newest_time_of_the_same_shortcuts(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Store {
+            sharing: true,
+            read_only: true,
+            ..Store::default()
+        });
+        Store::read(cx, "studio", Some(list(&["a"], 100)));
+        Store::read(cx, "laptop", Some(list(&["a"], 300)));
+        Store::read(cx, "phone", Some(list(&["b"], 200)));
+        assert_eq!(Store::current(cx).shortcuts[0].text, "a");
+        assert_eq!(Store::current(cx).updated_ms, 300);
+    });
 }

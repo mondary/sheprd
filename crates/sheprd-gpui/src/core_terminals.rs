@@ -39,6 +39,8 @@ pub(crate) mod moves;
 pub(crate) mod mutes;
 mod names;
 mod phone;
+mod presence;
+pub(crate) mod previews;
 mod processes;
 mod programs;
 mod provider;
@@ -55,6 +57,7 @@ mod spaces;
 mod split;
 mod start;
 mod starting;
+mod t3;
 mod tabs;
 #[cfg(test)]
 mod testing;
@@ -65,7 +68,7 @@ mod workspaces;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use attention::forget_pending_posts;
 pub(crate) use checkouts::CachedCheckouts;
@@ -80,7 +83,7 @@ pub(crate) use sheprd_session::panes;
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
 pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
-pub(crate) use workspaces::kept_label;
+pub(crate) use workspaces::{kept_label, refused_workspace, too_many_workspaces};
 
 use crate::config::TerminalBackend;
 use crate::{
@@ -163,6 +166,10 @@ struct TabPanes {
     /// A mirror tab only watches: it neither types nor splits.
     observe: bool,
     panes: Panes,
+    /// Panes whose output stays shown once their program ends, as an
+    /// archive script's: herdr-core stops listing a finished terminal, and
+    /// the labels that marked it with it.
+    keeps_output: std::collections::BTreeSet<TerminalId>,
     /// The name the user gave the tab, which its program's title does not
     /// replace.
     name: Option<String>,
@@ -197,6 +204,7 @@ impl TabPanes {
     fn new(host: Host, panes: Panes, observe: bool) -> Self {
         Self {
             active: panes.first().clone(),
+            keeps_output: Default::default(),
             name: None,
             names: Default::default(),
             host,
@@ -269,6 +277,8 @@ impl TabPanes {
         let Some(mut fresh) = Self::restore(self.host.clone(), location) else {
             return Refreshed::default();
         };
+        // Not saved: what this window learned of its panes stays.
+        fresh.keeps_output = std::mem::take(&mut self.keeps_output);
         let Some(Location::CoreTerminal {
             panes: base,
             name: base_name,
@@ -415,6 +425,9 @@ pub(crate) struct CoreTerminals {
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
+    /// The order the user mixed each host's Herdr 1 and Herdr 2 rows in,
+    /// read from the store with the sessions (`session_model::Order`).
+    orders: Vec<(Scope, crate::session_model::Order)>,
     /// The views the window drew in its last frame: a cached view of a tab
     /// no group shows is not among them.
     drawn: Vec<EntityId>,
@@ -426,12 +439,17 @@ pub(crate) struct CoreTerminals {
     pub(crate) hub: Hub,
     /// A tab or split for one of the Herdr desktop app's spaces was
     /// refused since the last tick, to say once (`herdr_app.rs`).
-    herdr_app_refused: bool,
+    herdr_app_refused: Option<herdr_app::Owner>,
     infos: infos::Infos,
+    /// Whether the notice offering to sign in to a T3 Code server shows
+    /// (`t3.rs`).
+    pub(crate) t3_notice: bool,
     /// How the views draw now, to tell when the window's look changed.
     look: Option<Look>,
     /// The kept workspace the user brought to the front, by its host.
     in_front: Option<(Scope, String)>,
+    /// Cached text previews for listed terminal agents, refreshed off the UI thread.
+    pub(crate) previews: previews::TerminalPreviews,
     /// When each agent of `sessions` last changed state, to order it among
     /// Herdr 1's agents, per core: terminal IDs are unique only within one.
     pub(crate) recency: HashMap<Scope, crate::state::StatusRecency>,
@@ -467,6 +485,9 @@ pub(crate) struct CoreTerminals {
     #[cfg(feature = "tmux")]
     tmux_kill_retry:
         std::sync::Arc<std::sync::Mutex<HashMap<crate::browser::Ending, std::time::Instant>>>,
+    /// When windows elsewhere were seen in use on this computer's core's
+    /// terminals (`remote_browser::presence`).
+    viewers: crate::remote_browser::presence::Seen,
     views: HashMap<(TabId, TerminalId), Entity<CoreTerminalView>>,
     /// Terminals to start, one after another, once the hub of each one's
     /// host connects: a shell, or the program its spawn names. Several
@@ -583,13 +604,13 @@ impl CoreTerminals {
         let Some(infos) = self.infos_of(host) else {
             return AgentStatus::Unknown;
         };
-        panes
-            .terminals()
-            .into_iter()
-            .filter_map(|terminal| infos.get(terminal))
-            .map(|info| info.agent)
-            .max_by_key(|status| crate::sidebar::status_priority(*status))
-            .unwrap_or(AgentStatus::Unknown)
+        sheprd_session::session::most_pressing(
+            panes
+                .terminals()
+                .into_iter()
+                .filter_map(|terminal| infos.get(terminal))
+                .map(|info| info.agent),
+        )
     }
 
     /// Whether the user named `tab`.
@@ -821,17 +842,7 @@ impl SheprdWindow {
         // The next terminal waiting starts once the last one answered.
         self.start_core_shell();
         self.sync_core_tabs(window, cx);
-        if let Some(tab) = self.core_terminals.focus_wanted
-            && self.core_pane_view(tab).is_some()
-        {
-            // Focus the user gave something else while the pane waited, such
-            // as a picker's search field, is newer than the wish: keep it.
-            if keyboard_free(window.focused(cx).as_ref(), &self.focus) {
-                self.focus_core_terminal(tab, window, cx);
-            } else {
-                self.core_terminals.focus_wanted = None;
-            }
-        }
+        self.flush_core_focus(window, cx);
         self.poll_core_fallback(cx);
         self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
@@ -848,6 +859,7 @@ impl SheprdWindow {
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
         self.sync_herdr_app(cx);
+        self.sync_t3(window, cx);
         #[cfg(feature = "rex")]
         self.sync_rex(cx);
         self.flash_herdr_app_refused(cx);
@@ -879,6 +891,9 @@ impl SheprdWindow {
             self.hear_core_agents(cx);
             cx.notify();
         }
+        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
+            cx.notify();
+        }
         if let Some(view) = fallback {
             let cwd = self
                 .core_terminals
@@ -905,6 +920,23 @@ impl SheprdWindow {
             .any(|tab| tab.zoom.moving(now))
         {
             cx.notify();
+        }
+    }
+
+    /// Applies a deferred core-terminal focus request once its view exists and
+    /// no menu or unrelated field holds the keyboard.
+    pub(crate) fn flush_core_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(tab) = self.core_terminals.focus_wanted
+            && self.core_pane_view(tab).is_some()
+        {
+            // Focus the user gave something else while the pane waited, such
+            // as a picker's search field, is newer than the wish: keep it.
+            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
+            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
+                self.focus_core_terminal(tab, window, cx);
+            } else {
+                self.core_terminals.focus_wanted = None;
+            }
         }
     }
 

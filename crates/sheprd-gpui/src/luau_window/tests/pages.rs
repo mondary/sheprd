@@ -1,7 +1,7 @@
 //! Load the real shell and check the ancestors of its native page region.
 use moonframe::{
     Data,
-    moonframe_core::{Node, Pane, Roots, Workspace},
+    moonframe_core::{Node, Pane, Roots, Split, Workspace},
 };
 use std::path::PathBuf;
 
@@ -70,14 +70,35 @@ fn holds_details(node: &Node) -> bool {
     }
 }
 
+/// The innermost split holding Details, as a layout may wrap the body in
+/// splits of its own.
+fn body_split(node: &Node) -> Option<&Split> {
+    match node {
+        Node::Split(split) => split
+            .panes
+            .iter()
+            .find_map(|pane| pane.children.iter().find_map(body_split))
+            .or_else(|| {
+                split
+                    .panes
+                    .iter()
+                    .any(|pane| pane.children.iter().any(holds_details))
+                    .then_some(split)
+            }),
+        Node::Stack(stack) => stack.children.iter().find_map(body_split),
+        Node::Panel(panel) => panel.children.iter().find_map(body_split),
+        Node::List(list) => list.rows.iter().find_map(body_split),
+        _ => None,
+    }
+}
+
 fn details_pane(node: &Node) -> Option<&Pane> {
     match node {
         Node::Split(split) => split.panes.iter().find_map(|pane| {
-            if pane.children.iter().any(holds_details) {
-                Some(pane)
-            } else {
-                pane.children.iter().find_map(details_pane)
-            }
+            pane.children
+                .iter()
+                .find_map(details_pane)
+                .or_else(|| pane.children.iter().any(holds_details).then_some(pane))
         }),
         Node::Stack(stack) => stack.children.iter().find_map(details_pane),
         Node::Panel(panel) => panel.children.iter().find_map(details_pane),
@@ -86,12 +107,13 @@ fn details_pane(node: &Node) -> Option<&Pane> {
     }
 }
 
-/// The Details column resizes from its inner edge like the sidebar: it keeps
-/// its width when the window resizes, and its bounds leave room to drag.
+/// The body split used one id, so moving Details to the other side reused
+/// the terminals' remembered width for the pane. Each side now has its own
+/// split state, and the Details pane keeps its fixed width and lower bound.
 #[test]
-fn details_pane_is_resizable_on_either_side() {
+fn each_details_side_keeps_its_own_split_state() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    for left in [false, true] {
+    for (left, split) in [(false, "body-right"), (true, "body-left")] {
         let mut workspace = Workspace::open(Roots::new([root.clone()]), true);
         workspace.set_host(
             "sheprd",
@@ -110,7 +132,16 @@ fn details_pane_is_resizable_on_either_side() {
         workspace.flush();
         let slot = workspace.shell();
         assert!(slot.error().is_none(), "{:?}", slot.error());
-        let pane = details_pane(slot.view().expect("shell view")).expect("details pane");
+        let Some(view) = slot.view() else {
+            panic!("missing the shell view");
+        };
+        assert_eq!(
+            body_split(view).and_then(|split| split.id.as_deref()),
+            Some(split)
+        );
+        let Some(pane) = details_pane(view) else {
+            panic!("missing the details pane");
+        };
         assert_eq!(pane.size, Some(300.));
         assert_eq!(pane.min, Some(240.));
         assert_eq!(pane.max, Some(640.));

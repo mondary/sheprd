@@ -40,8 +40,6 @@ menus-toggle-zen-mode = 切换专注模式
 menus-terminal = 终端
 menus-split-vertically-right = 垂直拆分（向右）
 menus-split-horizontally-down = 水平拆分（向下）
-menus-next-tab = 下一个标签页
-menus-previous-tab = 上一个标签页
 menus-back = 后退
 menus-forward = 前进
 menus-toggle-pane-zoom = 切换窗格最大化
@@ -86,4 +84,14 @@ menus-qa-notification = 3 秒后发送通知
 
 menus-menu = 菜单
 menus-menu-bar = 菜单栏
-menus-back-to = 返回{ $menu }
+
+menus-workspace = 工作区
+menus-tab = 标签页
+menus-pane = 窗格
+menus-agent = 智能体
+menus-tools = 工具
+menus-focus-workspace = 聚焦工作区
+menus-focus-tab = 聚焦标签页
+menus-focus-agent = 聚焦智能体
+menus-resize-pane = 调整窗格大小
+menus-swap-pane = 交换窗格

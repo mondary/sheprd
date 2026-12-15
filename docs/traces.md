@@ -84,8 +84,10 @@ from zero; rebuilding a source index preserves its current native files over
 older replicated contents. Schema-1 indexes are migrated and their existing
 history is made available for replication.
 
-The new schema is version 3 (replication protocol 2); older builds refuse it rather than guessing its
-contents. The UI reports waiting, synchronizing, caught-up, and failed states
+The new schema is version 4 (replication protocol 3); older builds refuse it rather than guessing its
+contents. Version 4 adds each model reply's token usage (see [Usage](usage.md));
+files indexed by an older build are read once more for their usage, and records
+carry it to peers, so replicated history gains it as each source upgrades. The UI reports waiting, synchronizing, caught-up, and failed states
 for connected routes; `sheprd ui traces --json` reads the same prepared status.
 An incoming exchange from another process becomes visible
 on the receiving app's next local watcher refresh (at most 30 seconds while idle).
@@ -107,10 +109,15 @@ in the selected date range and agent, independently of the text search.
 The companion can maintain and query the same index without the GUI:
 
 ```sh
+sheprd traces [files] [PATH...] [--cwd DIR] [--hours 6] [--json]
+sheprd traces list [--cwd DIR | --all] [--agent claude] [--limit 20] [--json]
+sheprd traces overlap [--days 30] [--json]
 sheprd-acp traces index --json
 sheprd-acp traces watch --json
 sheprd-acp traces list --agent claude --limit 50 --json
+sheprd-acp traces files [PATH...] [--cwd DIR] [--hours 6] --json
 sheprd-acp traces activity --days 30 --json
+sheprd-acp traces usage --range 30d --json
 sheprd-acp traces overlap --days 30 --json
 sheprd-acp traces overlap --at UNIX_MILLISECONDS --agent codex --host HOST_ID --json
 sheprd-acp traces peers --json
@@ -120,7 +127,7 @@ sheprd ui traces --host HOST_ID
 sheprd ui traces --all
 ```
 
-`index` reads one bounded batch per file; repeat it or use `watch` to catch up
+`sheprd traces files` (and `sheprd-acp traces files`) inspects recent sessions in the current worktree/checkout and extracts edited files from their indexed tool calls, so sibling agents sharing a worktree can see who changed uncommitted files alongside `sheprd lock list --recent`. `index` reads one bounded batch per file; repeat it or use `watch` to catch up
 with very large files. `list`, `activity`, and `overlap` read the existing index.
 `overlap` covers 1–365 UTC days. Its JSON contains `recent` and `daily` points
 with Unix millisecond `at` and session `count`, plus `recent_by_agent`. Pass a point’s `at` to list its sessions.

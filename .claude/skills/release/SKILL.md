@@ -1,13 +1,13 @@
 ---
 name: release
-description: Publish a Sheprd release. Use when the user asks to cut, push, ship, or publish a release, or to approve or verify one that is already running. Covers `just release`, the protected environments the run stops at, and the local verification step that is not part of CI.
+description: Publish a Sheprd release. Use when the user asks to cut, push, ship, or publish a release, or to verify one that is already running. Covers `just release`, the protected environments it deploys through, and the local verification step that is not part of CI.
 ---
 
 # Releasing Sheprd
 
-The owner has given standing authorization to approve the release run's protected
-environments when they ask for a release. Do not wait to be asked again per run.
-Everything else on this page still applies: the preconditions are hard gates.
+No environment needs an approval: a dispatched run publishes on its own. If a run
+still pauses at a gate, someone re-added a reviewer; the owner has standing
+authorization to approve it. The preconditions on this page are hard gates.
 Rerun a job that fails on a transient outside error, such as Apple's stapler
 reporting "The network connection was lost"; stop for anything that needs a fix.
 
@@ -17,8 +17,8 @@ dispatch one that was not asked for.
 ## Choose the version? No.
 
 You do not pick a version and you cannot. The workflow derives
-`vYYYYMMDD.COUNTER` from today's UTC date and the tags already published. A
-second release on the same day becomes `.2`, then `.3`. Do not invent a tag, do
+`vYYYYMMDD.COUNTER` from the commit's UTC date and the tags already published. A
+counter is the workflow's run number, so it grows but skips. Do not invent a tag, do
 not pass one, and do not create a tag locally.
 
 ## Dispatch
@@ -88,6 +88,12 @@ not hit a foreground timeout.
 
 ## Beta, then promote
 
+Betas publish themselves: every merge to main that changes the desktop app runs
+`release.yml` as a beta. A running beta always finishes; merges meanwhile queue,
+and only the newest of them runs next. Nothing to dispatch or approve. A red beta run usually means CI failed on main (`ci-gate`); the next
+merge that passes publishes everything since. `just release-beta` is for a beta
+of a commit later merges would skip.
+
 A beta is a full release published as a GitHub prerelease. Only installs with
 `[updates] channel = "beta"` (Settings > General > Install beta releases) are
 offered it; the stable channel, `/releases/latest` and Homebrew never see it.
@@ -103,15 +109,16 @@ unless the owner asked for it. "Ship a beta" means `release-beta`; "promote" mea
 `gh release list --repo sheprd-labs/sheprd --limit 10`). Promotion rebuilds nothing:
 it refuses anything that is not a published prerelease newer than the latest
 stable, then its `promote` job (environment **`release`**) clears the prerelease
-flag and its `homebrew` job (environment **`homebrew`**) updates the tap. Approve
-both gates as below. A failed beta is not deleted or edited; it is simply never
+flag and its `homebrew` job (environment **`homebrew`**) updates the tap, with no
+approval. A failed beta is not deleted or edited; it is simply never
 promoted, and the next release supersedes it.
 
 Unpromoted betas fold into the next release's notes, so a stable release lists
 everything since the previous stable one. `release.yml` and `promote.yml` share the
-`manual-release` concurrency group: one waits for the other.
+`manual-release` concurrency group: one waits for the other. A merge's beta has
+its own group and never waits for or cancels either.
 
-## The run stops for approvals
+## Jobs and environments
 
 Jobs run roughly: `audit` (shown as "Release Workflow Security") and `validate`,
 then `macos-build` (arm64 + x86_64, both on Apple Silicon), `linux` (aarch64 + x86_64),
@@ -121,19 +128,20 @@ the signed installers), `attest`, `publish`, and finally `homebrew` and `winget`
 Until the `WINDOWS_SIGNING_SUBJECT` repository variable is set, `windows-sign`,
 `windows-smoke` and `winget` are skipped and Windows ships unsigned.
 
-Each environment allows deployments from `main` (for `promote.yml`) and
-`release/*` (for `release.yml`); a release branch outside that rule fails at its
+Each environment allows deployments from `main` (for `promote.yml` and a merge's
+beta) and `release/*` (for a dispatched `release.yml`); a release branch outside that rule fails at its
 first gated job.
 
 `sign`, `windows-sign`, `attest` and `publish` use the **`release`** environment;
 `homebrew` uses the **`homebrew`** environment and `winget` the **`winget`**
-environment. All have required reviewers, so the run pauses at each and waits.
+environment. None has a required reviewer: betas publish on their own, and a
+stable release or promotion runs straight through once the owner dispatches it.
 `sign` is additionally gated on the actor being `penso`. Betas skip `homebrew`
 and `winget`; `just release-promote` runs both. `winget` only warns until
 `WINGET_TOKEN` is set and the first winget-pkgs version is submitted by hand
 (`scripts/release/README.md`).
 
-Approve a pending gate:
+If a run pauses at a gate anyway (a reviewer was re-added), approve it:
 
 ```sh
 run=<run-id>

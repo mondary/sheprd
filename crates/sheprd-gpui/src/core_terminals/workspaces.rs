@@ -8,7 +8,7 @@
 use super::{Host, Purpose, WORKSPACE};
 use crate::{
     SheprdWindow,
-    browser::{Location, Scope, Store, scope},
+    browser::{Location, MAX_HOST_WORKSPACES, MAX_WORKSPACES, Refused, Scope, Store, scope},
     i18n::fl,
     window::Flash,
 };
@@ -55,8 +55,10 @@ impl SheprdWindow {
         if !self.is_kept_workspace(id) {
             return false;
         }
+        self.observe_nav_history(None, cx);
         self.core_terminals.in_front = Some((scope_of(self), id.to_owned()));
         self.core_terminals.reveal = true;
+        self.observe_nav_history(None, cx);
         cx.notify();
         true
     }
@@ -191,6 +193,61 @@ impl SheprdWindow {
         Ok(Some((id, chat_endpoint)))
     }
 
+    /// Starts an ACP chat tab carrying `carry` inside an already-open workspace
+    /// (`workspace_id`) on `host_id` (verifying its target still matches
+    /// `expected_target`), returning the workspace label and the chat's
+    /// [`sheprd_chat_protocol::EndpointId`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_chat_in_existing_workspace_with_settings(
+        &mut self,
+        host_id: &str,
+        expected_target: &sheprd_client::ConnectTarget,
+        workspace_id: &str,
+        agent: sheprd_chat_protocol::Agent,
+        carry: Option<&sheprd_chat_protocol::Settings>,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, sheprd_chat_protocol::EndpointId)>, crate::chat::StartError> {
+        let Some(endpoint_index) = self.endpoints.iter().position(|endpoint| {
+            endpoint.id == host_id && endpoint.connection.target == *expected_target
+        }) else {
+            return Err(crate::chat::StartError::NotConnected);
+        };
+        let Some((workspace_label, cwd)) = self
+            .sessions(endpoint_index)
+            .workspaces()
+            .find(|ws| ws.id == workspace_id)
+            .map(|ws| (ws.label.clone(), ws.cwd.clone()))
+        else {
+            return Ok(None);
+        };
+        let target_scope = scope(&self.endpoints[endpoint_index]);
+        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+            self.show_flash(
+                Flash::warning(fl!("core-terminals-workspaces-need-core")),
+                cx,
+            );
+            return Err(crate::chat::StartError::NotConnected);
+        }
+        if focus {
+            self.go_to_workspace(endpoint_index, workspace_id, cx);
+        }
+        let cwd_path = (!cwd.trim().is_empty()).then(|| PathBuf::from(&cwd));
+        let chat_endpoint = self.start_core_chat_tab_tracked(
+            agent,
+            Purpose::Tab {
+                focus,
+                scope: target_scope,
+                workspace: workspace_id.to_owned(),
+                group: None,
+            },
+            cwd_path,
+            carry,
+            cx,
+        )?;
+        Ok(Some((workspace_label, chat_endpoint)))
+    }
+
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows
     /// `location`, such as a herdr-core terminal a worker already started,
     /// and brings it to the front. Answers its ID, or `None` when it could
@@ -293,10 +350,10 @@ impl SheprdWindow {
         true
     }
 
-    /// Queues the first shell of a kept space on `backend` and returns a
+    /// Queues the first program of a kept space on `backend` and returns a
     /// one-shot channel that resolves once its terminal actually starts and
     /// its tab opens (with its `core:` pane key) or fails.
-    pub(crate) fn start_space_shell(
+    pub(crate) fn start_space_program(
         &mut self,
         purpose: Purpose,
         spawn: Spawn,
@@ -330,9 +387,9 @@ impl SheprdWindow {
             outcome.map_err(Into::into),
         ));
         self.core_terminals.starting = Some(super::start::Starting {
+            fallback_shell: wanted.fallback_shell(),
             purpose: wanted.purpose,
             host: wanted.host,
-            fallback_shell: None,
             outcome: receive,
             notify: wanted.notify,
         });
@@ -501,9 +558,12 @@ impl SheprdWindow {
         let kept = Store::update(cx, |store| {
             store.keep_workspace(scope, &label, folder.as_deref().unwrap_or(""), custom)
         });
-        let Some(id) = kept else {
-            self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
-            return None;
+        let id = match kept {
+            Ok(id) => id,
+            Err(refused) => {
+                self.show_flash(refused_workspace(refused), cx);
+                return None;
+            }
         };
         self.refresh_core_session(cx);
         Some(id)
@@ -569,6 +629,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forget_kept_removal(scope, id);
         let host = Host::of(scope);
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();
@@ -662,7 +723,7 @@ impl SheprdWindow {
 
     /// Shows a tab of the kept workspace just brought to the front, so its
     /// groups do not keep drawing Herdr 1's terminal, and gives a terminal
-    /// shown there the keyboard.
+    /// shown there the keyboard unless a menu or dialog currently owns it.
     pub(super) fn reveal_kept_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.core_terminals.reveal) {
             return;
@@ -673,6 +734,7 @@ impl SheprdWindow {
         if !self.is_kept_workspace(&workspace) {
             return;
         }
+        let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
         let shown = self
             .active_group()
             .and_then(|group| self.group_pick(group))
@@ -681,6 +743,9 @@ impl SheprdWindow {
                 _ => None,
             });
         if let Some(tab) = shown {
+            if menu_open {
+                return;
+            }
             let terminal = cx
                 .try_global::<Store>()
                 .and_then(|store| store.get(tab))
@@ -734,6 +799,28 @@ impl SheprdWindow {
         let label = fl!("core-workspaces-default");
         Store::update(cx, |store| store.keep_default(scope, WORKSPACE, &label))
     }
+}
+
+/// The warning that the app keeps the most workspaces it can, and what
+/// bounds them. It stays up: making room takes the user a moment.
+pub(crate) fn too_many_workspaces() -> Flash {
+    Flash::warning(fl!(
+        "core-workspaces-too-many",
+        host = MAX_HOST_WORKSPACES,
+        total = MAX_WORKSPACES
+    ))
+    .sticky()
+}
+
+/// The warning for a workspace the app did not keep, saying why.
+pub(crate) fn refused_workspace(refused: Refused) -> Flash {
+    let text = match refused {
+        Refused::HostFull => fl!("core-workspaces-host-full", most = MAX_HOST_WORKSPACES),
+        Refused::AllFull => fl!("core-workspaces-all-full", most = MAX_WORKSPACES),
+        Refused::FolderTooLong => fl!("core-workspaces-folder-too-long"),
+        Refused::Invalid => fl!("core-workspaces-invalid"),
+    };
+    Flash::warning(text).sticky()
 }
 
 /// The name a new kept workspace in `cwd` gets: `label`, else its folder's,

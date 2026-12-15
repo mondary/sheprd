@@ -119,6 +119,18 @@ pub(super) fn serve(
 pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request) -> Response {
     let now = now_ms();
     let result = match request {
+        Request::VerifyAutomationSpace { space } => {
+            return if !state.demo
+                && crate::native::automations::still_current(&state.hub.layout(), &space)
+            {
+                Response::Done
+            } else {
+                Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The confirmed workspace is no longer available.".into(),
+                }
+            };
+        }
         Request::Status => {
             // Sheprd asks this while it is open, whether or not it is
             // waiting for phones' questions yet.
@@ -136,6 +148,9 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::ShownPullRequests => {
+            return Response::ShownPullRequests(state.pull_requests.borrow().as_ref().clone());
+        }
         Request::RelayInfo => {
             let Some(info) = state
                 .relay
@@ -160,7 +175,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         Request::InstallLink { file } => {
             use crate::relay::install::{Refusal, open};
             return match open(state, &file) {
-                Ok(link) => Response::InstallLink(link),
+                Ok(opened) => Response::InstallLink(opened.link),
                 Err(refusal) => Response::Error {
                     code: match refusal {
                         Refusal::Gone => ErrorCode::Other,
@@ -176,6 +191,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         | Request::ShareList
         | Request::SharePreview { .. }
         | Request::ShareCreate { .. }
+        | Request::ShareRelayInfo { .. }
         | Request::ShareRevoke { .. }
         | Request::ShareStopAll => {
             return Response::Error {
@@ -184,6 +200,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             };
         }
         Request::Phone(ask) => return Response::Phone(crate::native::drive::answer(state, ask)),
+        Request::Signing(ask) => return Response::Signing(crate::signing::answer(state, ask)),
         Request::VoiceAsks => {
             return Response::VoiceAsks {
                 asks: state.changes.take_voice(),
@@ -528,6 +545,73 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::SecretRequests(offer) => {
+            if !offer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid secret requests".into(),
+                };
+            }
+            return Response::SecretRequests {
+                answered: state.vault.offered(offer),
+            };
+        }
+        Request::Displays { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.display_frames.seen();
+            if state.displays.borrow().as_ref() != &snapshot {
+                state.displays.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::BrowserLiveAsk => {
+            return Response::BrowserLiveAsk {
+                ask: state.changes.take_browser(control::ASK_WAIT),
+            };
+        }
+        Request::BrowserLiveAnswer { boot, id, answer } => {
+            if boot == state.hub.layout().boot {
+                state.changes.answer_browser(id, answer);
+            }
+            return Response::Done;
+        }
+        Request::DeviceLiveAsk => {
+            return Response::DeviceLiveAsk {
+                ask: state.changes.take_simulator(control::ASK_WAIT),
+            };
+        }
+        Request::DeviceLiveAnswer { boot, id, answer } => {
+            if boot == state.hub.layout().boot {
+                state.changes.answer_simulator(id, answer);
+            }
+            return Response::Done;
+        }
+        Request::DisplayFrameAsks => {
+            return Response::DisplayFrameAsks {
+                asks: state.display_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::DisplayFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display frame answer".into(),
+                };
+            }
+            state.display_frames.answer(id, answer);
+            return Response::Done;
+        }
         Request::Usage { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {
@@ -588,12 +672,16 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             if state.github.enabled() {
                 state.pull_requests.send_if_modified(|current| {
+                    // The daemon's own lookups decide which workspaces have
+                    // a pull request, and which have none.
                     let mut merged = snapshot.clone();
-                    merged.entries = if current.boot_id == snapshot.boot_id {
-                        current.entries.clone()
+                    if current.boot_id == snapshot.boot_id {
+                        merged.entries.clone_from(&current.entries);
+                        merged.absent.clone_from(&current.absent);
                     } else {
-                        Vec::new()
-                    };
+                        merged.entries = Vec::new();
+                        merged.absent = Vec::new();
+                    }
                     if current.as_ref() == &merged {
                         return false;
                     }
@@ -863,6 +951,11 @@ fn status(state: &State) -> Status {
         connected: state.connected().len(),
         github_asks: state.lending.asks.queued(),
         voice_asks: state.changes.voice_count(),
+        web: state
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.web_share())
+            .map(|web| Box::new(web.status())),
         relays: state
             .relay
             .as_ref()

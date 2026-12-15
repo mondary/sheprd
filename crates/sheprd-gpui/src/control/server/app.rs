@@ -286,20 +286,34 @@ pub(super) fn window(call: Call<WindowOp>, cx: &mut App) -> Response {
     }
 }
 
-pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
-    if matches!(call.op, UiOp::Settings { .. } | UiOp::Guide { .. }) {
-        let handle = match window_for(&call.caller, cx) {
-            Ok(handle) => handle,
-            Err(response) => return response,
-        };
-        let source = match handle.update(cx, |_, _, cx| cx.entity().downgrade()) {
-            Ok(source) => source,
-            Err(_) => return Response::error(ErrorCode::NoWindow, "The window closed"),
-        };
-        return crate::settings_window::guidance::apply(source, call.op, cx);
+/// Answers `incoming`, for Settings once its window is open.
+pub(super) fn serve_ui(call: Call<UiOp>, incoming: super::socket::Incoming, cx: &mut App) {
+    if !matches!(
+        call.op,
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. }
+    ) {
+        return incoming.respond(ui(call, cx));
     }
+    let source = window_for(&call.caller, cx).and_then(|handle| {
+        handle
+            .update(cx, |_, _, cx| cx.entity().downgrade())
+            .map_err(|_| Response::error(ErrorCode::NoWindow, "The window closed"))
+    });
+    match source {
+        Ok(source) => crate::settings_window::guidance::apply(
+            source,
+            call.op,
+            |response| incoming.respond(response),
+            cx,
+        ),
+        Err(response) => incoming.respond(response),
+    }
+}
+
+/// Answers what needs no other window opened first.
+fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
     in_window(&call.caller, cx, |view, window, cx| match call.op {
-        UiOp::Settings { .. } | UiOp::Guide { .. } => {
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. } => {
             Response::error(ErrorCode::InvalidRequest, "Invalid UI operation")
         }
         UiOp::Traces {} => traces_reply(view),
@@ -361,6 +375,28 @@ pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
             }
             view.show_activity_panel(panel, window, cx);
             Response::done(format!("Showing {}", panel.name()))
+        }
+        UiOp::Tour { chapter } => {
+            let chapter = chapter.unwrap_or_default();
+            if !view.config.features.onboarding_tour {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "The welcome tour is turned off: [features] onboarding_tour = false",
+                );
+            }
+            if view.hosted {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "The tour shows in the classic window, not in Moonframe",
+                );
+            }
+            if !view.open_tour(chapter, window, cx) {
+                return Response::error(
+                    ErrorCode::WindowBusy,
+                    "A dialog or an agent's card is open in the window",
+                );
+            }
+            Response::done(format!("Showing the tour at {}", chapter.name()))
         }
         UiOp::AgentGroups => agent_groups(view),
         UiOp::AgentGroup { name } => pick_agent_group(view, name, cx),

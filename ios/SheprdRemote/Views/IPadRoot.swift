@@ -14,6 +14,8 @@ struct IPadRoot: View {
     @Binding var pairing: Bool
     @Binding var selection: Route?
     @State private var query = ""
+    /// The chats' search field is in use, with or without words in it.
+    @State private var searching = false
     @State private var tab = SidebarTab.chats
     @State private var workspacesPath: [WorkspaceKey] = []
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
@@ -49,7 +51,7 @@ struct IPadRoot: View {
     /// inside it, hiding their search and buttons.
     var body: some View {
         Group {
-            if model.hasComputers {
+            if model.hasComputers || model.serverDeploy.hasWorkspaceEntry {
                 columns
             } else {
                 // Nothing to list yet: the offer to install, pair, or
@@ -62,6 +64,11 @@ struct IPadRoot: View {
         .sheet(isPresented: $pairing) { PairView().environment(model) }
         .onChange(of: model.pendingTab) { _, wanted in
             guard let wanted else { return }
+            if wanted == .home, model.agentScopeStore.label != nil {
+                query = ""
+                searching = false
+                sidebarShown = true
+            }
             // An agent's open shows the tab itself, not a page beside it.
             // A computer's page opens in the tab, under any workspace sheet.
             if model.pendingComputer != nil {
@@ -74,7 +81,8 @@ struct IPadRoot: View {
                 model.pendingTabRoot = false
             }
             tab = switch wanted {
-            case .home: .chats
+            // The sidebar's Chats tab holds the iPad's search.
+            case .home, .search: .chats
             case .workspaces: .workspaces
             case .pullRequests: .pullRequests
             case .settings: .settings
@@ -112,6 +120,7 @@ struct IPadRoot: View {
             // Forms it opens, such as a new tab with a first prompt, and the
             // nearby card, go over it rather than behind it.
             .sheet(item: Bindable(model).creating) { CreatingSheet(creating: $0).environment(model) }
+            .signingSheet(model, when: true)
             .environment(model)
             .nearbyCard(window)
             .onAppear { window?.panelOpen = true }
@@ -171,6 +180,8 @@ struct IPadRoot: View {
             NavigationStack { ChangesScreen(key: key).withRoutes() }.id(key)
         case let .browser(key, title)?:
             NavigationStack { ServedBrowserScreen(key: key, title: title) }.id(key)
+        case let .library(query)?:
+            NavigationStack { LibraryScreen(query: query).withRoutes() }.id(query)
         case nil:
             ContentUnavailableView("Pick a chat", systemImage: "bubble.left.and.text.bubble.right",
                                    description: Text("What needs you is at the top of the list."))
@@ -234,6 +245,8 @@ struct IPadRoot: View {
                             .transition(.opacity)
                     }
                 }
+                // The usual notice host is clipped with the sidebar.
+                .creationNoticesAbove(when: !sidebarShown)
         }
     }
 
@@ -247,11 +260,21 @@ struct IPadRoot: View {
     private var chats: some View {
         Group {
             // The offer to pair shows whatever search was left behind.
-            if query.isEmpty || !model.hasComputers { AttentionList(selection: $selection) } else { SearchResults(query: query) }
+            if query.isEmpty, searching, model.hasComputers {
+                LibraryFind()
+            } else if query.isEmpty || !model.hasComputers {
+                AttentionList(selection: $selection)
+                    .safeAreaInset(edge: .top, spacing: 0) { ActiveAgentLabel() }
+            } else {
+                SearchResults(query: query)
+            }
         }
-        .searchable($query, when: model.hasComputers)
+        .searchable($query, presented: $searching, when: model.hasComputers)
         .onChange(of: model.hasComputers) { _, has in
-            if !has { query = "" }
+            if !has {
+                query = ""
+                searching = false
+            }
         }
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .nearbyBanner()
@@ -352,7 +375,7 @@ private struct ChatKeys: View {
         // Only the chats the sidebar lists, so a filter hides them from
         // the shortcuts too.
         let listed = model.agentListFilter()
-        let items = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
+        let items = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }
         let ordered = items.filter(\.needsYou) + items.filter(\.working) + items.filter { !$0.needsYou && !$0.working }
         let routes = ordered.map { Route.chat($0.key, title: $0.chat.title) }
         guard !routes.isEmpty else { return }

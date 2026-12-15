@@ -13,6 +13,7 @@ mod activity;
 pub(crate) mod chat_rail;
 mod config;
 mod error;
+pub(crate) mod kit;
 mod panel;
 mod render;
 mod scan;
@@ -60,6 +61,8 @@ pub(crate) struct Mods {
     pub(crate) changes: crate::changes_panel::ChangesPanel,
     /// The Luau chat rail worker and per-pane trees.
     pub(crate) chat_rail: chat_rail::ChatRailHost,
+    /// Fields being typed in and diagrams that trees drew.
+    pub(crate) kit: kit::Kit,
 }
 
 impl Default for Mods {
@@ -77,6 +80,7 @@ impl Default for Mods {
             panel: panel::PanelState::default(),
             changes: crate::changes_panel::ChangesPanel::default(),
             chat_rail: chat_rail::ChatRailHost::default(),
+            kit: kit::Kit::default(),
         }
     }
 }
@@ -91,6 +95,8 @@ pub(crate) struct Entry {
     icon_image: std::cell::RefCell<Option<(u32, Arc<gpui::Image>)>>,
     /// What it last drew; `None` while loading or when it draws nothing.
     pub(crate) tree: Option<Node>,
+    /// Messages it had heard when it drew that.
+    heard: u64,
     /// It drew at least once, possibly nothing.
     pub(crate) drawn: bool,
     /// Why the last `update` or `view` failed.
@@ -139,6 +145,7 @@ impl Mods {
                 icon: None,
                 icon_image: Default::default(),
                 tree,
+                heard: 0,
                 drawn: true,
                 call_error: None,
                 load_error: None,
@@ -175,6 +182,7 @@ impl Mods {
                             icon: None,
                             icon_image: Default::default(),
                             tree: None,
+                            heard: 0,
                             drawn: false,
                             call_error: None,
                             load_error: None,
@@ -197,6 +205,7 @@ impl Mods {
             }
             if let Some(tree) = report.tree {
                 entry.tree = tree;
+                entry.heard = report.heard;
                 entry.drawn = true;
             }
             if let Some(error) = report.load_error {
@@ -242,6 +251,13 @@ impl Mods {
             .get(name)
             .ok_or_else(|| Error::NotRunning(name.to_owned()))?;
         entry.worker.send(msg)
+    }
+
+    /// Whether the mod's tree was drawn after its latest message.
+    pub(crate) fn answered(&self, name: &str) -> bool {
+        self.entries
+            .get(name)
+            .is_some_and(|entry| entry.heard >= entry.worker.sent())
     }
 
     /// Reads a mod's files again now rather than at its next check.
@@ -357,6 +373,28 @@ impl SheprdWindow {
             }
         };
         let mut changed = self.mods.chat_rail.sync(source);
+        if !self.chat_rail_uses_luau() {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_rail_pulls(&pane_id, cx);
+                self.poll_chat_ci_steps(&pane_id, cx);
+            }
+        }
+        {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_main_ci(&pane_id, cx);
+                self.poll_chat_home(&pane_id, cx);
+            }
+            self.poll_wanted_main_ci(cx);
+        }
+        #[cfg(feature = "reviews")]
+        if !self.chat_rail_uses_luau() {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_reviews(&pane_id, cx);
+            }
+        }
         if self.chat_rail_uses_luau() {
             let now_ms = crate::chat::now_ms();
             let on_screen = self.on_screen_chat_panes(cx);
@@ -378,18 +416,36 @@ impl SheprdWindow {
                 .map(|chat| chat.target.pane_id.clone())
                 .collect();
             let locale = crate::i18n::shown_locale();
+            #[cfg(feature = "reviews")]
+            for pane_id in &visible {
+                self.poll_chat_reviews(pane_id, cx);
+            }
+            let reviews_rev = {
+                #[cfg(feature = "reviews")]
+                {
+                    self.review_services.revision()
+                }
+                #[cfg(not(feature = "reviews"))]
+                {
+                    0
+                }
+            };
             let visible_stamps = visible
                 .into_iter()
                 .filter_map(|pane_id| {
                     let chat = self.chats.pane(&pane_id).filter(|chat| chat.available())?;
                     let transcript = chat.session.transcript();
-                    let needs_second_tick =
-                        transcript.running().total() > 0 || !transcript.pull_requests.is_empty();
+                    let own_pull = self.chat_own_pull_request(chat).map(|pull| pull.url);
+                    let needs_second_tick = transcript.running().total() > 0
+                        || !transcript.pull_requests.is_empty()
+                        || own_pull.is_some();
                     let stamp = chat_rail::PaneStamp {
                         changes: chat.session.changes(),
                         changed_len: chat.prepared.changed().len(),
                         tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
                         locale: locale.clone(),
+                        reviews_rev,
+                        own_pull,
                     };
                     Some((pane_id, stamp))
                 })
@@ -481,6 +537,42 @@ impl SheprdWindow {
                 }
             }
             chat_rail::RailEffect::OpenUrl(url) => self.open_mod_external_url(&url, cx),
+            chat_rail::RailEffect::ChatDraftReview(finding_id) => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.draft_review_fix_by_id(&pane, &finding_id, cx);
+                        cx.notify();
+                    }
+                }
+                #[cfg(not(feature = "reviews"))]
+                let _ = finding_id;
+            }
+            chat_rail::RailEffect::ChatRefreshReviews => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.refresh_chat_reviews(&pane, cx);
+                    }
+                }
+            }
+            chat_rail::RailEffect::ChatTriggerReview => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.trigger_chat_review(&pane, cx);
+                    }
+                }
+            }
         }
     }
 

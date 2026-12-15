@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
 
 /**
@@ -35,12 +37,99 @@ import org.sheprd.model.PaneKey
  * app runs, so the pill stays away when they leave the chat and come back.
  */
 internal object NextStepDismissals {
-    private val dismissed = mutableStateMapOf<PaneKey, Long>()
+    data class Dismissal(val entry: Long, val hints: Set<String>)
 
-    fun of(key: PaneKey): Long? = dismissed[key]
+    private val dismissed = mutableStateMapOf<PaneKey, Dismissal>()
 
-    fun dismiss(key: PaneKey, entry: Long) {
-        dismissed[key] = entry
+    fun of(key: PaneKey): Dismissal? = dismissed[key]
+
+    fun dismiss(key: PaneKey, entry: Long, hints: Set<String>) {
+        dismissed[key] = Dismissal(entry, hints)
+    }
+}
+
+/**
+ * The agent's suggested next messages above the composer row. One shows as [NextStepPill];
+ * several show under a "Suggested next" header with one ✕ dismissing them all, the main
+ * one filled and the others outlined, each sending its own text on tap and editing it in
+ * the composer on long-press. A suggested text shortcut shows its label and sends its text.
+ */
+@Composable
+internal fun NextStepSuggestions(
+    suggestions: List<NextSuggestion>,
+    onSend: (NextSuggestion) -> Unit,
+    onEdit: (NextSuggestion) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (suggestions.isEmpty()) return
+    if (suggestions.size == 1) {
+        val step = suggestions.first()
+        NextStepPill(step.label, onSend = { onSend(step) }, onEdit = { onEdit(step) }, onDismiss = onDismiss, modifier = modifier)
+        return
+    }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Suggested next",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(start = 18.dp),
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, contentDescription = "Dismiss suggestions", modifier = Modifier.size(18.dp))
+            }
+        }
+        suggestions.forEachIndexed { index, step ->
+            NextStepRow(step.label, main = index == 0, onSend = { onSend(step) }, onEdit = { onEdit(step) })
+        }
+    }
+}
+
+/** One of several suggestions: the main one filled with a filled ↑, another outlined with a plain ↑. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NextStepRow(text: String, main: Boolean, onSend: () -> Unit, onEdit: () -> Unit) {
+    val label = "Send suggested next message: $text"
+    val shape = RoundedCornerShape(24.dp)
+    Surface(
+        shape = shape,
+        color = if (main) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        contentColor = if (main) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        border = if (main) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .combinedClickable(
+                onClickLabel = "Send",
+                onLongClickLabel = "Edit",
+                onLongClick = onEdit,
+                onClick = onSend,
+            )
+            .semantics { contentDescription = label },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // Whole, never ellipsized: a tap sends every word, so every word shows.
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).clearAndSetSemantics {},
+            )
+            if (main) {
+                FilledIconButton(onClick = onSend) {
+                    Icon(Icons.Default.ArrowUpward, contentDescription = label)
+                }
+            } else {
+                IconButton(onClick = onSend) {
+                    Icon(Icons.Default.ArrowUpward, contentDescription = label)
+                }
+            }
+        }
     }
 }
 

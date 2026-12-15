@@ -19,11 +19,12 @@ struct EntryView: View {
         case let .image(author, image, caption):
             if let data = Data(base64Encoded: image.data), let picture = UIImage(data: data) {
                 ChatPicture(picture: GalleryPicture(TranscriptPicture(id: entry.id, author: author, image: image, caption: caption)), image: picture)
+                    .frame(maxWidth: .infinity)
             }
         case let .tool(tool):
             ToolRow(tool: tool)
         case let .turn(summary):
-            Text(ChatTurns.footerLine(summary)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            TurnCompletion(summary: summary, tools: [])
         case let .notice(notice):
             if let details = notice.details {
                 // Such as a compaction summary or a command's output: folded,

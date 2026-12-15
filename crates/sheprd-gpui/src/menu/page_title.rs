@@ -17,6 +17,7 @@ impl Page {
             | Self::Group
             | Self::Host
             | Self::Menu
+            | Self::NavigationHistory
             | Self::Pane
             | Self::SpaceAutomations
             | Self::Tab
@@ -39,7 +40,7 @@ impl Page {
             Self::AgentSkill => fl!("menu-page-install-the-agent-skill"),
             Self::Application => fl!("menu-page-menu"),
             Self::AppRename => fl!("menu-page-rename-the-app"),
-            Self::AppUpdate | Self::Update => fl!("menu-page-update"),
+            Self::Update => fl!("menu-page-update"),
             Self::BorrowMachine => fl!("menu-page-borrow-machine"),
             Self::Automation => fl!("menu-page-automations"),
             Self::AzureDevOps => fl!("menu-page-azure-devops-tokens"),
@@ -84,6 +85,7 @@ impl Page {
             Self::Menu => fl!("menu-page-menu"),
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),
+            Self::NavigationHistory => fl!("menu-page-navigation-history"),
             Self::OpenCheckout => fl!("menu-page-open-checkout"),
             Self::OpenLink => fl!("menu-page-open-link"),
             Self::OverviewReply => fl!("overview-reply"),
@@ -97,6 +99,7 @@ impl Page {
             Self::PrReview => fl!("menu-page-pull-request"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
+            Self::PurgeLibrary => fl!("menu-page-purge-library"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),
             Self::RemoveDevice => fl!("menu-page-remove-device"),
             Self::RemoveMerged => fl!("menu-page-remove-merged"),
@@ -107,6 +110,7 @@ impl Page {
             Self::RenameTab => fl!("menu-page-rename-tab"),
             Self::RevokeDevice => fl!("menu-page-revoke-device"),
             Self::ShareSession => fl!("menu-page-share-session"),
+            Self::ContinueShare => fl!("menu-page-continue-share"),
             Self::SpaceAutomations => fl!("menu-page-space-automations"),
             Self::Tab => fl!("menu-page-tab"),
             Self::Teleport => fl!("menu-page-teleport"),

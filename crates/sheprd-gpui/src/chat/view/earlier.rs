@@ -59,6 +59,23 @@ impl SheprdWindow {
                 .child(row)
                 .into_any_element();
         }
+        // A device or virtual machine the chat used shows under the call that
+        // used it.
+        for viewer in [
+            self.render_chat_machine_inline(pane_id, index, cx),
+            self.render_chat_display_inline(pane_id, index, cx),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(row)
+                .child(viewer)
+                .into_any_element();
+        }
         if index == 0
             && let Some(header) = self.render_chat_history_header(pane_id, cx)
         {
@@ -117,6 +134,7 @@ impl SheprdWindow {
         let rule = Entry {
             id,
             kind: EntryKind::Turn(TurnSummary {
+                patch: None,
                 duration_ms: 0,
                 ended_ms: None,
                 end: TurnEnd::Done,

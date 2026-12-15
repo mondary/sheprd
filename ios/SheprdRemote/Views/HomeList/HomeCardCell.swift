@@ -5,7 +5,7 @@ import UIKit
 /// Lightweight capsule button backed by a pre-rendered stretchable bitmap:
 /// zero `UIVisualEffectView` / `CABackdropLayer` subviews so cell reuse
 /// (`prepareForReuse`) never walks deep glass hierarchies.
-private final class CardPillButton: UIButton {
+final class CardPillButton: UIButton {
     private var lastTitle: String?
     private var lastProminent: Bool?
     private var lastCompact: Bool?
@@ -17,6 +17,12 @@ private final class CardPillButton: UIButton {
 
     override var isEnabled: Bool {
         didSet { alpha = isEnabled ? (isHighlighted ? 0.65 : 1) : 0.45 }
+    }
+
+    /// At least `Tokens.Size.tapTargetIOS` to tap, around a shorter capsule.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let target = Tokens.Size.tapTargetIOS
+        return bounds.insetBy(dx: min((bounds.width - target) / 2, 0), dy: min((bounds.height - target) / 2, 0)).contains(point)
     }
 
     func configure(title: String, prominent: Bool, compact: Bool, style: HomeRowStyle) {
@@ -52,7 +58,7 @@ final class HomeCardCell: UITableViewCell {
     private let question = UILabel()
     private let opener = UIControl()
     private let problem = UILabel()
-    private var tags: [CALayer] = []
+    let labels = HomeLabelButtons()
     private var buttons: [CardPillButton] = []
     private var options: [PermissionOption] = []
     private var layout: HomeCardLayout?
@@ -102,7 +108,7 @@ final class HomeCardCell: UITableViewCell {
         title.font = style.cardTitle
         title.text = item.chat.title
         status.font = style.captionSemibold
-        status.textColor = UIColor(Home.AgentStatus.blocked.color)
+        status.textColor = UIColor(Home.AgentStatus.blocked.ink)
         subtitle.attributedText = HomeCardLayout.subtitleText(item, style: style)
         question.font = style.title
         question.text = asked.title
@@ -111,18 +117,7 @@ final class HomeCardCell: UITableViewCell {
         problem.isHidden = state.problem == nil
         opener.accessibilityLabel = [item.chat.title, HomeCardLayout.subtitle(item), asked.title].joined(separator: ", ")
 
-        let labels = HomeCardLayout.tags(item)
-        while tags.count < labels.count {
-            let layer = makeStaticLayer()
-            layer.contentsScale = scale
-            contentView.layer.addSublayer(layer)
-            tags.append(layer)
-        }
-        for (index, layer) in tags.enumerated() {
-            layer.contentsScale = scale
-            layer.isHidden = index >= labels.count
-            if index < labels.count { layer.contents = HomeRowLayout.tag(labels[index], style).cgImage }
-        }
+        labels.show(HomeCardLayout.tags(item), in: contentView, style: style)
 
         options = asked.options
         let compact = HomeCardLayout.compact(asked)
@@ -158,7 +153,7 @@ final class HomeCardCell: UITableViewCell {
         question.frame = layout.question
         opener.frame = layout.opener
         problem.frame = layout.problem
-        for (layer, frame) in zip(tags, layout.tags) { layer.frame = frame }
+        labels.place(layout.tags)
         for (button, frame) in zip(buttons, layout.buttons) { button.frame = frame }
         CATransaction.commit()
     }
@@ -291,7 +286,7 @@ struct HomeCardLayout {
         let base: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let out = NSMutableAttributedString()
         var wsAttrs = base
-        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.color) }
+        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.ink) }
         out.append(NSAttributedString(string: item.workspace.label, attributes: wsAttrs))
         out.append(NSAttributedString(string: " · \(item.computer.name)", attributes: base))
         return out

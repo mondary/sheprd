@@ -17,9 +17,11 @@ use std::time::Instant;
 fn waiting_requests(live: &crate::state::LiveState) -> impl Iterator<Item = &str> {
     [
         &live.dialog_response,
+        &live.worktree_response,
         &live.script_response,
         &live.editor_response,
         &live.cleanup_response,
+        &live.removal_response,
         &live.creation_response,
     ]
     .into_iter()
@@ -91,7 +93,7 @@ impl SheprdWindow {
             return false;
         }
         for text in writes {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
         if self.config.clipboard_toast.enabled {
             self.show_flash(crate::window::Flash::success(fl!("endpoint-copied")), cx);
@@ -341,9 +343,22 @@ impl SheprdWindow {
         // queued behind `worktree.create` or `worktree.remove` cannot be
         // answered until Git finishes. Its clock starts once nothing correlated
         // is ahead, or once the client would have ended a request ahead of it.
+        // A remote's own activation is held the same way until its surface is
+        // ready: over a slow link the resize ahead of it, its answer, and the
+        // first full frame after it can take longer than the activation's
+        // time, and giving it up then dropped a healthy host for Local
+        // (#1037). It still ends: a dead link is reported as an outage by its
+        // health pings, an answer that refuses it fails it at once, and its
+        // clock runs out with the client's own request time. Local keeps its
+        // quick reconnect.
+        let activating = (self.selected_endpoint != 0)
+            .then_some(self.live.activation.as_ref())
+            .flatten()
+            .filter(|activation| !activation.failed && !activation.request.is_empty())
+            .map(|activation| activation.request.as_str());
         let held = holds_activation(
             &mut endpoint.answer_clocks,
-            waiting_requests(&self.live),
+            waiting_requests(&self.live).chain(activating),
             Instant::now(),
         );
         if (self.live.snapshot.is_none() || endpoint.outage().is_some() || held)
@@ -380,6 +395,7 @@ impl SheprdWindow {
                     // take_update already moved this response out of the inbox.
                     // Installing an activation fence must not discard that delivery.
                     self.live.dialog_response = endpoint.live.dialog_response.clone();
+                    self.live.worktree_response = endpoint.live.worktree_response.clone();
                     self.activation_deadline = Some(Instant::now() + ACTIVATION_TIMEOUT);
                     self.last_queued_options = Some(self.options);
                     self.sent_focus = None;
@@ -437,6 +453,7 @@ impl SheprdWindow {
         // so the order only needs a look then, not every frame.
         if changed == Redraw::Window {
             self.observe_recent_panes(cx);
+            self.observe_nav_history(None, cx);
         }
         self.sync_server_keymap(cx);
         match changed {

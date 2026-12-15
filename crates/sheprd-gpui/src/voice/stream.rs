@@ -1,7 +1,7 @@
 //! Decode incoming MP3 bytes, or a WAV file, on the network worker. The
 //! audio device only consumes decoded samples, so a stalled socket cannot
 //! block its callback.
-use super::{Error, http_agent, wav};
+use super::{Error, http_agent_lenient, wav};
 use rodio::{Player, Source, buffer::SamplesBuffer};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -45,7 +45,7 @@ impl Session {
         }
         let next = Arc::new(Playback {
             kind,
-            agent: http_agent(300),
+            agent: http_agent_lenient(300),
             cancelled: AtomicBool::new(false),
         });
         *active = Some(next.clone());
@@ -117,8 +117,29 @@ impl<R> Seek for Forward<R> {
     }
 }
 
-pub(super) fn decode<R: Read + Send + Sync + 'static>(
-    mut reader: R,
+#[derive(Clone, Copy)]
+enum Input {
+    File,
+    Stream,
+}
+
+pub(crate) fn decode_file(
+    reader: impl Read + Send + Sync + 'static,
+    enqueue: impl FnMut(SamplesBuffer) -> bool,
+) -> Result<(), Error> {
+    decode_from(reader, Input::File, enqueue)
+}
+
+pub(super) fn decode(
+    reader: impl Read + Send + Sync + 'static,
+    enqueue: impl FnMut(SamplesBuffer) -> bool,
+) -> Result<(), Error> {
+    decode_from(reader, Input::Stream, enqueue)
+}
+
+fn decode_from(
+    mut reader: impl Read + Send + Sync + 'static,
+    input: Input,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {
     let mut head = Vec::with_capacity(12);
@@ -130,7 +151,7 @@ pub(super) fn decode<R: Read + Send + Sync + 'static>(
         return Err(Error::NoAudio);
     }
     if wav::is_wav(&head) {
-        return decode_wav(reader, enqueue);
+        return decode_wav(reader, input, enqueue);
     }
     let reader = io::Cursor::new(head).chain(reader);
     let failed = Arc::new(Mutex::new(None));
@@ -159,9 +180,14 @@ pub(super) fn decode<R: Read + Send + Sync + 'static>(
 /// Queues WAV samples a block at a time as they arrive, as MP3 is.
 fn decode_wav(
     mut reader: impl Read,
+    input: Input,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {
-    let format = wav::read_header(&mut reader)?;
+    let (format, bytes) = wav::read_header(&mut reader)?;
+    let mut reader = reader.take(match input {
+        Input::File => bytes,
+        Input::Stream => u64::MAX,
+    });
     let (Some(channels), Some(rate)) = (
         std::num::NonZero::new(format.channels),
         std::num::NonZero::new(format.rate),
@@ -206,7 +232,7 @@ pub(super) fn play(
 }
 
 /// The default output and a player on it; the output plays only while kept.
-pub(super) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
+pub(crate) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
     let player = Player::connect_new(output.mixer());
     Ok((output, player))
@@ -217,6 +243,9 @@ pub(super) const LIMIT: u64 = 8 * 1024 * 1024;
 /// The same for bare samples: 24 kHz needs four times MP3's room for the
 /// longest message read, about 11 minutes.
 pub(super) const PCM_LIMIT: u64 = 32 * 1024 * 1024;
+/// The same for the WAV a service of the user's own answers with: at 48 kHz,
+/// the longest message read needs twice the room bare 24 kHz samples do.
+pub(super) const WAV_LIMIT: u64 = 64 * 1024 * 1024;
 
 fn play_to(
     audio: impl Read + Send + Sync + 'static,
@@ -259,6 +288,31 @@ mod tests {
         net::{TcpListener, TcpStream},
         time::Instant,
     };
+
+    #[test]
+    fn local_wav_stops_before_tags_but_speech_accepts_unknown_lengths() {
+        let mut file = wav::header(24_000, 1);
+        file[40..44].copy_from_slice(&4u32.to_le_bytes());
+        file.extend([1, 0, 2, 0]);
+        file.extend(b"LIST\x04\0\0\0INFO");
+        let mut samples = Vec::new();
+        decode_file(io::Cursor::new(file.clone()), |block| {
+            samples.extend(block);
+            true
+        })
+        .unwrap();
+        assert_eq!(samples, wav::floats(&[1, 0, 2, 0]));
+
+        file.truncate(48);
+        file[40..44].fill(0);
+        let mut streamed = Vec::new();
+        decode(io::Cursor::new(file), |block| {
+            streamed.extend(block);
+            true
+        })
+        .unwrap();
+        assert_eq!(streamed, samples);
+    }
 
     #[test]
     fn decodes_before_eof_and_closes_a_stalled_download() {

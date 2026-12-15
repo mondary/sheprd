@@ -21,6 +21,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
     };
     let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
     let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
+    let update_window = crate::update_panel::Panel::new(window, cx);
     let focus = cx.focus_handle();
     let terminal_focus = SheprdWindow::leave_region_with_terminal(&focus, window, cx);
     let agent_guidance = cx.new(|_| crate::agent_guidance::State::default());
@@ -30,25 +31,31 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _agent_guidance: agent_guidance_changed,
         _terminal_focus: terminal_focus,
         chrome_region: None,
+        announcement_scroll: Default::default(),
+        ci_steps: Default::default(),
         hosted: false,
+        luau_new_worktree: false,
         hosted_full_header: None,
         hosted_menu_bar: false,
         hosted_menu_bar_seen: Default::default(),
+        hosted_panel: false,
+        hosted_panel_seen: Default::default(),
         hosts_popover: false,
+        suggestions: Default::default(),
+        chat_button_expiry: Default::default(),
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         chat_turns: Default::default(),
         chats: Default::default(),
         sound: Default::default(),
         bell: Default::default(),
+        update_window,
         updater: crate::updater::Updater::default(),
-        update_preview: None,
         daemon_text: Default::default(),
         demo_journal: Default::default(),
-        app_update_notes: Default::default(),
-        app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,
         memory: Default::default(),
         merged_cleanup: Default::default(),
@@ -73,12 +80,16 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         find: None,
         copy_mode: None,
         core_terminals: crate::core_terminals::CoreTerminals::shared(cx),
+        finder_starting: false,
         find_memory: Default::default(),
         flash: None,
         flash_motion: Default::default(),
         configured_terminal_size: crate::config::Config::default().terminal.size,
         front_watch: Default::default(),
+        #[cfg(feature = "reviews")]
+        review_services: Default::default(),
         gui_config_diagnostic: Default::default(),
+        main_ci: Default::default(),
         icon_font_notice: Default::default(),
         // Keep the original geometry fixture explicit; density-switching tests
         // above exercise all three modes independently of the default.
@@ -87,10 +98,11 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
                 mode: crate::config::LayoutMode::from(crate::config::Density::Comfortable),
                 ..Default::default()
             },
-            // The plain sidebar, at the window's edge; the activity bar's
-            // tests turn the bar on.
+            // The plain sidebar, at the window's edge; the activity bar's and
+            // merged-host tests turn those flags on explicitly.
             sidebar_style: crate::config::SidebarStyle {
                 activity_bar: false,
+                merge_hosts: false,
                 ..Default::default()
             },
             // Disable window controls so the menu bar's movable handler doesn't
@@ -105,6 +117,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         config_load_revision: 0,
         git: Default::default(),
         git_anchor: Default::default(),
+        nav_history: Default::default(),
         deliveries: Default::default(),
         details_position: Default::default(),
         terminal_notes: Default::default(),
@@ -119,7 +132,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         next_orchestrator: 0,
         orchestrator_events: Vec::new(),
         orchestrator_sampling: false,
-        overview: Default::default(),
+        overview: crate::overview::Page::new(cx),
         viewport_width: 0.,
         pr_actions: Default::default(),
         usage: Default::default(),
@@ -127,6 +140,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         network_quality_seen: 0,
         devices_overview: Default::default(),
         machines: Default::default(),
+        usage_activity: Default::default(),
+        usage_you: Default::default(),
         checkpoints: Default::default(),
         port_forwards: Default::default(),
         remote_browser: Vec::new(),
@@ -169,6 +184,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         pending_toast: None,
         toast_motion: Default::default(),
         toasts_hidden: false,
+        tour: crate::tour::Tour::new(cx.focus_handle()),
         traces: Default::default(),
         pending_releases: Vec::new(),
         selected_generation: 0,
@@ -187,6 +203,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         active: false,
         activity: Default::default(),
         sent_focus: None,
+        bots: Default::default(),
         bounds: Bounds::default(),
         title: crate::WINDOW_TITLE.to_owned(),
         titlebar_width: 0.,
@@ -224,6 +241,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         backdrop: Default::default(),
         device_themes: Default::default(),
         project_activity: Default::default(),
+        rail_merge: Default::default(),
+        rail_pulls: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
         status_overflow: Default::default(),
@@ -233,15 +252,18 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hover: None,
         hover_menu: None,
         local_error: None,
+        library: Default::default(),
         local_ports: Default::default(),
         local_ports_search: crate::local_ports::LocalPortsSearch::new(cx),
         menu: crate::menu::MenuState::new(cx),
         settings: Default::default(),
         integrations: Default::default(),
+        kept_removals: Vec::new(),
         kept_scripts: Default::default(),
         kept_worktree_done: Vec::new(),
         install_warning_shown: false,
         version_notice_shown: false,
+        viewer: Default::default(),
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
@@ -266,6 +288,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         input_probe: crate::smoke::InputProbe::default(),
         sidebar_scroll: Default::default(),
         sidebar_revealed: Default::default(),
+        sidebar_link: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
         sidebar_nested_tab_reorder: Default::default(),

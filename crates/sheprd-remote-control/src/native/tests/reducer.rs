@@ -96,6 +96,8 @@ fn tool(status: ToolStatus) -> Tool {
                 image: Image {
                     data: "iVBORw0KGgo=".into(),
                     kind: ImageType::Png,
+                    id: None,
+                    byte_len: None,
                 },
             },
             ToolContent::Terminal {
@@ -142,6 +144,8 @@ fn entries() -> Vector {
                     image: Image {
                         data: "R0lGODlhAQABAAAAACw=".into(),
                         kind: ImageType::Gif,
+                        id: None,
+                        byte_len: None,
                     },
                     caption: None,
                 },
@@ -157,6 +161,7 @@ fn entries() -> Vector {
             entry: entry(
                 6,
                 EntryKind::Turn(TurnSummary {
+                    patch: None,
                     ended_ms: None,
                     duration_ms: 6000,
                     end: TurnEnd::Done,
@@ -217,6 +222,7 @@ fn session() -> Vector {
         Change::Status {
             status: Status::Failed {
                 message: "the agent stopped".into(),
+                restarts: false,
             },
         },
         Change::Plan {
@@ -291,6 +297,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                edit_token: None,
                 guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/tmp/shot.png".into(),
@@ -304,6 +311,7 @@ fn session() -> Vector {
         Change::Clients { count: 2 },
         Change::Session {
             session: Some(SessionInfo {
+                restored_entries: Default::default(),
                 can_steer: false,
                 continued: None,
                 cwd: Some("/work".into()),

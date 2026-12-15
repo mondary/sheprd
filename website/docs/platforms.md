@@ -15,7 +15,7 @@ Most of Sheprd works the same on macOS, Linux and Windows. This page lists the r
 | macOS | macOS 14.2 Sonoma or newer, Apple Silicon or Intel. Signed, notarized universal app. |
 | Linux | x86_64 or ARM64 with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40, current Arch, or later), and a Vulkan driver for your GPU. |
 | Windows | Windows 10 or 11, x86_64 or ARM64. |
-| Phones | Any modern browser for the remote control web app. The native iPhone and iPad app needs iOS 26 and is in TestFlight beta. |
+| Phones | Any modern browser for the remote control web app. Native apps require iOS or iPadOS 26 or later, or Android 10 or later. |
 
 ## Feature matrix
 
@@ -50,7 +50,7 @@ Herdr 1 sessions, herdr-core terminals, agent chats, worktrees, review, the orch
 
 - Application shortcuts use **Ctrl+Shift**, such as Ctrl+Shift+T for a new tab and Ctrl+Shift+C/V for copy and paste. Super stays free for the desktop and plain Ctrl keys for terminal programs. Ctrl+Shift+U is left unbound for Unicode entry.
 - Rendering uses Vulkan, so a Vulkan driver for your GPU is required. On a laptop with two GPUs, install the driver for the one your display uses.
-- On X11 and XWayland, browser tabs, page annotations, live HTML in chats, VS Code tabs, and px0 tabs render inside the window using WebKitGTK (without note screenshots). On Wayland, web and local pages open in the system browser (local files, Markdown, the explainer kit, and `herdr.send` are served over a per-page loopback HTTP server with in-window confirmation before anything reaches an agent), chat HTML stays a card with an Open in browser button, and page annotations, VS Code tabs, and px0 tabs are unavailable.
+- On X11 and XWayland, browser tabs, page annotations, live HTML in chats, VS Code tabs, and px0 tabs render inside the window using WebKitGTK (without note screenshots). On Wayland, web and local pages open in the system browser (local files, Markdown, the explainer kit, and `sheprd.send` are served over a per-page loopback HTTP server with in-window confirmation before anything reaches an agent), chat HTML stays a card with an Open in browser button, and page annotations, VS Code tabs, and px0 tabs are unavailable.
 - The dock or taskbar icon shows how many agents are done or blocked on desktops that support the `LauncherEntry` D-Bus API (such as KDE Plasma and GNOME with Dash to Dock / Ubuntu Dock); on desktops without it, nothing appears.
 - System notifications use the freedesktop notification service; without a notification daemon nothing appears. Each event shows separately.
 - Sound needs the system ALSA library and a default audio device. Custom notification sounds are MP3 only.
@@ -79,4 +79,8 @@ See [Windows](windows.md) for WSL distributions, the installers and the rest of 
 
 ## iPhone and iPad
 
-The native app is a [TestFlight beta](https://sheprd.org/testflight/) for iOS 26. It pairs with Sheprd on your computer; nothing runs on the phone itself. Any phone can also use the remote control web app in its browser. See [Remote control](remote-control.md).
+On iOS or iPadOS 26 or later, install [Sheprd Assistant through the TestFlight beta](https://sheprd.org/testflight/). The [App Store](https://sheprd.org/ios/) version gets updates later. Pair the app with Sheprd on your computer using [Remote control](remote-control.md).
+
+## Android
+
+The [Google Play closed beta](https://sheprd.org/android/) supports phones, tablets and foldables running Android 10 or later. You can also use [the web app](remote-control.md#the-web-app) in your mobile browser.

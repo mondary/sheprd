@@ -7,11 +7,13 @@
 //! mode), and caches captured frames briefly so concurrent desktop + mobile
 //! viewers share one guest capture.
 
+mod bindings;
 mod cadence;
+use bindings::{BINDING_TTL, PaneBinding, PaneMachines};
 pub(crate) use cadence::{Cadence, StreamMode};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::machine::remote::frame::Frame;
+use crate::machine::{agent, remote::frame::Frame};
 use crate::{
     browser::{Location, Store},
     control::protocol::{
@@ -22,7 +24,7 @@ use crate::{
     teleport::Host,
 };
 use base64::Engine as _;
-use gpui::{App, AsyncApp, Global, Task};
+use gpui::{App, AsyncApp, Global, RenderImage, Task};
 use sheprd_chat_protocol::{EntryKind, ToolKind, Transcript};
 use sheprd_remote_control::control::machines::{
     FrameAnswer, FrameFailure, MAX_ACTION_CHARS, MAX_FRAME_JPEG_BYTES, MAX_LINKS_PER_MACHINE,
@@ -34,9 +36,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long an unclaimed pane->machine binding stays associated with a chat
-/// while the VM keeps running.
-const BINDING_TTL: Duration = Duration::from_secs(30 * 60);
 /// Short TTL for sharing one captured frame across desktop + mobile viewers.
 const CACHE_TTL: Duration = Duration::from_millis(200);
 /// Maximum cached frames across all VMs and size buckets.
@@ -53,14 +52,6 @@ pub(crate) struct BoundMachine {
     /// `(endpoint_id, label)` when borrowed from another Mac; `None` when local.
     pub(crate) remote: Option<(String, String)>,
     pub(crate) claimed: bool,
-}
-
-#[derive(Clone, Debug)]
-struct PaneBinding {
-    name: String,
-    remote: Option<(String, String)>,
-    claimed: bool,
-    updated_at: Instant,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -90,6 +81,20 @@ pub(crate) struct CapturedFrame {
     pub(crate) jpeg: Option<Arc<[u8]>>,
 }
 
+impl CapturedFrame {
+    /// The frame with its picture decoded, when it has a new one. Slow: run it
+    /// on a worker.
+    pub(crate) fn decode(self) -> Result<(Self, Option<Arc<RenderImage>>), FrameFailure> {
+        let picture = self
+            .jpeg
+            .as_deref()
+            .map(|jpeg| super::picture::decode(jpeg, image::ImageFormat::Jpeg))
+            .transpose()
+            .map_err(|_| FrameFailure::Unavailable)?;
+        Ok((self, picture))
+    }
+}
+
 /// Kind of agent interaction recorded on a VM, used for live Muse-style overlays.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ActionKind {
@@ -112,7 +117,7 @@ pub(crate) struct MachineAction {
 /// App-wide live VM binding registry and short-TTL frame cache.
 #[derive(Default)]
 pub(crate) struct LiveMachines {
-    panes: HashMap<String, PaneBinding>,
+    panes: HashMap<String, PaneMachines>,
     activity: HashMap<(String, Option<String>), u64>,
     actions: HashMap<(String, Option<String>), MachineAction>,
     cache: HashMap<FrameCacheKey, CachedFrame>,
@@ -127,9 +132,7 @@ impl LiveMachines {
     }
 
     fn prune(&mut self, now: Instant) {
-        self.panes.retain(|_, binding| {
-            binding.claimed || now.saturating_duration_since(binding.updated_at) < BINDING_TTL
-        });
+        self.panes.retain(|_, machines| machines.prune(now));
         self.cache
             .retain(|_, cached| now.saturating_duration_since(cached.captured_at) <= CACHE_TTL * 4);
     }
@@ -154,23 +157,19 @@ pub(crate) fn note_pane_use(
             && let Some(oldest) = live
                 .panes
                 .iter()
-                .min_by_key(|(_, b)| b.updated_at)
+                .min_by_key(|(_, machines)| machines.last_used())
                 .map(|(k, _)| k.clone())
         {
             live.panes.remove(&oldest);
         }
-        let was_claimed = live
-            .panes
-            .get(&pane)
-            .is_some_and(|b| b.name == name && b.remote == remote && b.claimed);
-        live.panes.insert(
-            pane,
+        live.panes.entry(pane).or_default().note(
             PaneBinding {
                 name,
                 remote,
-                claimed: claimed || was_claimed,
+                claimed,
                 updated_at: now,
             },
+            in_use,
         );
     }
     live.bump_version();
@@ -305,19 +304,26 @@ fn sanitize_action_label(text: &str) -> String {
     }
 }
 
-/// Records that `pane` released its claim on VM `name`.
-pub(crate) fn note_pane_release(pane: Option<String>, name: &str, cx: &mut App) {
+/// Records that `pane` released its claim on VM `name`, local or on the
+/// computer `host_id`.
+pub(crate) fn note_pane_release(
+    pane: Option<String>,
+    name: &str,
+    host_id: Option<&str>,
+    cx: &mut App,
+) {
     let live = cx.default_global::<LiveMachines>();
-    let mut host_id = None;
     if let Some(pane) = pane
-        && let Some(binding) = live.panes.get_mut(&pane)
-        && binding.name == name
+        && let Some(binding) = live
+            .panes
+            .get_mut(&pane)
+            .and_then(|machines| machines.get_mut(name, host_id))
     {
-        host_id = binding.remote.as_ref().map(|(id, _)| id.clone());
         binding.claimed = false;
         binding.updated_at = Instant::now();
     }
-    *live.activity.entry((name.to_owned(), host_id)).or_default() += 1;
+    let key = (name.to_owned(), host_id.map(str::to_owned));
+    *live.activity.entry(key).or_default() += 1;
     live.bump_version();
 }
 
@@ -348,17 +354,9 @@ pub(crate) fn for_chat(
     if let Some(binding) = cx
         .try_global::<LiveMachines>()
         .and_then(|live| live.panes.get(pane_id))
+        .and_then(|machines| machines.shown(in_use))
     {
-        let (os, state) = machine_os_and_state(&binding.name, binding.remote.is_some());
-        if binding.claimed || matches!(state.as_str(), "running" | "starting") {
-            return Some(BoundMachine {
-                name: binding.name.clone(),
-                os,
-                state,
-                remote: binding.remote.clone(),
-                claimed: binding.claimed,
-            });
-        }
+        return Some(bound(binding));
     }
 
     if let Some(workspace_id) = workspace_id
@@ -409,6 +407,47 @@ pub(crate) fn for_chat(
     None
 }
 
+fn bound(binding: &PaneBinding) -> BoundMachine {
+    let (os, state) = machine_os_and_state(&binding.name, binding.remote.is_some());
+    BoundMachine {
+        name: binding.name.clone(),
+        os,
+        state,
+        remote: binding.remote.clone(),
+        claimed: binding.claimed,
+    }
+}
+
+/// Whether the machine runs or starts, so a viewer has something to show.
+fn in_use(binding: &PaneBinding) -> bool {
+    let state = machine_state(&binding.name, binding.remote.is_some());
+    matches!(state, "running" | "starting")
+}
+
+/// The running machines `pane_id` uses, by name: what its viewer can turn to.
+pub(crate) fn machines_of(pane_id: &str, cx: &App) -> Vec<BoundMachine> {
+    let mut machines: Vec<BoundMachine> = cx
+        .try_global::<LiveMachines>()
+        .and_then(|live| live.panes.get(pane_id))
+        .into_iter()
+        .flat_map(PaneMachines::iter)
+        .filter(|binding| in_use(binding))
+        .map(bound)
+        .collect();
+    // Not by last use, so the choices keep their places.
+    machines.sort_by(|a, b| (&a.name, &a.remote).cmp(&(&b.name, &b.remote)));
+    machines
+}
+
+/// Keeps `pane_id`'s viewer on the machine the person picked until it stops.
+pub(crate) fn pick_machine(pane_id: &str, name: &str, host_id: Option<&str>, cx: &mut App) {
+    let live = cx.default_global::<LiveMachines>();
+    if let Some(machines) = live.panes.get_mut(pane_id) {
+        machines.pick(name, host_id);
+        live.bump_version();
+    }
+}
+
 /// Builds the bounded `MachineSessions` snapshot advertised to paired phones.
 pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
     let mut by_key: BTreeMap<(String, Option<String>), MachineSession> = BTreeMap::new();
@@ -434,7 +473,11 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
 
     if let Some(live) = cx.try_global::<LiveMachines>() {
         let now = Instant::now();
-        for (pane_id, binding) in &live.panes {
+        for (pane_id, machines) in &live.panes {
+            // Only the shown one: phones take the first that lists the pane.
+            let Some(binding) = machines.shown(in_use) else {
+                continue;
+            };
             if !binding.claimed && now.saturating_duration_since(binding.updated_at) >= BINDING_TTL
             {
                 continue;
@@ -687,7 +730,9 @@ pub(crate) fn capture(
                 result
             });
         }
-        let task = crate::machine::agent::frame(&parsed_name, width, quality, since, cx);
+        use sheprd_machine_protocol::Error::Refused;
+
+        let task = agent::frame(&parsed_name, width, quality, since, cx);
         cx.spawn(async move |cx: &mut AsyncApp| {
             let result = match task.await {
                 Ok(Frame {
@@ -704,15 +749,15 @@ pub(crate) fn capture(
                         jpeg,
                     })
                 }
-                Err(crate::machine::agent::Error::NotRunning(_)) => Err(FrameFailure::NotRunning),
-                Err(crate::machine::agent::Error::Refused {
-                    refusal: crate::machine::agent::Refusal::NotReady,
+                Err(agent::Error::NotRunning(_)) => Err(FrameFailure::NotRunning),
+                Err(agent::Error::Protocol(Refused {
+                    refusal: agent::Refusal::NotReady,
                     ..
-                }) => Err(FrameFailure::NotReady),
-                Err(crate::machine::agent::Error::Refused {
-                    refusal: crate::machine::agent::Refusal::Unsupported,
+                })) => Err(FrameFailure::NotReady),
+                Err(agent::Error::Protocol(Refused {
+                    refusal: agent::Refusal::Unsupported,
                     ..
-                }) => Err(FrameFailure::Unsupported),
+                })) => Err(FrameFailure::Unsupported),
                 Err(_) => Err(FrameFailure::Unavailable),
             };
             if let Ok(ref captured) = result {
@@ -775,27 +820,34 @@ fn cache_frame(key: FrameCacheKey, captured: &CapturedFrame, cx: &mut AsyncApp) 
 }
 
 fn machine_os_and_state(name: &str, remote: bool) -> (String, String) {
+    let state = machine_state(name, remote).to_owned();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if !remote
+        && let Some(os) = crate::machine::Name::try_from(name.to_owned())
+            .ok()
+            .and_then(|name| crate::machine::guest_os(&name))
+    {
+        return (os.name().to_owned(), state);
+    }
+    ("macos".into(), state)
+}
+
+fn machine_state(name: &str, remote: bool) -> &'static str {
     if remote {
-        return ("macos".into(), "running".into());
+        return "running";
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        if let Ok(parsed) = crate::machine::Name::try_from(name.to_owned()) {
-            let state = match crate::machine::status(&parsed) {
-                crate::machine::Status::Running => "running",
-                crate::machine::Status::Starting => "starting",
-                crate::machine::Status::Saving => "saving",
-                crate::machine::Status::Stopped => "stopped",
-                crate::machine::Status::Failed(_) => "failed",
-            };
-            let os = crate::machine::guest_os(&parsed)
-                .map(|os| os.name().to_owned())
-                .unwrap_or_else(|| "macos".into());
-            return (os, state.into());
-        }
+    if let Ok(parsed) = crate::machine::Name::try_from(name.to_owned()) {
+        return match crate::machine::status(&parsed) {
+            crate::machine::Status::Running => "running",
+            crate::machine::Status::Starting => "starting",
+            crate::machine::Status::Saving => "saving",
+            crate::machine::Status::Stopped => "stopped",
+            crate::machine::Status::Failed(_) => "failed",
+        };
     }
     let _ = name;
-    ("macos".into(), "stopped".into())
+    "stopped"
 }
 
 /// Scans the most recent tool calls in `transcript` for a `sheprd machine`

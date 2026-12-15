@@ -3,8 +3,9 @@
 Run with Bash; packaging scripts never build or execute the GUI, bundle a daemon,
 or publish artifacts. Output directories must already exist. Existing
 artifacts are refused. Versions are calendar versions `YYYYMMDD.COUNTER`: an
-eight-digit UTC date and a same-day counter starting at 1, without `v`,
-prerelease/build suffixes, or leading zeros.
+eight-digit UTC date (the commit's) and a counter, without `v`,
+prerelease/build suffixes, or leading zeros. The counter is the release
+workflow's run number, which a rerun keeps, so no two runs pick the same version.
 
 ## Build Identity
 
@@ -75,7 +76,8 @@ requires its ref to be exactly `refs/heads/release/<expected_sha>` and the
 commit to be on `main`; every other release job requires a `release/` ref.
 The signatures therefore name `release.yml@refs/heads/release/<sha>`, which
 `verify-release.sh` reads from the first certificate and accepts only for the
-tag's own commit, besides `refs/heads/main` for releases made before.
+tag's own commit, besides `refs/heads/main` for a merge's beta and for releases
+made before.
 
 ```sh
 cargo install cargo-about --version 0.9.2 --locked --features cli
@@ -132,9 +134,10 @@ is run, including for version probing. Signing works on a copy of the input app.
 The bundle holds `Contents/MacOS/sheprd`, the `sheprd-acp` chat runner,
 `sheprd-remote-control`, `sheprd-automate`, `sheprd-notify`, `sheprd-nearby`, and
 the pinned upstream `herdr-core`. Packaging takes the helpers from beside each
-architecture's `sheprd` and includes real legacy `herdr-*` helper copies for saved
-service paths (none for `sheprd-notify`, which is newer than the rename).
-All helpers and their compatibility copies are signed first without the
+architecture's `sheprd`. Saved service paths use relative `herdr-*` symlinks
+to their `sheprd-*` helpers so the DMG and update archive each store the
+universal binaries only once. `sheprd-notify` postdates the rename.
+The signing script checks the links and signs each helper once without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is
 stapled and validated. The DMG contains `Sheprd.app` and an `/Applications` symlink;
@@ -224,7 +227,9 @@ the runner (`smoke`), checking the files, their subsystems, `sheprd.exe`'s
 output, the Start menu shortcut's target (the launcher) and AppUserModelID,
 the user `PATH` entry, and the Settings entry, and that an update and the
 uninstaller stop a running automation daemon under either name (the update starts the
-new copy again) rather than failing to replace it. CI's `windows-package` job runs the same
+new copy again) rather than failing to replace it, and that an update with
+a running `herdr-core.exe` moves it aside (`herdr-core-*.old`, still running)
+and installs the new one rather than aborting. CI's `windows-package` job runs the same
 optimized build, packaging, installer build, and install/uninstall check on
 `windows-2025` for any pull request that changes their inputs
 (`scripts/ci-changes.sh` lists them), and the required gate then requires it. The installer is per-user (no elevation),
@@ -345,8 +350,8 @@ copies and upgrades by them. `winget.py` holds both, and its tests tie them to
 
 The maintainer has to:
 
-1. Create the protected **`winget`** environment, with required reviewers and
-   deployments limited to `main` and `release/*`, like `homebrew`.
+1. Create the protected **`winget`** environment, with deployments limited to
+   `main` and `release/*`, like `homebrew`.
 2. Fork `microsoft/winget-pkgs` to the account that will submit, and store a
    classic personal access token for that account with only the `public_repo`
    scope as the `winget` environment secret `WINGET_TOKEN`. Komac cannot open
@@ -462,7 +467,24 @@ set before making it public; Homebrew still verifies and uses only the final DMG
 
 ## Beta Channel
 
-`just release-beta` publishes a normal release as a GitHub prerelease and skips
+Every merge to `main` that changes the desktop app publishes a beta by itself:
+`release.yml` runs on the push, on `main` rather than a `release/<sha>` branch,
+always as a beta. A newer merge never cancels the one still going: it waits,
+and only the newest waiting merge runs once it finishes. Its `paths` are
+the same list as `ci.yml`'s, so a merge that starts no beta (documentation, the
+phone apps, the websites, release tooling run by hand such as `dispatch.sh`, other
+workflows, and scripts no build reads) runs no CI on `main` either and cannot replace the run
+the beta waits for, which queues behind the one already going. Only merges by the owner publish, as only those run CI.
+
+Nobody approves these runs, so the `release` and `homebrew` environments have no
+required reviewers. This is the owner's decision: the only reviewer was the owner, the same
+account the signing jobs already require, so approval was never a second person's.
+What protects its keys instead: it deploys only from `main` and
+`release/*`, only administrators may create or update `release/**` branches (a
+repository ruleset), and the signing jobs require the owner as the actor.
+`homebrew`, which only stable releases and promotions reach, has no reviewer either: dispatching them is the owner's approval.
+
+`just release-beta` publishes the same thing by hand, as a GitHub prerelease without
 Homebrew; `just release-promote VERSION` runs `.github/workflows/promote.yml` to
 make that published beta the latest stable release and update the tap, without
 rebuilding or re-uploading anything. `generate-changelog.sh VERSION OUTPUT_DIR
@@ -644,9 +666,14 @@ inputs change (the GUI tests always on main; the macOS builds on pull requests
 only), and the workflow audit, and permits skipped platform jobs only for
 confirmed non-code edits. Pull requests run macOS's default-features leg only;
 main runs both. Draft pull requests run nothing until marked ready for review. It also requires the
-Python-only **Website and docs** job whenever the website, a Markdown file, or
-code changed, so a website-only pull request runs that job and no native one
-(`scripts/ci-changes.sh` decides both).
+**Website and docs** job (Python and Chromium) whenever the website, a Markdown file, or
+code changed, so a website-only pull request runs that job and no native one,
+and the **Source and script checks** job whenever code, a script, a workflow or
+a skill helper changed. A script no native job runs or crate test reads, or a
+workflow other than `ci.yml`, starts no native job on a pull request; release
+inputs (`scripts/release`, `release.yml`, `nix.yml`, `.github/actions`) run them
+on main and in the merge queue, since a merge changing them publishes a beta
+(`scripts/ci-changes.sh` decides all of these).
 
 Fork PR execution uses GitHub-hosted runners and read-only permissions. GitHub
 withholds repository secrets from fork `pull_request` runs, including after
@@ -655,7 +682,7 @@ must not persist credentials. Do not switch to `pull_request_target` to run PR
 code or add a privileged `workflow_run` consumer of PR artifacts. CI caches are
 public data: never place credentials in them. Release builds use their own
 workflow and must not consume fork-produced artifacts or caches; signing and
-publication retain their owner and `release/` branch restrictions and
+publication retain their owner and `main` or `release/` branch restrictions and
 protected environments.
 
 After changing this policy, validate with a real external fork: confirm its run

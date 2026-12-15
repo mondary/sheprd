@@ -14,7 +14,7 @@ use crate::{
     report::InputKind,
     schedule::{Schedule, Zone},
     source::Source,
-    step::{Call, Step, Verdict},
+    step::{Call, Kind, Step, Verdict},
 };
 use serde::Serialize;
 use std::{convert::Infallible, fmt};
@@ -66,6 +66,33 @@ pub enum Failure {
     Continues,
     /// The script takes these steps instead, possibly none.
     Branch(Vec<PlannedStep>),
+}
+
+impl TriggerPlan {
+    /// The most steps that start or prompt agents on any path of one pass.
+    pub fn most_agent_steps(&self) -> usize {
+        most_agent_steps(&self.steps)
+    }
+}
+
+fn most_agent_steps(steps: &[PlannedStep]) -> usize {
+    let Some((step, rest)) = steps.split_first() else {
+        return 0;
+    };
+    let own = usize::from(matches!(
+        step.call.step.kind(),
+        Kind::Agent
+            | Kind::ChatTask
+            | Kind::IssueAgents
+            | Kind::PrAgents
+            | Kind::PrLand
+            | Kind::PromptAgent
+    ));
+    let instead = match &step.on_failure {
+        Failure::Branch(instead) => most_agent_steps(instead),
+        Failure::Stops | Failure::Continues => 0,
+    };
+    own + most_agent_steps(rest).max(instead)
 }
 
 impl Plan {
@@ -198,6 +225,11 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// How many steps remain on the current plan branch (including the next one).
+    pub fn remaining(&self) -> usize {
+        self.steps.len().saturating_sub(self.at)
+    }
+
     /// Whether `call` is the step the plan has next.
     pub fn expects(&self, call: &Call) -> bool {
         self.steps
@@ -249,7 +281,7 @@ impl fmt::Display for Plan {
                 writeln!(
                     f,
                     "    {}",
-                    crate::script::input_label(for_each, trigger.batch)
+                    crate::script::trigger_input_label(&trigger.schedule, for_each, trigger.batch)
                 )?;
             }
             if trigger.steps.is_empty() {

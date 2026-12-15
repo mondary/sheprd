@@ -5,10 +5,13 @@
 use sheprd_chat_protocol::{
     ATTACHED, Change, Cursor, Entry, EntryId, EntryKind, MAX_ATTACHMENTS, Status, Tool,
     ToolContent, Transcript,
-    sharing::{MAX_RESPONSE_BYTES, Update},
+    sharing::{
+        MAX_RESPONSE_BYTES, Update,
+        snapshot::{MAX_STATIC_ENTRIES, MAX_STATIC_SNAPSHOT_BYTES},
+    },
 };
 
-use crate::sharing::{Content, Error, Result};
+use crate::sharing::{Content, Error, Result, redact};
 
 const MAX_ENTRIES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024;
@@ -119,6 +122,7 @@ impl Projection {
                 Status::Working => Status::Working,
                 Status::Failed { .. } => Status::Failed {
                     message: String::new(),
+                    restarts: false,
                 },
                 Status::Exited { .. } => Status::Exited {
                     message: String::new(),
@@ -264,6 +268,57 @@ pub(crate) fn shared(
     }
 }
 
+/// Allowlist-filtered, bounded transcript for a frozen static snapshot.
+/// Assigns fresh sequential public IDs (never source IDs) and keeps the
+/// serialized snapshot comfortably below [`MAX_STATIC_SNAPSHOT_BYTES`].
+pub(crate) fn static_snapshot(source: &Transcript, content: Content) -> Result<Transcript> {
+    validate(source)?;
+    // Leave room for StaticSnapshot envelope fields, Transcript metadata, and
+    // the 16-byte AEAD tag.
+    let budget = MAX_STATIC_SNAPSHOT_BYTES.saturating_sub(4096);
+    let mut selected = Vec::new();
+    let mut bytes = 0usize;
+    let mut truncated = source.truncated;
+    for entry in source.entries.iter().rev() {
+        let Some(kind) = filter(&entry.kind, content) else {
+            continue;
+        };
+        let size = serde_json::to_vec(&kind)?.len() + 64;
+        if selected.len() == MAX_STATIC_ENTRIES || bytes.saturating_add(size) > budget {
+            truncated = true;
+            break;
+        }
+        bytes += size;
+        selected.push(kind);
+    }
+    selected.reverse();
+    let entries = selected
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| public(EntryId((index as u64) + 1), kind))
+        .collect();
+    Ok(Transcript {
+        agent: text(&source.agent, 128),
+        entries,
+        read_only: true,
+        status: match &source.status {
+            Status::Starting => Status::Starting,
+            Status::Idle => Status::Idle,
+            Status::Working => Status::Working,
+            Status::Failed { .. } => Status::Failed {
+                message: String::new(),
+                restarts: false,
+            },
+            Status::Exited { .. } => Status::Exited {
+                message: String::new(),
+                restarts: false,
+            },
+        },
+        truncated,
+        ..Transcript::default()
+    })
+}
+
 /// Tool call IDs are the host's; a guest sees one derived from the public ID.
 fn public(id: EntryId, kind: EntryKind) -> Entry {
     let kind = match kind {
@@ -340,7 +395,7 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
             })
         }
         EntryKind::Agent { text: body } => Some(EntryKind::Agent {
-            text: text(body, MAX_TEXT),
+            text: text(&redact::private_fields(body), MAX_TEXT),
         }),
         EntryKind::Tool(tool) if content.tools => {
             let mut remaining = MAX_TEXT;

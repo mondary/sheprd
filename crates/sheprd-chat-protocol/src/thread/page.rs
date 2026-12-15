@@ -18,7 +18,7 @@ pub const MAX_HISTORY_PAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_HISTORY_PAGE_MEDIA: usize = 8 * 1024 * 1024;
 
 /// One page of older entries read from a thread's transcript file.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct HistoryPage {
     /// Entries strictly older than the requested boundary, in ascending id order.
     pub entries: Vec<Entry>,
@@ -113,7 +113,7 @@ pub(super) fn entry_text_bytes(entry: &Entry) -> usize {
                     })
                     .sum::<usize>()
         }
-        EntryKind::Turn(_) => 32,
+        EntryKind::Turn(summary) => 32 + summary.patch.as_ref().map_or(0, String::len),
         EntryKind::User { text, note, .. } => text.len() + note.as_ref().map_or(0, String::len),
         kind => kind.text().map_or(0, str::len),
     }

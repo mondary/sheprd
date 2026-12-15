@@ -73,6 +73,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     /// Pull requests the agent worked on, in the order first seen.
     public var pullRequests: [ChatPullRequest] = []
     public var queued: [Queued] = []
+    public var promptDelivery = false
     public var readOnly = false
     /// The service that owns the conversation, such as T3 Code, when it
     /// runs apart from the chat's pane; `nil` from programs that name none.
@@ -90,6 +91,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
+        case promptDelivery = "prompt_delivery_v1"
         case readOnly = "read_only"
     }
 
@@ -111,6 +113,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         plan = try c.decodeIfPresent([PlanEntry].self, forKey: .plan) ?? []
         pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests) ?? []
         queued = try c.decodeIfPresent([Queued].self, forKey: .queued) ?? []
+        promptDelivery = try c.decodeIfPresent(Bool.self, forKey: .promptDelivery) ?? false
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)
@@ -185,18 +188,52 @@ public enum Status: Codable, Hashable, Sendable {
     case starting
     case idle
     case working
-    case failed(message: String)
-    case exited(message: String)
+    /// `restarts` when `ChatCommand.restart` starts the agent again; older
+    /// programs leave it out.
+    case failed(message: String, restarts: Bool = false)
+    case exited(message: String, restarts: Bool = false)
 
-    enum CodingKeys: String, CodingKey { case state, message }
+    enum CodingKeys: String, CodingKey { case state, message, restarts }
+
+    /// The agent failed or its process ended.
+    public var stopped: Bool {
+        switch self {
+        case .failed, .exited: true
+        case .starting, .idle, .working: false
+        }
+    }
+
+    /// Why it stopped; `nil` while it has not.
+    public var message: String? {
+        switch self {
+        case let .failed(message, _), let .exited(message, _): message
+        case .starting, .idle, .working: nil
+        }
+    }
+
+    /// Whether the agent stopped and `ChatCommand.restart` starts it again.
+    public var restarts: Bool {
+        switch self {
+        case let .failed(_, restarts), let .exited(_, restarts): restarts
+        case .starting, .idle, .working: false
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .state) {
         case "idle": self = .idle
         case "working": self = .working
-        case "failed": self = .failed(message: try c.decode(String.self, forKey: .message))
-        case "exited": self = .exited(message: try c.decode(String.self, forKey: .message))
+        case "failed":
+            self = .failed(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
+        case "exited":
+            self = .exited(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
         default: self = .starting
         }
     }
@@ -207,12 +244,14 @@ public enum Status: Codable, Hashable, Sendable {
         case .starting: try c.encode("starting", forKey: .state)
         case .idle: try c.encode("idle", forKey: .state)
         case .working: try c.encode("working", forKey: .state)
-        case let .failed(message):
+        case let .failed(message, restarts):
             try c.encode("failed", forKey: .state)
             try c.encode(message, forKey: .message)
-        case let .exited(message):
+            if restarts { try c.encode(true, forKey: .restarts) }
+        case let .exited(message, restarts):
             try c.encode("exited", forKey: .state)
             try c.encode(message, forKey: .message)
+            if restarts { try c.encode(true, forKey: .restarts) }
         }
     }
 }
@@ -246,12 +285,31 @@ public struct SessionInfo: Codable, Hashable, Sendable {
     public var cwd: String?
     public var id: String
     public var title: String?
+    public var restoredEntries: [String: EntryId]?
+
+    enum CodingKeys: String, CodingKey {
+        case cwd, id, title
+        case restoredEntries = "restored_entries"
+    }
+}
+
+extension Transcript {
+    /// The host reports only entries whose IDs changed when it replayed the thread.
+    public func displayID(forSaved id: EntryId) -> EntryId {
+        session?.restoredEntries?[String(id.value)] ?? id
+    }
 }
 
 public struct SlashCommand: Codable, Hashable, Sendable {
     public var description: String
     public var hint: String?
     public var name: String
+
+    public init(name: String, description: String, hint: String? = nil) {
+        self.name = name
+        self.description = description
+        self.hint = hint
+    }
 
     enum CodingKeys: String, CodingKey { case description, hint, name }
 
@@ -264,6 +322,7 @@ public struct SlashCommand: Codable, Hashable, Sendable {
 }
 
 public struct Queued: Codable, Hashable, Sendable {
+    public var editToken: UUID?
     public var attachments: [Attachment]
     /// Kept when the turn was stopped: it waits until sent now or withdrawn.
     public var held: Bool
@@ -273,15 +332,17 @@ public struct Queued: Codable, Hashable, Sendable {
     public var steered: Bool
     public var text: String
 
-    enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text }
+    enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text, editToken = "edit_token" }
 
     public init(
         id: UUID = UUID(),
         text: String,
         attachments: [Attachment] = [],
         held: Bool = false,
-        steered: Bool = false
+        steered: Bool = false,
+        editToken: UUID? = nil
     ) {
+        self.editToken = editToken
         self.id = id
         self.text = text
         self.attachments = attachments
@@ -291,6 +352,7 @@ public struct Queued: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        editToken = try c.decodeIfPresent(UUID.self, forKey: .editToken)
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         held = try c.decodeIfPresent(Bool.self, forKey: .held) ?? false
         id = try c.decode(UUID.self, forKey: .id)

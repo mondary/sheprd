@@ -1,7 +1,9 @@
 //! The app, its windows, and their chrome.
 use serde::{Deserialize, Serialize};
 
+mod tour;
 mod traces;
+pub use tour::TourChapter;
 pub use traces::{TaggedHost, TraceFilter, TracePeer, TraceSyncState};
 
 /// What the window shows, picked on the bar. The bar lists them in
@@ -17,10 +19,12 @@ pub enum ActivityPanel {
     Tasks,
     Security,
     Automations,
+    Bots,
     Ports,
     Usage,
     Traces,
     Memory,
+    Library,
 }
 
 impl ActivityPanel {
@@ -32,10 +36,12 @@ impl ActivityPanel {
         Self::Tasks,
         Self::Security,
         Self::Automations,
+        Self::Bots,
         Self::Ports,
         Self::Usage,
         Self::Traces,
         Self::Memory,
+        Self::Library,
     ];
 
     /// The name the CLI and the preferences file use.
@@ -48,10 +54,12 @@ impl ActivityPanel {
             Self::Tasks => "tasks",
             Self::Security => "security",
             Self::Automations => "automations",
+            Self::Bots => "bots",
             Self::Ports => "ports",
             Self::Usage => "usage",
             Self::Traces => "traces",
             Self::Memory => "memory",
+            Self::Library => "library",
         }
     }
 
@@ -145,7 +153,23 @@ pub enum FontSize {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpAction {
+    Add { target: String, args: Vec<String> },
+    Disable,
+    Enable,
+    Remove,
+    SignIn,
+    SignOut,
+    Share,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiOp {
+    /// Opens a review in Settings. Credentials never cross this interface.
+    Mcp {
+        name: String,
+        action: McpAction,
+    },
     /// Settings pages and row IDs, or navigation to one page.
     Settings {
         page: Option<String>,
@@ -183,6 +207,11 @@ pub enum UiOp {
     AgentGroup {
         #[serde(default)]
         name: Option<String>,
+    },
+    /// Opens the welcome tour, at its first chapter or at `chapter`.
+    Tour {
+        #[serde(default)]
+        chapter: Option<TourChapter>,
     },
 }
 

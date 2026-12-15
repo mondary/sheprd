@@ -111,6 +111,9 @@ fn run(run: RunSummary) -> RunSummary {
 fn input(input: RunInput) -> RunInput {
     RunInput {
         kind: input.kind,
+        commit: input.commit,
+        // A display report needs the selected item, not the private queue guard.
+        confirmed: None,
         items: input
             .items
             .into_iter()

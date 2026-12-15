@@ -151,7 +151,9 @@ impl SheprdWindow {
         let owner = cx.entity().downgrade();
         let appearance = (self.config.clone(), self.theme.clone());
         // Opening a window while this one updates: once the update is done.
-        cx.defer(move |cx| open(owner, appearance, address, cx));
+        cx.defer(move |cx| {
+            crate::opening::settled(move |cx| open(owner, appearance, address, cx), cx);
+        });
     }
 }
 
@@ -169,22 +171,22 @@ fn open(
         return;
     }
     let bounds = Bounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx);
-    match cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-            titlebar: Some(crate::titlebar::options(&fl!("remote-pair-title"))),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            ..Default::default()
-        },
+    crate::opening::window(
+        crate::aux_window::options(
+            bounds,
+            size(px(MIN_SIZE.0), px(MIN_SIZE.1)),
+            &fl!("remote-pair-title"),
+        ),
         move |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| PairingWindow::new(owner, config, theme, address, window, cx))
         },
-    ) {
-        Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
-        Err(_) => tracing::error!("Unable to open the pairing window"),
-    }
+        |opened, cx| match opened {
+            Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
+            Err(_) => tracing::error!("Unable to open the pairing window"),
+        },
+        cx,
+    );
 }
 
 /// Whether the pairing window is open, for tests of what opens it.
@@ -290,7 +292,10 @@ impl PairingWindow {
                     dialog.pairing.receive(&ticket, result, now);
                     // Copy link: on the clipboard once the daemon made it.
                     if let Some(link) = dialog.pairing.take_link(now) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(link));
+                        crate::window::clipboard::write::write_item(
+                            ClipboardItem::new_string(link),
+                            cx,
+                        );
                     }
                     if new_offer {
                         dialog.reveal_selected_address();

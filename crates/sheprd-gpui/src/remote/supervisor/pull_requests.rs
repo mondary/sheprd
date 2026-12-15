@@ -9,7 +9,8 @@ use crate::{
 use gpui::Context;
 use sheprd_client::protocol::{ClientShellWorkspace, ClientShellWorktree};
 use sheprd_remote_control::control::pull_requests::{
-    MAX_PULL_REQUESTS, UncommittedCheckout, UnopenedBranch, WorkspacePullRequest,
+    AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, UncommittedCheckout, UnopenedBranch,
+    WorkspacePullRequest, reported_oid,
 };
 
 impl SheprdWindow {
@@ -74,6 +75,7 @@ impl SheprdWindow {
         let mut entries = Vec::new();
         let mut unopened = Vec::new();
         let mut uncommitted = Vec::new();
+        let mut absent = Vec::new();
         for workspace in workspaces {
             let workspace = &workspace;
             let checkout = view
@@ -148,9 +150,30 @@ impl SheprdWindow {
                         number: pr.number,
                         url: pr.url.clone(),
                         tone: pr.tone(),
+                        title: pr
+                            .title
+                            .chars()
+                            .filter(|ch| !ch.is_control())
+                            .take(MAX_TITLE)
+                            .collect(),
+                        state: pr.state,
+                        details: Details::of(&pr),
+                        facts: control::recommendations::PrFacts::of(&pr),
+                        head_oid: reported_oid(&pr.head_ref_oid),
                     };
                     if badge.valid() {
                         entries.push(badge);
+                    }
+                }
+                // Looked up and found none, unlike one not looked up yet.
+                None if self.menu.pr_cache.found_none(view, &input) => {
+                    let mark = AbsentPullRequest {
+                        workspace_id: workspace.workspace_id.clone(),
+                        cwd: workspace.new_workspace_cwd.clone(),
+                        branch: branch.clone(),
+                    };
+                    if mark.valid() && absent.len() < MAX_PULL_REQUESTS {
+                        absent.push(mark);
                     }
                 }
                 None => {}
@@ -159,11 +182,16 @@ impl SheprdWindow {
         entries.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         unopened.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         uncommitted.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
+        absent.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         let update = PullRequests {
             boot_id: boot,
+            recap_seen: crate::suggestions::Store::of(cx)
+                .and_then(crate::suggestions::Store::recap_seen),
             entries,
             unopened,
             uncommitted,
+            absent,
+            rail: self.local_rail_facts(),
         };
         let supervisor = cx.global_mut::<Supervisor>();
         supervisor.set_change_sources(sources);

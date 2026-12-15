@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -30,6 +31,8 @@ struct HomeListSection: Equatable {
     var key: String
     var title: String
     var count: Int
+    var recentCounts: String?
+    var countLabel: String { recentCounts ?? count.formatted() }
     /// The status its rows share, shown as a colored dot.
     var status: Home.AgentStatus?
     /// The favorites' section, which shows a star instead.
@@ -39,28 +42,35 @@ struct HomeListSection: Equatable {
     var rows: [String]
 }
 
-/// What Home's list shows: its sections, the cards of computers that
-/// unpaired this phone above them, and each row's content.
+/// What Home's list shows: the maintainer's announcement first, the cards
+/// of computers that unpaired this phone, its sections, and each row's
+/// content.
 @MainActor
 struct HomeListState {
+    var announcement: Announcement.Message?
     var sections: [HomeListSection] = []
     var unpaired: [Computer] = []
     var contents: [String: HomeRowContent] = [:]
 
     /// The id of the cards' section, which no sort's section has.
     static let unpairedSection = "unpaired"
+    /// The announcement's section, above every other.
+    static let announcementSection = "announcement"
 
     static func unpairedID(_ computer: Computer) -> String { "unpaired/\(computer.device)" }
+
+    static func announcementID(_ message: Announcement.Message) -> String { "announcement/\(message.id)" }
 
     /// What changes when a row moves, appears, or goes, or a header
     /// changes, but not when a row's text does.
     struct Arrangement: Equatable {
+        var announcement: Announcement.Message?
         var sections: [HomeListSection]
         var unpaired: [String]
     }
 
     var arrangement: Arrangement {
-        Arrangement(sections: sections, unpaired: unpaired.map(Self.unpairedID))
+        Arrangement(announcement: announcement, sections: sections, unpaired: unpaired.map(Self.unpairedID))
     }
 
     /// The rows drawn without a separator under them: the last of each
@@ -86,6 +96,7 @@ final class HomeListBuilder {
     private struct Entry {
         var row: HomeRow
         var grouped: Bool
+        var showsComputer: Bool
         var pullRequest: Home.PullRequest?
         /// The minute it was made in: times such as "5m" age.
         var minute: Int
@@ -93,13 +104,24 @@ final class HomeListBuilder {
     }
 
     private var entries: [String: Entry] = [:]
+    private var layoutRevision: UInt64?
+    var luau: LuauAgents? {
+        didSet { entries.removeAll(keepingCapacity: true) }
+    }
 
     func state(
         _ sections: [AgentSort.Section<HomeRow>], sort: AgentSort, folded: (String) -> Bool,
-        unpaired: [Computer], now: Date, pullRequest: (Home.Workspace) -> Home.PullRequest?
+        showsComputer: Bool, unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
+        pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
+        // Observe layout changes even when every row is cached.
+        let current = luau?.preparation.layoutRevision
+        if layoutRevision != current {
+            entries.removeAll(keepingCapacity: true)
+            layoutRevision = current
+        }
         let minute = Int(now.timeIntervalSince1970 / 60)
-        var state = HomeListState(unpaired: unpaired)
+        var state = HomeListState(announcement: announcement, unpaired: unpaired)
         var kept: [String: Entry] = [:]
         for section in sections {
             let key = ChatList.key(section, sort: sort)
@@ -107,27 +129,27 @@ final class HomeListBuilder {
             var rows: [String] = []
             if !isFolded {
                 for row in section.items {
-                    // A terminal agent with nothing to open is not listed.
-                    if case let .agent(item) = row, item.route == nil { continue }
                     let grouped = sort == .workspace && !row.favorite
                     let pull = pullRequest(row.workspace)
                     let entry: Entry
-                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped,
+                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped, old.showsComputer == showsComputer,
                        old.pullRequest == pull, old.row == row {
                         entry = old
                     } else {
-                        let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now)
-                        entry = Entry(row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content)
+                        let content = HomeRowContent.make(row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, now: now, luau: luau)
+                        entry = Entry(row: row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, minute: minute, content: content)
                     }
                     kept[row.id] = entry
                     state.contents[row.id] = entry.content
                     rows.append(row.id)
                 }
             }
-            state.sections.append(HomeListSection(
-                key: key, title: section.title, count: section.items.count, status: section.status,
+            var header = HomeListSection(
+                key: key, title: section.title, count: section.items.count, recentCounts: section.recentCounts, status: section.status,
                 starred: section.id == AgentSort.favoritesID, folded: isFolded, rows: rows
-            ))
+            )
+            luau?.header(&header)
+            state.sections.append(header)
         }
         entries = kept
         return state

@@ -23,9 +23,96 @@ struct Composer: View {
     let key: PaneKey
     let store: ChatStore
     let transcript: Transcript
+    @Bindable var reviewDraft: TurnReviewDraft
     var destination = Destination.chat
+    /// The chat's plan credit: the line under the field and a model
+    /// suggested for the draft.
+    var credit: ChatCreditFeed?
+    var recommendations: NextStep.Recommendations?
     @Binding var problem: String?
-    @State private var draft = ""
+    var history: (() -> Void)?
+    var openSession: (() -> Void)?
+    @AppStorage("composerPaletteTab") private var tab = ComposerChoice.Tab.commands
+    @State private var browsing = false
+    @State private var selected: ComposerPalette.Action?
+    private var draft: String {
+        get { reviewDraft.text }
+        nonmutating set { reviewDraft.text = newValue }
+    }
+    @State private var cursor = -1
+    @State private var insertion: Int?
+    @State private var picker: ContextPicker?
+    @State private var ignoredTrigger: ContextTrigger?
+    @State private var checking: String?
+    @State private var restoreFocus = false
+
+    private var contexts: [DraftContext] {
+        destination == .chat ? model.draftContext[key] ?? [] : []
+    }
+
+    private var contextScope: ContextScope? {
+        guard destination == .chat, !readOnly, !model.fleet.demo,
+              let machine = model.fleet.machines.first(where: { $0.id == key.device }),
+              let workspace = machine.home?.workspaces.first(where: { $0.chats.contains { $0.pane == key.pane } }),
+              let row = workspace.chats.first(where: { $0.pane == key.pane }) else { return nil }
+        let owner = ChatItem(computer: machine.computer, workspace: workspace, chat: row)
+        return ContextScope(fleet: model.fleet, owner: owner, epoch: store.cursor?.epoch.uuidString.lowercased() ?? "")
+    }
+
+    private var trigger: ContextTrigger? {
+        guard focused, !composing, !dictation.active, picker == nil, checking == nil,
+              let match = ContextTrigger.detect(draft, cursor: cursor), match != ignoredTrigger else { return nil }
+        return match
+    }
+
+    private func show(_ page: ContextPicker.Page, match: ContextTrigger? = nil, replacing: String? = nil) {
+        guard let scope = contextScope else { return }
+        restoreFocus = focused
+        picker = ContextPicker(page: page, workspace: scope.key, epoch: scope.epoch, trigger: match, replacing: replacing)
+    }
+
+    @ViewBuilder private var contextPanel: some View {
+        if let checking { ProgressView(checking) }
+        if let scope = contextScope {
+            if let trigger {
+                HStack(alignment: .top) {
+                    ContextResults(scope: scope, kind: trigger.pull ? .pr : nil, query: trigger.query) { choice in
+                        show(.choice(choice), match: trigger)
+                    }.frame(height: 148)
+                    Button("Dismiss results", systemImage: "xmark") { ignoredTrigger = trigger }.labelStyle(.iconOnly)
+                }
+            } else if !contexts.isEmpty {
+                ContextTray(items: contexts) { item in
+                    if let item { show(.inspect(item), replacing: item.id) }
+                    else { show(.preview) }
+                }.disabled(checking != nil)
+            }
+        } else if !contexts.isEmpty {
+            Text("Context unavailable. Reconnect to this chat.")
+        }
+    }
+
+    private func attach(_ item: DraftContext, from picker: ContextPicker) throws {
+        guard contextScope?.key == picker.workspace, contextScope?.epoch == picker.epoch else {
+            throw ContextIssue("Chat changed. Close and select again.")
+        }
+        var next = contexts
+        if let id = picker.replacing {
+            guard let index = next.firstIndex(where: { $0.id == id }) else { throw ContextIssue("Item removed.") }
+            next[index] = item
+        } else { next.append(item) }
+        try DraftContext.check(next, device: key.device, epoch: store.cursor?.epoch.uuidString.lowercased() ?? "")
+        if let match = picker.trigger {
+            guard !composing, let updated = match.removing(from: draft) else {
+                throw ContextIssue("Draft changed. Close and select again.")
+            }
+            insertion = match.start
+            cursor = match.start
+            draft = updated
+        }
+        model.draftContext[key] = next
+    }
+
     /// Tells this composer from another window's on the same chat.
     @State private var id = UUID()
     @State private var pictures: [Picture] = []
@@ -41,6 +128,12 @@ struct Composer: View {
     @State private var focused = false
     /// Counts sends, for the haptic.
     @State private var sends = 0
+    @State private var saving = false
+    @State private var recent: UUID?
+    private var online: Bool {
+        if case .online = model.fleet.status(of: key.device) { return !store.stale && store.connected }
+        return false
+    }
     /// The last message on its way to a terminal: the next waits for it, so
     /// two messages never interleave their pictures, words, and Enter.
     @State private var terminalSend: Task<Void, Never>?
@@ -59,44 +152,91 @@ struct Composer: View {
     /// typed goes to the agent's terminal.
     private var readOnly: Bool { transcript.readOnly && destination == .chat }
 
-    /// The agent's suggested next message, offered while the composer is
-    /// empty and the person neither dictates nor put it away.
+    private var liveSteps: NextStep.Recommendations? { online ? recommendations : nil }
+
+    private func dismissNext(_ offer: NextStep.Offer) {
+        model.spentNextSteps[key] = offer.entry
+        model.hiddenHints[key] = Set(liveSteps?.hints.map(\.key) ?? [])
+    }
+
     private var nextStep: NextStep.Offer? {
-        guard destination == .chat, draft.isEmpty, pictures.isEmpty, !dictation.active else { return nil }
-        return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
+        guard destination == .chat, draft.isEmpty, pictures.isEmpty, contexts.isEmpty, !dictation.active else { return nil }
+        return NextStep.offer(
+            in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
+            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered
+        )
+    }
+
+    /// The chat's credit, shown under the field of a chat's composer.
+    private var shownCredit: ChatCredit? {
+        destination == .chat ? credit?.credit : nil
+    }
+
+    /// A model suggested for the draft, while there is one and the chat
+    /// is not already on it.
+    private var suggestion: ChatCredit.Suggestion? {
+        guard destination == .chat, !readOnly, !draft.isEmpty,
+              let suggestion = credit?.suggestion, !suggestion.taken(in: transcript) else { return nil }
+        return suggestion
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            if let nextStep {
-                NextStepPill(
-                    text: nextStep.text,
-                    send: { sendNext(nextStep) },
-                    edit: { editNext(nextStep) },
-                    dismiss: { model.spentNextSteps[key] = nextStep.entry }
+            if destination == .chat, !model.fleet.demo {
+                OutboxPanel(store: store, online: online, recent: recent)
+                if saving { ProgressView("Saving on this phone…") }
+            }
+            if let suggestion {
+                CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
+                NextStepCard(
+                    suggestions: suggestions,
+                    send: { sendNext($0) },
+                    edit: { editNext($0, of: nextStep) },
+                    dismiss: { dismissNext(nextStep) }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if !completions.isEmpty { completionList }
+            contextPanel
+            if focused, !composing, !readOnly, !dictation.active, let query = ComposerChoice.slashQuery(draft) {
+                SlashResults(choices: choices, query: query, busy: transcript.status == .working,
+                             browse: { tab = $0; browse() }, pick: pick)
+            }
             // The field itself takes a pasted picture, so the strip shows
             // only what is attached.
             if !pictures.isEmpty { pictureStrip }
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            // One capsule holds it all: + at its start, then the text, then
+            // dictation and the voice, send, or stop circle at its end.
+            HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
-                ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
+                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused, composing: $composing, cursor: $cursor, insertion: $insertion) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.leading, 2).padding(.vertical, 11)
                 trailingButton
             }
+            .padding(2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            if let shownCredit { CreditLine(credit: shownCredit) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
+        .animation(.snappy, value: suggestion)
+        .haptic(.selection, trigger: credit?.spent)
+        .sheet(item: $picker, onDismiss: { if restoreFocus { focused = true } }) { selected in
+            if let scope = contextScope, scope.epoch == selected.epoch, scope.key == selected.workspace {
+                ContextSheet(scope: scope, picker: selected,
+                             message: DraftContext.message(draft, contexts), images: pictures.map(\.thumbnail),
+                             save: { try attach($0, from: selected) },
+                             remove: { id in model.draftContext[key]?.removeAll { $0.id == id } })
+            } else { Text("Chat unavailable. Reconnect and try again.") }
+        }
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
@@ -147,13 +287,15 @@ struct Composer: View {
             #endif
             // Said here too: the camera hides this composer without ending
             // it, and coming back with the same words changes nothing.
-            model.fleet.composer(id, in: key, drafted: !draft.isEmpty || !pictures.isEmpty)
+            model.fleet.composer(id, in: key, drafted: !draft.isEmpty || !pictures.isEmpty || !contexts.isEmpty)
             // What it opened with may give way to a draft begun elsewhere;
             // words typed from now on may not.
             shared.restored(draft)
-            observeSharedDraft()
+            if model.fleet.outbox.loaded || model.fleet.demo { observeSharedDraft() }
+            credit?.draftChanged(draft)
         }
         .onDisappear {
+            recent = nil
             shareDraft()
             if !draft.isEmpty || !pictures.isEmpty {
                 model.drafts[key] = ComposerDraft(text: draft, pictures: pictures)
@@ -161,15 +303,29 @@ struct Composer: View {
             saveDraft()
             model.fleet.composerClosed(id, in: key)
         }
+        .onChange(of: store.components.results, initial: true) { takeComponentResults() }
+        .onChange(of: model.fleet.outbox.loaded) { _, loaded in if loaded { observeSharedDraft() } }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
-        .onChange(of: draft) { shareDraftSoon() }
-        .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
+        .onChange(of: draft) {
+            ignoredTrigger = nil
+            shareDraftSoon()
+            credit?.draftChanged(draft)
+        }
+        .onChange(of: draft.isEmpty && pictures.isEmpty && contexts.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
+        }
+        .onChange(of: pictures.count, initial: true) { reviewDraft.photos = pictures.count }
+        .onChange(of: composing || dictation.active || destination != .chat, initial: true) {
+            reviewDraft.busy = composing || dictation.active || destination != .chat
+        }
+        .onChange(of: draft, initial: true) { _, value in
+            store.draftPreview = String(value.prefix(120))
         }
         // The app may be ended while in the background, with no
         // disappearing first.
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { recent = nil }
             guard phase == .background else { return }
             shareDraft()
             saveDraft()
@@ -178,56 +334,102 @@ struct Composer: View {
 
     // MARK: Parts
 
+    private var choices: [ComposerChoice] {
+        ComposerChoice.choices(commands: transcript.commands, shortcuts: model.shortcuts.offered,
+                               session: destination == .chat && openSession != nil,
+                               model: transcript.options.contains { $0.category == .model })
+    }
+
+    private func browse() {
+        focused = false
+        browsing = true
+    }
+
     private var attachMenu: some View {
-        AttachMenu(
-            clipboardHasImage: clipboardHasImage,
-            full: pictures.count >= 4,
-            shortcuts: model.shortcuts.shortcuts.filter(\.isUsable),
-            readOnly: readOnly,
-            paste: pastePhotos,
-            choose: { choosingPhotos = true },
-            take: { takingPhoto = true },
-            use: use
-        )
+        Button(action: browse) {
+            Image(systemName: "plus").font(.title2)
+                .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
+        }
+        .buttonStyle(.plain).disabled(readOnly)
+        .accessibilityLabel("Add photos, context, commands, shortcuts or skills")
+        .sheet(isPresented: $browsing, onDismiss: applySelection) {
+            ComposerPalette(agent: transcript.agent, choices: choices, full: pictures.count >= 4,
+                            paste: clipboardHasImage, context: contextScope != nil,
+                            busy: transcript.status == .working, tab: $tab) {
+                selected = $0
+                browsing = false
+            }
+        }
+    }
+
+    // Present a picker only after UIKit has dismissed the sheet.
+    private func applySelection() {
+        defer { selected = nil }
+        guard let selected, !readOnly else { return }
+        switch selected {
+        case .photos: choosingPhotos = true
+        case .camera: takingPhoto = true
+        case .paste: pastePhotos()
+        case .context(let kind): show(.list(kind))
+        case .pick(let row): pick(row)
+        }
+    }
+
+    private func pick(_ row: ComposerChoice) {
+        guard choices.contains(row) else { return }
+        guard let text = row.applying(to: draft, agent: transcript.agent,
+                                      hasAttachments: !pictures.isEmpty || !contexts.isEmpty) else {
+            problem = "Send or clear your draft and attachments before using \(row.title)."
+            return
+        }
+        if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
+        draft = text
+        if row.opensSession {
+            focused = false
+            openSession?()
+        } else {
+            insertion = draft.utf16.count
+            focused = true
+        }
     }
 
     @ViewBuilder
     private var trailingButton: some View {
-        let stopping = draft.isEmpty && pictures.isEmpty && transcript.status == .working
+        let stopping = draft.isEmpty && pictures.isEmpty && contexts.isEmpty && transcript.status == .working
         if dictation.active {
             Button {
                 Task { await dictation.stop() }
             } label: {
-                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.circle.fill")
-                    .font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.fill")
                     .symbolEffect(.pulse, isActive: dictation.phase == .listening)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.red)
+            .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
-        } else if draft.isEmpty && pictures.isEmpty && !stopping {
+        } else if draft.isEmpty && pictures.isEmpty && contexts.isEmpty && !stopping {
             Button {
                 beforeDictation = draft
                 Task { await dictation.start() }
             } label: {
-                Image(systemName: "mic.fill").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
             if destination == .chat {
                 Button {
                     talking = true
                 } label: {
-                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                    Image(systemName: "waveform")
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .buttonStyle(ComposerCircleStyle())
                 .disabled(readOnly)
                 .accessibilityLabel("Talk with \(transcript.agent)")
             }
         } else {
             Button {
                 if !stopping {
-                    sendPrompt()
+                    sendPrompt(typed: true)
                     return
                 }
                 Feedback.shared.touch(.stop)
@@ -237,10 +439,10 @@ struct Composer: View {
                     send(.cancel)
                 }
             } label: {
-                Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: stopping ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-            .disabled(readOnly)
+            .buttonStyle(ComposerCircleStyle())
+            .disabled(readOnly || checking != nil)
             .accessibilityLabel(stopping ? "Stop" : "Send")
         }
     }
@@ -277,38 +479,6 @@ struct Composer: View {
         }
     }
 
-    private var completions: [SlashCommand] {
-        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
-        let typed = draft.dropFirst().lowercased()
-        return Array(transcript.commands.filter { typed.isEmpty || $0.name.lowercased().hasPrefix(typed) }.prefix(6))
-    }
-
-    private var completionList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(completions, id: \.name) { command in
-                Button {
-                    draft = "/\(command.name) "
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("/\(command.name)").font(.subheadline.monospaced().weight(.semibold))
-                            if let hint = command.hint { Text(hint).font(.caption).foregroundStyle(.tertiary) }
-                        }
-                        if !command.description.isEmpty {
-                            Text(command.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.vertical, 4)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
-    }
-
     // MARK: Actions
 
     /// Shrinks a picture to what the daemon takes and uploads it at once,
@@ -322,8 +492,8 @@ struct Composer: View {
         guard pictures.count < 4 else { return }
         // A terminal takes a picture only with the words it goes with: its
         // path is typed into the prompt then, not as soon as it is chosen.
-        if destination == .terminal {
-            pictures.append(Picture(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent("")))
+        if destination == .terminal || !online || transcript.promptDelivery {
+            pictures.append(.local(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg))
             return
         }
         let progress = UploadProgress()
@@ -362,9 +532,11 @@ struct Composer: View {
     }
 
     /// The picture's upload id, trying a failed upload once more rather
-    /// than sending the prompt without it.
+    /// than sending the prompt without it. A picture added while the pane
+    /// showed its terminal (a new chat does until its agent is up) or put
+    /// back after a refused send has no upload yet, and is uploaded now.
     private func uploaded(_ picture: Picture) async throws -> String {
-        if let id = try? await picture.task.value { return id }
+        if let id = try? await picture.task.value, !id.isEmpty { return id }
         return try await upload(picture.jpeg, progress: picture.progress).value
     }
 
@@ -374,13 +546,27 @@ struct Composer: View {
         model.fleet.save(draft: saved, for: key, by: id)
     }
 
+    /// Puts what a component in the chat sent after what is typed, for the
+    /// person to read, change, and send.
+    private func takeComponentResults() {
+        guard destination == .chat, !store.components.results.isEmpty else { return }
+        let results = store.components.takeResults()
+        guard !readOnly else { return }
+        draft = ([draft].filter { !$0.isEmpty } + results).joined(separator: "\n\n")
+    }
+
     // MARK: Shared draft
 
     /// Takes the chat's shared draft into the composer when another client
     /// changed it and nothing typed here waits to be shared. Only the words
     /// are shared, never the pictures.
     private func observeSharedDraft() {
-        guard destination == .chat, !composing else { return }
+        guard destination == .chat, !composing, !saving else { return }
+        if let remote = store.transcript?.draft, !remote.text.isEmpty,
+           let machine = model.fleet.machines.first(where: { $0.id == key.device }),
+           model.fleet.outbox.items(key, machine.computer.fingerprint).contains(where: {
+               $0.draftEditor == remote.editor && $0.text == remote.text
+           }) { return }
         // From the store, which is current even in a task that outlived the
         // view it began in; `transcript` is the value it was drawn with.
         if let text = shared.observe(store.transcript?.draft ?? transcript.draft, typed: draft) {
@@ -408,17 +594,19 @@ struct Composer: View {
     private func shareDraft() {
         sharing?.cancel()
         sharing = nil
-        guard destination == .chat, !readOnly, let command = shared.edited(draft) else { return }
+        guard destination == .chat, !readOnly, online, !saving, let command = shared.edited(draft) else { return }
         let text = draft
         let fleet = model.fleet
         let key = key
         let before = draftSend
         draftSend = Task {
             await before?.value
+            guard !Task.isCancelled else { return }
             let failure = await fleet.send(command, to: key)
             // Until it arrives, a draft from elsewhere waits; once it has,
             // that draft is weighed. One that failed goes again with the
             // next edit or draft seen, never in a loop while offline.
+            guard !Task.isCancelled else { return }
             shared.delivered(text, reached: failure == nil)
             if failure == nil { observeSharedDraft() }
         }
@@ -430,36 +618,89 @@ struct Composer: View {
         for image in (UIPasteboard.general.images ?? []).prefix(4 - pictures.count) { add(image) }
     }
 
-    /// Sends the shortcut at once when nothing is drafted; otherwise adds
-    /// it to the draft, so pictures and typed words go with it. Records the
-    /// use so most-used shortcuts stay first.
-    private func use(_ shortcut: TextShortcut) {
-        model.shortcuts.recordUse(shortcut.id)
-        if draft.isEmpty && pictures.isEmpty {
-            draft = shortcut.text
-            sendPrompt()
-        } else {
-            draft = draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? draft + shortcut.text : draft + " " + shortcut.text
-            focused = true
-        }
-    }
-
-    /// Sends the agent's suggested next message as the send button would.
-    private func sendNext(_ offer: NextStep.Offer) {
-        draft = offer.text
+    /// Sends one of the agent's suggested next messages as the send button
+    /// would; one naming a shortcut counts as a use of it, as picking it
+    /// from the menu does.
+    private func sendNext(_ suggestion: NextStep.Suggestion) {
+        guard let offer = nextStep, offer.suggestions(shortcuts: model.shortcuts.offered).contains(suggestion) else { return }
+        dismissNext(offer)
+        if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
+        draft = suggestion.text
         sendPrompt()
     }
 
-    /// Puts the suggested next message in the field to change first.
-    private func editNext(_ offer: NextStep.Offer) {
-        model.spentNextSteps[key] = offer.entry
-        draft = offer.text
+    /// Puts one of `offer`'s suggested next messages in the field to change first.
+    private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
+        dismissNext(offer)
+        draft = suggestion.text
         focused = true
     }
 
-    /// Clears the composer and shows the prompt as sending at once; the
-    /// pictures still uploading finish before the prompt goes out.
-    private func sendPrompt() {
+    /// Validate after pictures finish. A refused or stale send leaves every input intact.
+    private func sendContext() {
+        guard checking == nil else { return }
+        guard let scope = contextScope else { problem = "Reconnect to this chat before sending."; return }
+        func checkQueue() throws {
+            guard online, model.fleet.outbox.canSendContext(key, scope.owner.computer.fingerprint) else {
+                throw ContextIssue("Reconnect and clear this chat’s outbox before sending context.")
+            }
+        }
+        let sent = contexts
+        let words = draft
+        let photos = pictures
+        let message = DraftContext.message(words, sent)
+        checking = "Checking draft"
+        problem = nil
+        Task {
+            defer { checking = nil }
+            do {
+                try checkQueue()
+                try DraftContext.check(sent, device: key.device, epoch: scope.epoch)
+                guard message.utf8.count <= 256 * 1024 else { throw ContextIssue("Message exceeds 256 KiB.") }
+                var ids: [String] = []
+                for photo in photos {
+                    checking = "Uploading picture"
+                    ids.append(try await uploaded(photo))
+                }
+                for item in sent {
+                    checking = "Checking \(item.title)"
+                    try await model.fleet.checkContext(item)
+                }
+                checking = "Checking destination"
+                try await model.fleet.checkDestination(key, workspace: scope.key.workspace, epoch: scope.epoch)
+                guard contexts == sent, contextScope?.key == scope.key, store.cursor?.epoch.uuidString.lowercased() == scope.epoch,
+                      draft == words, pictures.map(\.id) == photos.map(\.id), store.transcript?.readOnly == false else {
+                    throw ContextIssue("Draft or chat changed. Review before sending.")
+                }
+                try checkQueue()
+                checking = "Sending message"
+                let outgoing = store.sending(message, uploads: [])
+                let failure = await model.fleet.send(.prompt(text: message, attachments: ids, shortcuts: model.shortcuts.hints), to: key, contextEpoch: scope.epoch)
+                store.sent(outgoing, failed: failure != nil)
+                if let failure { problem = failure; return }
+                sends += 1
+                if draft.hasPrefix(words) { draft.removeFirst(words.count) }
+                pictures.removeAll { picture in photos.contains { $0.id == picture.id } }
+                model.draftContext[key]?.removeAll { sent.contains($0) }
+                if let saved = model.drafts[key], saved.text == words, saved.pictures.map(\.id) == photos.map(\.id) {
+                    model.drafts.removeValue(forKey: key)
+                }
+                shareDraft()
+                saveDraft()
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func sendPrompt(typed: Bool = false) {
+        guard !saving else { return }
+        if !contexts.isEmpty { sendContext(); return }
+        if let history, destination == .chat, pictures.isEmpty, draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/resume" {
+            draft = ""
+            shareDraft()
+            saveDraft()
+            history()
+            return
+        }
         let text = draft
         let sentPictures = pictures
         sends += 1
@@ -470,6 +711,45 @@ struct Composer: View {
         // Answered: the suggestion does not come back while the chat has
         // yet to show the prompt.
         if let offer = NextStep.offer(in: transcript) { model.spentNextSteps[key] = offer.entry }
+        if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
+            let outbox = model.fleet.outbox
+            let pin = machine.computer.fingerprint
+            let waiting = !outbox.items(key, pin).isEmpty
+            let current = store.transcript ?? transcript
+            let ordinary = !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+            if !online || waiting || (ordinary && current.promptDelivery && current.auth == nil && current.permissions.isEmpty) {
+                guard ordinary, current.auth == nil, current.permissions.isEmpty, !readOnly,
+                      machine.status != .revoked, let cursor = store.cursor else {
+                    problem = "Wait for the live chat before sending commands or answering questions."
+                    return
+                }
+                let target = PhonePrompt.Target(current, cursor)
+                var item = PhonePrompt(key: key, fingerprint: pin, cursor: cursor, target: target,
+                                       text: text, pictures: sentPictures.map(\.jpeg))
+                item.draftEditor = current.draft?.text == text ? current.draft?.editor : shared.editor
+                let direct = online && !waiting && current.promptDelivery
+                saving = true
+                sharing?.cancel()
+                draftSend?.cancel()
+                let previousDraft = draftSend
+                Task {
+                    guard await outbox.enqueue(item) else { saving = false; return }
+                    recent = typed && !direct && !waiting ? item.id : nil
+                    if draft.hasPrefix(text) { draft.removeFirst(text.count) }
+                    pictures.removeAll { picture in sentPictures.contains { $0.id == picture.id } }
+                    dictation.reset()
+                    saving = false
+                    saveDraft()
+                    shared = DraftSync(afterSubmitting: current.draft)
+                    observeSharedDraft()
+                    if direct {
+                        await previousDraft?.value
+                        await outbox.deliver([item], store: store, fleet: model.fleet, target: target, shortcuts: model.shortcuts.hints)
+                    }
+                }
+                return
+            }
+        }
         draft = ""
         pictures = []
         dictation.reset()
@@ -482,7 +762,7 @@ struct Composer: View {
                 var ids: [String] = []
                 for picture in sentPictures { ids.append(try await uploaded(picture)) }
                 if !sentPictures.isEmpty { store.uploaded(outgoing) }
-                problem = await model.fleet.send(.prompt(text: text, attachments: ids), to: key)
+                problem = await model.fleet.send(.prompt(text: text, attachments: ids, shortcuts: model.shortcuts.hints), to: key)
             } catch {
                 problem = error.localizedDescription
             }
@@ -495,7 +775,9 @@ struct Composer: View {
                 } else if !text.isEmpty {
                     draft = text + "\n\n" + draft
                 }
-                pictures = Array((sentPictures + pictures).prefix(4))
+                // Uploaded again when sent again: the computer may have
+                // forgotten an id it refused, such as after it restarted.
+                pictures = Array((sentPictures.map { $0.local } + pictures).prefix(4))
                 // Kept on disk too, in case the person left the chat meanwhile.
                 saveDraft()
             }
@@ -504,6 +786,13 @@ struct Composer: View {
 
     private func send(_ command: ChatCommand) {
         Task { problem = await model.fleet.send(command, to: key) }
+    }
+
+    /// Switches to the suggested choice: the line goes at once, and the
+    /// chat's header shows the new model as the command goes out.
+    private func use(_ suggestion: ChatCredit.Suggestion) {
+        credit?.used(suggestion)
+        send(suggestion.command)
     }
 
     /// Types the message into the agent's terminal: each picture's path as
@@ -569,6 +858,15 @@ private struct Picture: Identifiable {
     let progress: UploadProgress
     let task: Task<String, Error>
     var upload = Upload.sending
+
+    /// A picture not uploaded to the chat: a terminal's, whose file goes
+    /// with the words, or one a chat uploads when it is sent.
+    @MainActor static func local(thumbnail: UIImage, jpeg: Data) -> Picture {
+        Picture(thumbnail: thumbnail, jpeg: jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent(""))
+    }
+
+    /// This picture, to upload again when it is next sent.
+    @MainActor var local: Picture { .local(thumbnail: thumbnail, jpeg: jpeg) }
 }
 
 /// A thin bar for how far an upload or a send has come.
@@ -613,46 +911,5 @@ struct CameraPicker: UIViewControllerRepresentable {
             done(nil)
             picker.dismiss(animated: true)
         }
-    }
-}
-
-/// The composer's attach menu: pictures, and the text shortcuts. A
-/// `StableMenu`, so the composer redrawing as the agent streams leaves an
-/// open menu where it was scrolled.
-private struct AttachMenu: View {
-    let clipboardHasImage: Bool
-    let full: Bool
-    let shortcuts: [TextShortcut]
-    let readOnly: Bool
-    let paste: () -> Void
-    let choose: () -> Void
-    let take: () -> Void
-    let use: (TextShortcut) -> Void
-
-    var body: some View {
-        StableMenu(
-            systemImage: "plus",
-            accessibilityLabel: "Add a picture or shortcut",
-            look: .glassCircle(diameter: 36),
-            isDisabled: readOnly,
-            entries: entries
-        )
-    }
-
-    private var entries: [MenuEntry] {
-        var pictures: [MenuEntry] = []
-        if clipboardHasImage { pictures.append(.button("Paste Photo", systemImage: "doc.on.clipboard", isDisabled: full, perform: paste)) }
-        pictures.append(.button("Photo Library", systemImage: "photo.on.rectangle", isDisabled: full, perform: choose))
-        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            pictures.append(.button("Take Photo", systemImage: "camera", isDisabled: full, perform: take))
-        }
-        var entries: [MenuEntry] = [.section(nil, pictures)]
-        if !shortcuts.isEmpty {
-            let use = self.use
-            entries.append(.section("Shortcuts", shortcuts.map { shortcut in
-                .button(shortcut.label, systemImage: shortcut.pinned ? "pin" : "text.bubble") { use(shortcut) }
-            }))
-        }
-        return entries
     }
 }

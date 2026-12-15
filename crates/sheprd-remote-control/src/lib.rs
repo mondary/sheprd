@@ -10,10 +10,13 @@ mod apns;
 pub mod app;
 #[cfg(feature = "server")]
 mod auth;
+pub mod bots;
 pub mod control;
 pub mod core_target;
 #[cfg(feature = "server")]
 pub mod desktop;
+#[cfg(feature = "disk")]
+pub mod disk;
 mod error;
 #[cfg(feature = "server")]
 pub mod fleet;
@@ -24,7 +27,10 @@ mod load;
 #[cfg(feature = "server")]
 mod native;
 #[cfg(feature = "server")]
+pub mod ops;
+#[cfg(feature = "server")]
 mod push;
+pub mod recording;
 #[cfg(feature = "server")]
 mod relay;
 pub mod relay_label;
@@ -33,11 +39,17 @@ pub mod server;
 #[cfg(feature = "server")]
 pub mod sharing;
 #[cfg(feature = "server")]
+pub mod signing;
+#[cfg(feature = "server")]
 mod ssh_access;
 #[cfg(feature = "server")]
 mod tls;
 #[cfg(feature = "server")]
+mod vault;
+#[cfg(feature = "server")]
 mod web;
+#[cfg(feature = "server")]
+mod web_share;
 
 pub use error::{Error, Result};
 /// `sheprd-remote-control relays --offer`: relays another computer shares.

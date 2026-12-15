@@ -37,6 +37,9 @@ pub(super) struct Settings {
     pub(super) focus_follows_mouse: Option<bool>,
     pub(super) github: GitHubConfig,
     pub(super) gitlab: GitLabConfig,
+    /// Legacy `[greptile]`, read only while `[reviews]` is absent.
+    #[cfg(feature = "reviews")]
+    pub(super) greptile: Option<sheprd_review::LegacyGreptileConfig>,
     pub(super) herdr_2_scrollback: Option<usize>,
     pub(super) herdr_2_terminals: Option<bool>,
     pub(super) keep_selection_after_copy: Option<bool>,
@@ -61,6 +64,10 @@ pub(super) struct Settings {
     pub(super) record_capacity: Option<bool>,
     pub(super) remote: RemoteConfig,
     pub(super) remove_merged_worktrees: Option<bool>,
+    #[cfg(feature = "reviews")]
+    pub(super) reviews: Option<ReviewsConfig>,
+    pub(super) scrollbar_grab_width: ScrollbarGrabWidth,
+    pub(super) scrollbar_width: ScrollbarWidth,
     pub(super) show_agents: Option<bool>,
     pub(super) show_agents_header: Option<bool>,
     pub(super) show_changes_panel: Option<bool>,
@@ -84,6 +91,7 @@ pub(super) struct Settings {
     pub(super) ssh: SshConfig,
     pub(super) status_bar: StatusBar,
     pub(super) status_icons: Option<status_icons::SavedIcons>,
+    pub(super) suggestions: crate::suggestions::SuggestionsConfig,
     pub(super) tab_labels: TabLabels,
     pub(super) tab_layout: TabLayoutMode,
     pub(super) tabs: FontSettings,
@@ -94,6 +102,7 @@ pub(super) struct Settings {
     pub(super) undo_close_tab: undo_close::UndoCloseTabSettings,
     pub(super) updates: UpdatesConfig,
     pub(super) usage: crate::usage::UsageConfig,
+    pub(super) use_xwayland: bool,
     pub(super) worktrees: worktrees::WorktreeSettings,
     pub(super) zen: zen::ZenSettings,
     // keep-sorted end

@@ -6,13 +6,13 @@
 
 use sheprd_remote_control::{
     app::{
-        enroll, favorites, presence, push_status, read, relay_enroll, relay_info, share, shortcuts,
-        tags,
+        enroll, favorites, presence, pull_requests, push_status, read, relay_enroll, relay_info,
+        share, shortcuts, tags,
     },
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
-    shared_relays,
+    shared_relays, sharing, signing,
 };
 use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -27,6 +27,7 @@ fn main() -> ExitCode {
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
         Ok(Invocation::Enroll { state_dir }) => return host(state_dir, run_enroll),
+        Ok(Invocation::Call { name }) => return call(&name),
         Ok(Invocation::RelayEnroll { state_dir }) => {
             return host(state_dir, |state_dir| {
                 let mut text = String::new();
@@ -41,6 +42,15 @@ fn main() -> ExitCode {
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
                 None => Ok(()),
+            });
+        }
+        Ok(Invocation::PullRequests { state_dir }) => {
+            // As `push-status`: nothing printed when no daemon answers.
+            return host(state_dir, |state_dir| {
+                match pull_requests::read(state_dir) {
+                    Some(shown) => print_json(&shown),
+                    None => Ok(()),
+                }
             });
         }
         Ok(Invocation::RelayInfo { state_dir }) => {
@@ -60,6 +70,7 @@ fn main() -> ExitCode {
                 }
             });
         }
+        Ok(Invocation::ShareOpen) => return share_open(),
         Ok(Invocation::Presence {
             state_dir,
             device,
@@ -164,6 +175,10 @@ fn main() -> ExitCode {
                     fleet::run_scrub(state_dir)?;
                     print_json(&serde_json::json!({ "scrubbed": true }))
                 }
+                FleetAction::Checkpoint => {
+                    let pruned = fleet::run_checkpoint(state_dir)?;
+                    print_json(&serde_json::json!({ "pruned": pruned }))
+                }
             });
         }
         Ok(Invocation::DesktopPair {
@@ -188,6 +203,8 @@ fn main() -> ExitCode {
         Ok(Invocation::RelayBroker { state_dir }) => {
             return desktop::run_broker(state_dir.as_deref());
         }
+        Ok(Invocation::SignGit(args)) => return signing::helper::run(&args),
+        Ok(Invocation::SigningKey) => return signing::helper::print_key(),
         Ok(Invocation::Help) => {
             print!("{}", server::USAGE);
             return ExitCode::SUCCESS;
@@ -304,6 +321,23 @@ fn print_json(value: &impl serde::Serialize) -> sheprd_remote_control::Result<()
     Ok(())
 }
 
+/// `share-open`: the link comes on stdin, as its fragment is the secret.
+/// Failures print one line without the link or its causes, which could
+/// quote it, and exit with the code the error names.
+fn share_open() -> ExitCode {
+    let opened = sharing::open::read_link(std::io::stdin().lock())
+        .and_then(|link| sharing::open::run(&link));
+    let error = match opened {
+        Ok(opened) => match print_json(&opened) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => return fail(&error),
+        },
+        Err(error) => error,
+    };
+    eprintln!("herdr-remote: share-open: {error}");
+    ExitCode::from(error.exit_code())
+}
+
 /// Prints `error` with its causes and fails.
 fn fail(error: &dyn std::error::Error) -> ExitCode {
     let mut message = error.to_string();
@@ -314,4 +348,22 @@ fn fail(error: &dyn std::error::Error) -> ExitCode {
     }
     eprintln!("herdr-remote: {message}");
     ExitCode::FAILURE
+}
+
+/// `call NAME`: one operation for a client's `Link`. The reply, an answer or
+/// a refusal, is always printed; only a broken pipe fails the command.
+fn call(name: &str) -> ExitCode {
+    let mut request = Vec::new();
+    if std::io::stdin()
+        .take(sheprd_remote_control::ops::MAX_REQUEST)
+        .read_to_end(&mut request)
+        .is_err()
+    {
+        return ExitCode::FAILURE;
+    }
+    let reply = sheprd_remote_control::ops::call(name, &request);
+    match std::io::Write::write_all(&mut std::io::stdout().lock(), &reply) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
 }

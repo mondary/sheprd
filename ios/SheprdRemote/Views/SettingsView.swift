@@ -7,10 +7,11 @@ import UIKit
 /// computer's page, and a problem shows once, on top.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    /// In a phone's account sheet, headed by its quick section.
+    var account = false
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
-    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
     @AppStorage(LinkOpening.key) private var linkOpening = LinkOpening.sheprd
     #if DEBUG
     @State private var showingComputers = false
@@ -18,10 +19,12 @@ struct SettingsView: View {
     @State private var showingGitHub = false
     @State private var showingProviders = false
     @State private var showingNotifications = false
+    @State private var showingSigning = false
     #endif
 
     var body: some View {
         List {
+            if account { AccountQuickSections() }
             // The relay's error comes first and opens its controls. A
             // registration copies it into `tokens.lastError`, so the last
             // problem shows only when it says something else.
@@ -44,8 +47,14 @@ struct SettingsView: View {
                 SettingsLink("Fleet", symbol: "point.3.connected.trianglepath.dotted", color: .indigo, value: fleetSummary, page: .fleet)
                 SettingsLink("Relays", symbol: "antenna.radiowaves.left.and.right", color: .teal,
                              value: "\(model.savedRelays.relays.count)", page: .relays)
+                NavigationLink { BotsView(device: nil) } label: { Label("Shared Bots", systemImage: "person.2") }
                 GitHubSettingsRow()
                 ProvidersSettingsRow()
+                NavigationLink {
+                    MCPSettings().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("MCP") } icon: { SettingsIcon(symbol: "link", color: .teal) }
+                }
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)
@@ -63,7 +72,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 NavigationLink {
-                    FontSettingsView(appFont: $appFont, textSize: $textSize)
+                    FontSettingsView().makesRoomForConnectionToast().raisesSheet()
                 } label: {
                     LabeledContent {
                         Text(appFont.title)
@@ -78,17 +87,37 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
+                // Not an `AgentSettingsPage`: agents do not open the vault.
+                NavigationLink {
+                    VaultView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
+                }
+                .accessibilityIdentifier("vault")
+                // As the vault: no agent sets up what approves its commits.
+                NavigationLink {
+                    SigningSettingsView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("Commit Signing") } icon: { SettingsIcon(symbol: "signature", color: .green) }
+                }
+                .accessibilityIdentifier("signing")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }
             DeveloperSettingsSection()
+            FeedbackSection()
             Section {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                NavigationLink {
+                    ChangelogView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    LabeledContent("Version", value: MobileRelease.versionName)
+                }
+                .accessibilityHint("Show changelog")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: AgentSettingsPage.self) { page in
-            AgentSettingsDestination(page: page).makesRoomForConnectionToast()
+            AgentSettingsDestination(page: page).makesRoomForConnectionToast().raisesSheet()
         }
         #if DEBUG
         .navigationDestination(isPresented: $showingComputers) { ComputersSettingsView().makesRoomForConnectionToast() }
@@ -97,10 +126,12 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
-        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .navigationDestination(isPresented: $showingProviders) { UsageScreen().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
+        .navigationDestination(isPresented: $showingSigning) { SigningSettingsView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openSigning") { showingSigning = true } }
         #endif
     }
 
@@ -115,20 +146,6 @@ struct SettingsView: View {
     }
 }
 
-/// A row icon in a colored rounded square, as the system's Settings draws.
-struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
-    }
-}
 
 /// One of the hub's rows: an icon, a title, a value, and the page it opens.
 private struct SettingsLink: View {
@@ -158,6 +175,36 @@ private struct SettingsLink: View {
     }
 }
 
+/// A review for the App Store, or a problem for GitHub, whenever the person
+/// has one in mind: the rating prompt itself comes rarely (`ReviewPrompt`).
+private struct FeedbackSection: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Section {
+            row("Rate Sheprd", symbol: "star.fill", color: .yellow) {
+                // The App Store app, not the in-app browser.
+                UIApplication.shared.open(AppFeedback.reviewURL)
+            }
+            row("Report a Problem", symbol: "ladybug.fill", color: .green) {
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                let device = UIDevice.current
+                if let url = AppFeedback.issueURL(version: version, system: "\(device.systemName) \(device.systemVersion)") {
+                    openURL(url)
+                }
+            }
+        } footer: {
+            Text("Problems open as public GitHub issues.")
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, symbol: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(title).foregroundStyle(Color.primary) } icon: { SettingsIcon(symbol: symbol, color: color) }
+        }
+    }
+}
+
 /// The one problem Settings shows, above everything else.
 private struct ProblemRow: View {
     let title: String
@@ -177,8 +224,8 @@ private struct ProblemRow: View {
 
 /// Settings > Font & Text Size: live-previewed system & geek monospace fonts plus text scaling.
 private struct FontSettingsView: View {
-    @Binding var appFont: AppFont
-    @Binding var textSize: AppTextSize
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
+    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
 
     var body: some View {
         List {

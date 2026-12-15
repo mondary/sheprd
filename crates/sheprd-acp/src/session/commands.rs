@@ -55,12 +55,31 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadMedia { id: media_id } = command {
+            self.load_media(conn, id, media_id);
+            return;
+        }
+        if let Command::LoadOutline { before } = command {
+            self.load_outline(conn, id, before);
+            self.send_to(
+                conn,
+                sheprd_chat_protocol::ServerMessage::Ack { id, rejected: None },
+            );
+            return;
+        }
         if let Some((_, rejected)) = self.handled.iter().find(|(handled, _)| *handled == id) {
             let rejected = *rejected;
             return self.send_to(
                 conn,
                 sheprd_chat_protocol::ServerMessage::Ack { id, rejected },
             );
+        }
+        if let Command::SyncHandoff { thread, locked } = command {
+            let result = self.sync_handoff(thread, locked);
+            return self.ack(conn, id, result.err());
+        }
+        if self.transcript.read_only {
+            return self.ack(conn, id, Some(Rejection::NotReady));
         }
         match self.guest_command(conn, id, &command) {
             Some(Some(rejected)) => return self.ack(conn, id, Some(rejected)),
@@ -69,6 +88,71 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::BoundPrompt {
+                endpoint,
+                key,
+                idle_only,
+                text,
+            } => {
+                // No other command can run between this check and prompt().
+                // Also refuse mode changes awaiting an agent response.
+                let binding =
+                    sheprd_chat_protocol::automation::chat_key(&endpoint, &self.transcript);
+                if binding.as_deref() != Some(key.as_str())
+                    || self.pending_switch.is_some()
+                    || self.pending.values().any(|p| {
+                        matches!(
+                            p,
+                            Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
+                        )
+                    })
+                    || self.transcript.auth.is_some()
+                    || !self.ready
+                    || self.carrying()
+                    || !matches!(self.transcript.status, Status::Idle | Status::Working)
+                {
+                    Err(Rejection::NotReady)
+                } else if idle_only
+                    && (self.turn.is_some()
+                        || self.transcript.status != Status::Idle
+                        || self.transcript.is_blocked()
+                        || !self.transcript.queued.is_empty())
+                {
+                    Err(Rejection::WatchBusy)
+                } else {
+                    self.prompt(id, text, vec![], None)
+                }
+            }
+            Command::DeliverPrompt {
+                target,
+                draft_editor,
+                text,
+                attachments,
+                origin,
+            } => {
+                if !target.matches(&self.transcript, self.cursor())
+                    || text.trim_start().starts_with('/')
+                {
+                    Err(Rejection::NotReady)
+                } else {
+                    // Never clear a newer draft (including identical words
+                    // typed by another client) on delayed delivery.
+                    let clear = draft_editor.filter(|editor| {
+                        self.transcript
+                            .draft
+                            .as_ref()
+                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                    });
+                    let result = self.prompt(id, text, attachments, Some(origin));
+                    if result.is_ok()
+                        && let Some(editor) = clear
+                    {
+                        let _ = self.set_draft(String::new(), editor);
+                    }
+                    result
+                }
+            }
+            Command::Inbox { edit } => self.edit_inbox(edit),
             Command::Prompt {
                 text,
                 attachments,
@@ -82,26 +166,93 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_question(permission, answers),
             Command::SetMode { id } => self.set_mode(id),
             Command::SetOption { id, value } => self.set_option(id, &value),
+            Command::EditQueued {
+                id,
+                edit_token,
+                text,
+                keep,
+                attachments,
+            } => self.edit_queued(id, edit_token, text, &keep, attachments),
+            Command::AnswerWithFile {
+                permission,
+                file_token,
+                text,
+                attachment,
+            } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id } => self.unqueue(id),
             Command::SendNow { id } => self.send_now(id),
+            Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
                 Ok(())
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
             Command::SetAgent { agent } => self.set_agent(agent),
+            Command::SwitchAgent {
+                agent,
+                model,
+                when_idle,
+            } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
+            Command::Restart => self.restart_stopped(),
+            Command::ShowComponent { id, source } => self.show_component(&id, &source),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
-            // Taken by `LoadHistory` or `guest_command` above.
-            Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
+            Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
+            Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
+            Command::SyncHandoff { .. } => Err(Rejection::Unsupported),
+            // Answered above.
+            Command::LoadHistory { .. }
+            | Command::LoadMedia { .. }
+            | Command::LoadOutline { .. }
+            | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
         self.ack(conn, id, rejected);
+    }
+
+    fn sync_handoff(
+        &mut self,
+        id: sheprd_chat_protocol::thread::ThreadId,
+        locked: bool,
+    ) -> Result<(), Rejection> {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        if self.transcript.thread.as_ref().map(|t| t.id) != Some(id) {
+            return Err(Rejection::NotReady);
+        }
+        let keep = self.keep.as_ref().ok_or(Rejection::NotReady)?;
+        let fence = continuation::read(&keep.dir, id).map_err(|_| Rejection::NotReady)?;
+        if locked
+            != matches!(
+                fence,
+                Some(Fence::Preparing { .. } | Fence::Moved { .. } | Fence::Receiving { .. })
+            )
+        {
+            return Err(Rejection::NotReady);
+        }
+        if let Some(Fence::Preparing { last, .. }) = fence {
+            if !continuation::idle(&self.transcript)
+                || self.transcript.last_entry_id() != Some(last)
+                || !self.ready
+                || self.carrying()
+                || self.turn.is_some()
+            {
+                return Err(Rejection::NotReady);
+            }
+            self.keep_entries();
+            if self.keep.is_none() {
+                return Err(Rejection::NotReady);
+            }
+        }
+        if self.transcript.read_only != locked {
+            self.transcript.read_only = locked;
+            self.replace_snapshot();
+        }
+        Ok(())
     }
 
     pub(super) fn prompt(
@@ -111,6 +262,9 @@ impl<R: FnMut(Update)> Session<R> {
         attachments: Vec<Attachment>,
         origin: Option<Origin>,
     ) -> Result<(), Rejection> {
+        if self.transcript.read_only {
+            return Err(Rejection::NotReady);
+        }
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(Rejection::EmptyPrompt);
         }
@@ -123,9 +277,16 @@ impl<R: FnMut(Update)> Session<R> {
         if text.len() > MAX_PROMPT_SIZE {
             return Err(Rejection::PromptTooLong);
         }
+        if attachments.is_empty()
+            && origin.as_ref().is_none_or(|o| o.guest.is_none())
+            && self.pod_command(&text)
+        {
+            return Ok(());
+        }
         if !self.transcript.status.accepts_prompts() {
             return Err(Rejection::NotReady);
         }
+        self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {
             if !self.restarts() {
@@ -141,6 +302,10 @@ impl<R: FnMut(Update)> Session<R> {
             }
             let mut queued = self.transcript.queued.clone();
             queued.push(Queued {
+                edit_token: origin
+                    .as_ref()
+                    .is_none_or(|o| o.guest.is_none())
+                    .then(CommandId::random),
                 guest: origin.as_ref().and_then(|origin| origin.guest.clone()),
                 attachments,
                 id,
@@ -201,7 +366,28 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
-        let note = self.context.before_prompt(origin, text);
+        // An agent runs one of its slash commands only when the prompt
+        // starts with it: the note and handoff wait for the next prompt.
+        // A guest's command keeps the note that marks it as a guest's.
+        // The pod has no separate model. A question goes to this chat
+        // with the current pod observations and normal turn semantics.
+        let question = text
+            .trim()
+            .strip_prefix("/pod ")
+            .filter(|_| guest.is_none() && self.pod.as_ref().is_some_and(|pod| pod.enabled));
+        let command = question.is_none() && guest.is_none() && self.runs_command(text);
+        let note = if command {
+            None
+        } else {
+            let pod = if guest.is_none() && starts_turn {
+                let note = self.pod_context();
+                self.poll_pod(std::time::Instant::now(), true);
+                note
+            } else {
+                None
+            };
+            self.context.with_pod(origin, text, pod.as_deref())
+        };
         if let Some(note) = &note {
             let block = wire::ContentBlock::Text(wire::TextContent::new(note));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -209,7 +395,9 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        let handoff = starts_turn.then(|| self.thread.take_handoff()).flatten();
+        let handoff = (starts_turn && !command)
+            .then(|| self.thread.take_handoff())
+            .flatten();
         if let Some(handoff) = &handoff {
             let block = wire::ContentBlock::Text(wire::TextContent::new(handoff));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -227,7 +415,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !text.trim().is_empty() {
             let text = match &guest {
                 Some(guest) => self.context.guest_words(guest, text),
-                None => text.to_owned(),
+                None => match question {
+                    Some(question) => format!("About our virtual pod: {question}"),
+                    None => text.to_owned(),
+                },
             };
             let block = wire::ContentBlock::Text(wire::TextContent::new(text));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -236,13 +427,18 @@ impl<R: FnMut(Update)> Session<R> {
             blocks.push(block);
         }
         let mut images = Vec::new();
+        let mut by_path = Vec::new();
         for (path, item) in prepared {
+            if item.image.is_none() {
+                by_path.push(std::path::PathBuf::from(path));
+            }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
                 hook_parts.push(part);
             }
             blocks.push(item.block);
         }
+        self.share_files(by_path, text);
         Some(Outgoing {
             blocks,
             files: attachments.len(),
@@ -253,6 +449,34 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         })
+    }
+
+    /// Keeps the model and thinking level this turn runs with in the credit
+    /// ledger, so what each costs in plan credit can be told apart later.
+    fn record_turn_settings(&self, session: &wire::SessionId) {
+        use sheprd_chat_protocol::OptionCategory;
+        let choice = |category| self.transcript.current_choice(category).map(str::to_owned);
+        crate::credit::record(sheprd_traces::credit::TurnSetting {
+            at: i64::try_from(crate::session::now_ms()).unwrap_or(i64::MAX),
+            agent: self.transcript.agent.clone(),
+            session: session.0.to_string(),
+            model: choice(OptionCategory::Model),
+            effort: choice(OptionCategory::ThoughtLevel),
+        });
+    }
+
+    /// Whether `text` runs one of the slash commands the agent offers.
+    pub(super) fn runs_command(&self, text: &str) -> bool {
+        let Some(rest) = text.trim_start().strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        !name.is_empty()
+            && self
+                .transcript
+                .commands
+                .iter()
+                .any(|command| command.name == name)
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
@@ -274,13 +498,21 @@ impl<R: FnMut(Update)> Session<R> {
             shown,
         } = outgoing;
         self.show_prompt(&shown, files, sent, images, guest.clone());
-        let request = wire::PromptRequest::new(session, blocks);
+        let request = wire::PromptRequest::new(session.clone(), blocks);
         if self.request("session/prompt", &request, Pending::Prompt) {
-            // Only a prompt the agent received names the chat and starts
-            // the conversation a later agent is handed.
+            // Queueing starts the local record. Only the agent's response
+            // can retire the durable copy of an incoming handoff.
+            let handed_over = handoff.is_some();
             self.thread.prompted(&shown, guest.as_ref(), handoff);
+            self.record_turn_settings(&session);
             self.keep_started(&shown);
+            if handed_over {
+                self.keep_entries();
+            }
             (self.report)(Update::Prompt(shown));
+            if let Some(pod) = self.pod.as_mut() {
+                pod.recording = guest.is_none();
+            }
             self.turn = Some(self.next_request);
             self.watchdog.start(std::time::Instant::now());
             self.emit(Change::Turn {
@@ -430,6 +662,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {
+        self.wake();
         if !self.ready {
             return self.defer_mode(mode);
         }
@@ -450,6 +683,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn set_option(&mut self, id: String, value: &OptionValue) -> Result<(), Rejection> {
+        self.wake();
         if !self.ready {
             return self.defer_option(id, value.clone());
         }
@@ -506,7 +740,7 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    fn upsert_rail_panel(
+    pub(super) fn upsert_rail_panel(
         &mut self,
         panel: sheprd_chat_protocol::RailPanel,
     ) -> Result<(), Rejection> {
@@ -521,13 +755,14 @@ impl<R: FnMut(Update)> Session<R> {
         if !exists && self.transcript.rail_panels.len() >= sheprd_chat_protocol::MAX_RAIL_PANELS {
             return Err(Rejection::TooManyRailPanels);
         }
+        self.list_merge_targets(&panel)?;
         self.emit(Change::RailPanelUpsert {
             panel: Box::new(panel),
         });
         Ok(())
     }
 
-    fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+    pub(super) fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
         if !sheprd_chat_protocol::rail::valid_id(id) {
             return Err(Rejection::InvalidRailPanel);
         }
@@ -538,6 +773,25 @@ impl<R: FnMut(Update)> Session<R> {
             .any(|panel| panel.id == id)
         {
             self.emit(Change::RailPanelRemove { id: id.to_owned() });
+        }
+        Ok(())
+    }
+
+    fn upsert_worktree_rail_panel(
+        &mut self,
+        panel: sheprd_chat_protocol::WorktreeRailPanel,
+    ) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.upsert(&panel)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+        Ok(())
+    }
+
+    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.remove(id)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }
@@ -578,6 +832,85 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(option) = option {
             self.resolve(permission, Some(&option));
         }
+    }
+
+    fn answer_with_file(
+        &mut self,
+        permission: PermissionId,
+        token: CommandId,
+        text: &str,
+        attachment: &Attachment,
+    ) -> Result<(), Rejection> {
+        let question = self
+            .transcript
+            .permissions
+            .iter()
+            .find(|p| p.id == permission)
+            .and_then(|p| p.question.as_ref())
+            .filter(|q| q.file_token == Some(token))
+            .ok_or(Rejection::UnknownPermission)?;
+        if question.options.iter().any(|o| o.label == text.trim()) {
+            return Err(Rejection::InvalidAnswer);
+        }
+        if !crate::files::readable(attachment) {
+            return Err(Rejection::UnknownFile);
+        }
+        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
+        self.answer_question(permission, vec![answer.trim().to_owned()])
+    }
+
+    // Validate and publish in one session event. Never dequeue or start a
+    // new turn, even if the original ran while the editor was open.
+    fn edit_queued(
+        &mut self,
+        id: CommandId,
+        token: CommandId,
+        text: String,
+        keep: &[usize],
+        added: Vec<Attachment>,
+    ) -> Result<(), Rejection> {
+        let mut queued = self.transcript.queued.clone();
+        let total: usize = queued.iter().map(|q| q.text.len()).sum();
+        let row = queued
+            .iter_mut()
+            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
+            .ok_or(Rejection::UnknownQueued)?;
+        if text.trim_start().starts_with('/') {
+            return Err(Rejection::Unsupported);
+        }
+        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
+            return Err(Rejection::EmptyPrompt);
+        }
+        if text.len() > MAX_PROMPT_SIZE {
+            return Err(Rejection::PromptTooLong);
+        }
+        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
+            return Err(Rejection::QueueFull);
+        }
+        if keep.len() + added.len() > MAX_ATTACHMENTS {
+            return Err(Rejection::TooManyAttachments);
+        }
+        if !keep.windows(2).all(|w| w[0] < w[1]) {
+            return Err(Rejection::UnknownFile);
+        }
+        let mut files = keep
+            .iter()
+            .map(|&index| {
+                row.attachments
+                    .get(index)
+                    .cloned()
+                    .ok_or(Rejection::UnknownFile)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        files.extend(added);
+        if !files.iter().all(crate::files::readable) {
+            return Err(Rejection::UnknownFile);
+        }
+        row.attachments = files;
+        row.text = text;
+        row.edit_token = Some(CommandId::random());
+        self.queue_changed(queued);
+        Ok(())
     }
 
     fn unqueue(&mut self, id: CommandId) -> Result<(), Rejection> {

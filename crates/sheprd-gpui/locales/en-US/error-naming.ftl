@@ -1,7 +1,5 @@
 # Why an agent gave a rename dialog no name.
 
-# $agent is the agent that was asked, such as Claude or Codex.
-error-naming-blocked = { $agent } is waiting for an answer; reply to it first
 # $error is herdr-core's own message.
 error-naming-core = Cannot reach herdr-core: { $error }
 error-naming-empty = Nothing has been said or shown here yet

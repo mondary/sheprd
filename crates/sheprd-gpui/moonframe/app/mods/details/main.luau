@@ -6,6 +6,9 @@ local file_icon = use "sheprd-file-icon"
 -- One line per row, whether a folder, a file or a change, so the list keeps
 -- the same rhythm from top to bottom.
 local ROW = 22
+
+-- The lift of the selected row, as the Agents panel lifts its selected card.
+local LIFT_SHADOW = "0 1px 2px #0000000f, 0 3px 10px #00000014"
 local TAG_COLORS = { "#6366f1", "#0d9488", "#c026d3", "#d97706", "#2563eb", "#db2777" }
 
 -- Preserve the existing graph and colour its ref labels as rounded pills.
@@ -578,14 +581,10 @@ local function agent_card(agent: any, theme: any)
 	local activity = agent_activity(agent, title)
 	local focused = agent.focused == true
 	local blocked = status == "blocked"
-	local border_color = if focused
-		then (theme.accent or theme.muted)
-		elseif blocked and theme.danger then `{theme.danger}66`
+	local border_color = if blocked and theme.danger then `{theme.danger}66`
 		elseif theme.sidebar then `{theme.sidebar}00`
 		else nil
-	local background = if focused
-		then (if theme.foreground then `{theme.foreground}14` else theme.active)
-		else nil
+	local background = if focused then (theme.background or theme.active) else nil
 	return ui.column {
 		class = "details-agent",
 		selected = focused,
@@ -601,6 +600,7 @@ local function agent_card(agent: any, theme: any)
 			border = "all",
 			border_color = border_color,
 			background = background,
+			shadow = if focused then LIFT_SHADOW else nil,
 		},
 		ui.row {
 			align = "center",
@@ -668,6 +668,51 @@ local function agents_pane(agents: { any }, focused: any, theme: any)
 	}
 end
 
+local CI_MARKS = { success = "✓", danger = "✕", accent = "◌", muted = "–" }
+
+local function ci_color(tone: string?, theme: any): string
+	return theme[tone or "muted"] or theme.muted or "muted-foreground"
+end
+
+-- CI on the default branch when the focused worktree has it out: the newest
+-- commit's run and each check that failed or still runs. Sheprd opens the
+-- links (`open_main_ci`), from its own copy of what is shown here.
+local function ci_block(ci: any, theme: any)
+	if not ci then return false end
+	local rows = {
+		ui.row {
+			align = "center", gap = "small", shrink = false,
+			style = { padding = { x = 8, y = 4 } },
+			ui.text { ci.title, weight = "semibold" },
+			ui.spacer(),
+			ui.text { ci.summary, size = "small", style = { color = ci_color(ci.tone, theme) } },
+		},
+	}
+	local commit = list_row()
+	commit.class = "details-ci-commit"
+	commit.msg, commit.to = { open_main_ci = true }, "provider:sheprd"
+	commit.tooltip = "Open the runs on GitHub"
+	table.insert(commit, ui.text { CI_MARKS[ci.tone] or "–", style = { color = ci_color(ci.tone, theme) } })
+	table.insert(commit, ui.row { grow = true, ui.text { ci.headline, truncate = true } })
+	table.insert(commit, ui.text { ci.short_oid, size = "small", tone = "muted", style = { font = "mono" } })
+	table.insert(rows, commit)
+	for index, check in ci.checks do
+		if index > 8 then
+			table.insert(rows, ui.text { `+{#ci.checks - 8} more`, size = "small", tone = "muted", style = { padding = { x = 8 } } })
+			break
+		end
+		local row = list_row()
+		row.class = "details-ci-check"
+		if check.url then
+			row.msg, row.to = { open_main_ci = true, check = index }, "provider:sheprd"
+		end
+		table.insert(row, ui.text { CI_MARKS[check.tone] or "–", size = "small", style = { color = ci_color(check.tone, theme), padding = { left = 12 } } })
+		table.insert(row, ui.text { check.name, size = "small", truncate = true })
+		table.insert(rows, row)
+	end
+	return ui.column { class = "sheprd-ci", shrink = false, gap = "none", table.unpack(rows) }
+end
+
 return mod {
 	subscribe = { "provider/gitcounts", "provider/files", "provider/sheprd_details", "provider/material" },
 	init = function(previous)
@@ -728,6 +773,7 @@ return mod {
 				if focused then size_pill(focused.project_size, sheprd.project_size) else false,
 			},
 			shared_notice(focused),
+			ci_block(sheprd.main_ci, theme),
 			-- The Git split stays mounted behind Files and Sessions, and
 			-- through a checkout's reload, so its divider keeps its size.
 			-- The other tabs cover it with an opaque sheet: replacing it

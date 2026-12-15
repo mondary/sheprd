@@ -9,7 +9,7 @@
 //!
 //! A page starts [`PAGE_HEIGHT`] tall and then fits what it holds, between
 //! [`MIN_HEIGHT`] and [`MAX_HEIGHT`], scrolling past that: a script the app
-//! adds reports its height. What its `herdr.send` gives waits on the page's
+//! adds reports its height. What its `sheprd.send` gives waits on the page's
 //! bar until the person adds it to the chat's message box (`posted`).
 //!
 //! A page in a message lies beneath the window's drawing on macOS, so the
@@ -23,6 +23,7 @@
 
 mod error;
 mod posted;
+mod preview;
 
 pub(crate) use error::Error;
 
@@ -68,9 +69,19 @@ pub(crate) struct ChatPage {
     pub(crate) id: TabId,
     /// How tall it draws, from what it last reported.
     pub(crate) height: f32,
-    /// The last result it sent with `herdr.send`, as message-box text,
+    /// The last result it sent with `sheprd.send`, as message-box text,
     /// until the person adds it.
     pub(crate) result: Option<String>,
+    /// The copy it loads, whose bytes name it in the Library.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "linux")),
+        expect(dead_code, reason = "only macOS and Linux capture page previews")
+    )]
+    pub(crate) file: Option<PathBuf>,
+    /// Whether it has said how tall it is, so it has laid out.
+    pub(crate) sized: bool,
+    /// Whether a picture of it for its Library preview was asked for.
+    pub(crate) previewed: bool,
 }
 
 impl ChatPage {
@@ -80,6 +91,9 @@ impl ChatPage {
             id,
             height: PAGE_HEIGHT,
             result: None,
+            file: None,
+            sized: false,
+            previewed: false,
         }
     }
 
@@ -242,7 +256,10 @@ impl SheprdWindow {
             self.close_chat_page(id);
             return;
         };
-        pane.pages.push(ChatPage::new(key, id));
+        pane.pages.push(ChatPage {
+            file: Some(path),
+            ..ChatPage::new(key, id)
+        });
         pane.remeasure(key.entry);
         let oldest = (pane.pages.len() > MAX_LIVE).then(|| pane.pages.remove(0));
         if let Some(oldest) = oldest {
@@ -266,34 +283,41 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
+    pub(crate) fn chat_menu_covers_page(&self, id: TabId) -> bool {
+        id.is_panel()
+            && self
+                .chats
+                .panes()
+                .any(|pane| pane.menu.is_some() && pane.pages.iter().any(|page| page.id == id))
+    }
+
     /// The chat pages to show this frame: those of chats on screen that the
     /// last frame drew, and on Windows/Linux drew whole.
-    pub(crate) fn shown_chat_pages(&self) -> Vec<TabId> {
+    pub(crate) fn shown_chat_pages(&self, cx: &gpui::App) -> Vec<TabId> {
+        let drawn = self.browser.drawn_pages();
+        let drawn = drawn.borrow();
+        // Most frames have no inline pages. Avoid walking the groups then.
+        if !drawn.keys().any(|id| id.is_panel()) {
+            self.chats.presented.borrow_mut().clear();
+            return Vec::new();
+        }
+        // Last frame's bounds can outlive a tab switch or a return to raw
+        // mode. Use the same visible panes as other chat visuals on both backends.
         let shown: Vec<TabId> = self
-            .chat_pages_on_screen()
-            .filter(|(id, height)| {
-                self.chat_page_drawn(*id)
-                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, *height))
+            .visible_chat_panes(cx)
+            .into_iter()
+            .filter_map(|pane| self.chats.pane(&pane))
+            .flat_map(|chat| &chat.pages)
+            .filter(|page| {
+                drawn
+                    .get(&page.id)
+                    .is_some_and(|bounds| crate::browser::chat_page_visible(*bounds, page.height))
             })
-            .map(|(id, _)| id)
+            .map(|page| page.id)
             .collect();
         self.chats.presented.replace(shown.clone());
         shown
-    }
-
-    /// The pages of the chats the frame on screen draws, with how tall
-    /// each draws.
-    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = (TabId, f32)> + '_ {
-        self.live
-            .surface
-            .as_ref()
-            .filter(|surface| surface.popup.is_none())
-            .into_iter()
-            .flat_map(|surface| surface.panes.iter())
-            .filter(|pane| !self.chats.raw(&pane.pane_id))
-            .filter_map(|pane| self.chats.pane(&pane.pane_id))
-            .filter(|chat| chat.available())
-            .flat_map(|chat| chat.pages.iter().map(|page| (page.id, page.height)))
     }
 }
 
@@ -316,14 +340,39 @@ fn read_page(path: &Path) -> Result<Vec<u8>, Error> {
 /// Writes a page to `index.html` in a folder of its own, named by what it
 /// holds, and returns the file. Blocks, so it runs off the UI thread.
 fn write_page(html: &[u8]) -> Result<PathBuf, Error> {
+    write_preview(html, "index.html")
+}
+
+/// Give an attachment the same isolation as an inline page. Its original
+/// directory can contain unrelated files, including other agents’ output.
+pub(crate) fn attachment_preview(path: &Path, len: u64) -> Result<PathBuf, Error> {
+    use std::io::Read as _;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::NotFile)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(len.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != len {
+        return Err(Error::TooLarge);
+    }
+    write_preview(&bytes, name)
+}
+
+pub(super) fn write_preview(bytes: &[u8], name: &str) -> Result<PathBuf, Error> {
     let root = private_folder("pages").ok_or(Error::Folder)?;
     let mut hasher = DefaultHasher::new();
-    html.hash(&mut hasher);
+    if name != "index.html" {
+        name.hash(&mut hasher);
+    }
+    bytes.hash(&mut hasher);
     let folder = root.join(format!("{:016x}", hasher.finish()));
     private_dir(&root)?;
     private_dir(&folder)?;
-    let file = folder.join("index.html");
-    std::fs::write(&file, html)?;
+    let file = folder.join(name);
+    std::fs::write(&file, bytes)?;
     Ok(file)
 }
 

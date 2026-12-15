@@ -1,7 +1,9 @@
 //! In-window persistent modals, runbooks, mini-diffs, secret-safe vault cards,
 //! spotlights, drop-zones, and inline chat interaction status chips.
 
-use super::{ActiveInteraction, InteractionStore, ParsedInteraction, Payload, vault};
+use super::{
+    ActiveInteraction, InteractionStore, ParsedInteraction, Payload, offered::SecretAnswer,
+};
 use crate::SheprdWindow;
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryId;
@@ -53,6 +55,20 @@ pub(super) fn card_keys(
 }
 
 impl SheprdWindow {
+    /// Whether an agent's card, such as a secret or one-time code prompt,
+    /// shows in this window now: what [`Self::render_agent_interactions`]
+    /// draws. Nothing the app draws of its own may cover one.
+    pub(crate) fn agent_interaction_shown(&self, window: &Window, cx: &App) -> bool {
+        self.menu.page.is_none()
+            && !self.zen_active()
+            && InteractionStore::try_global(cx).is_some_and(|store| {
+                !store
+                    .read(cx)
+                    .for_window(window.window_handle().window_id(), Instant::now())
+                    .is_empty()
+            })
+    }
+
     /// Renders the active persistent modal / runbook / mini-diff / spotlight
     /// overlay for this window (called from `append_overlays`).
     pub(crate) fn render_agent_interactions(
@@ -114,7 +130,7 @@ impl SheprdWindow {
                 format!("Action ready · {}", parsed.title)
             }
             super::EntryModalState::None => {
-                format!("{} · {}", parsed.directive.kind_name(), parsed.title)
+                format!("{} · {}", parsed.directive.name(), parsed.title)
             }
         };
         let pane_owned = pane_id.to_owned();
@@ -201,7 +217,7 @@ impl SheprdWindow {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let store = InteractionStore::global(cx);
                         let now = Instant::now();
-                        let volume = this.config.sound.volume;
+                        let volume = this.sound.cue_volume();
                         let win_id = window.window_handle().window_id();
                         let (workspace_label, workspace_root) =
                             this.workspace_info_for_pane(&pane_owned);
@@ -615,6 +631,7 @@ impl SheprdWindow {
                 let pane = item.source.pane_id.clone();
                 let item_workspace_root = item.workspace_root.clone();
                 let store_paste = store.clone();
+                let takes = item.takes_secret();
                 Some(
                     div()
                         .flex()
@@ -643,9 +660,10 @@ impl SheprdWindow {
                                 .text_color(rgb(0xffffff))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
+                                .when(takes, |button| button.cursor_pointer())
+                                .when(!takes, |button| button.opacity(0.5))
                                 .child("Inject from clipboard securely")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .when(takes, |button| button.on_click(cx.listener(move |this, _, _, cx| {
                                     let Some(raw) = cx.read_from_clipboard().and_then(|c| c.text())
                                     else {
                                         store_paste.update(cx, |s, cx| {
@@ -657,55 +675,19 @@ impl SheprdWindow {
                                         });
                                         return;
                                     };
-                                    let root = item_workspace_root.clone().or_else(|| {
-                                        pane.as_deref()
-                                            .and_then(|p| this.workspace_path_for_pane(p))
-                                    });
-                                    let key = key_owned.clone();
-                                    let dest = dest_owned.clone();
-                                    let item_id = item_id.clone();
-                                    let pane = pane.clone();
-                                    let store = store_paste.clone();
-                                    cx.spawn(async move |this, cx| {
-                                        let result = cx
-                                            .background_executor()
-                                            .spawn(async move {
-                                                let secret = vault::SecretValue::new(raw)?;
-                                                let parsed_dest = vault::parse_destination(&dest)?;
-                                                vault::inject(
-                                                    root.as_deref(),
-                                                    &key,
-                                                    &parsed_dest,
-                                                    &secret,
-                                                )
-                                            })
-                                            .await;
-                                        cx.update(|cx| match result {
-                                            Ok(receipt) => {
-                                                if let Some(pane) = pane.as_deref() {
-                                                    let _ = this.update(cx, |win, cx| {
-                                                        win.send_interaction_reply(
-                                                            pane,
-                                                            &receipt.summary,
-                                                            cx,
-                                                        );
-                                                    });
-                                                }
-                                                store.update(cx, |s, cx| {
-                                                    s.set_feedback(&item_id, receipt.summary);
-                                                    cx.notify();
-                                                });
-                                            }
-                                            Err(err) => {
-                                                store.update(cx, |s, cx| {
-                                                    s.set_feedback(&item_id, err.to_string());
-                                                    cx.notify();
-                                                });
-                                            }
-                                        });
-                                    })
-                                    .detach();
-                                })),
+                                    this.answer_secret(
+                                        store_paste.clone(),
+                                        SecretAnswer {
+                                            item_id: item_id.clone(),
+                                            key: key_owned.clone(),
+                                            dest: dest_owned.clone(),
+                                            pane: pane.clone(),
+                                            workspace_root: item_workspace_root.clone(),
+                                        },
+                                        raw,
+                                        cx,
+                                    );
+                                }))),
                         )
                         .into_any_element(),
                 )

@@ -29,6 +29,8 @@ const EXIT_UNBORN: i32 = 66;
 const EXIT_MISSING: i32 = 67;
 const EXIT_BRANCH: i32 = 68;
 const EXIT_BUSY: i32 = 69;
+const EXIT_CLAIMED: i32 = 70;
+const EXIT_UNCLAIMABLE: i32 = 71;
 
 /// Strict mode, a `PATH` that finds Git in a non-interactive SSH shell, Git
 /// without filesystem monitor hooks, and the checkout located by branch from
@@ -59,6 +61,41 @@ cd -- "$checkout"
     )
 }
 
+/// Who holds the checkout's write claim (`git::claim`) while a restore runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Claim {
+    /// The caller took it in Rust before running the script, as the host's
+    /// remote control does, so the script must not take it a second time.
+    Held,
+    /// The script takes it, on whichever host runs it: the desktop's
+    /// checkpoints dialog, locally or over SSH.
+    InScript,
+}
+
+/// Takes the checkout's write claim, the file lock `git::claim` takes, so a
+/// restore never runs during a commit or push, the desktop's or one the
+/// host's remote control makes for a phone, nor one during it. Perl's
+/// `flock`, or util-linux's where Perl is missing, locks the open file
+/// descriptor 9 shares with this shell, so the claim lasts until the script
+/// ends. Without either it refuses rather than run unclaimed.
+fn claim() -> String {
+    format!(
+        r#"git_dir=$(g rev-parse --absolute-git-dir) || exit {EXIT_NO_CHECKOUT}
+[ -n "$git_dir" ] || exit {EXIT_NO_CHECKOUT}
+exec 9>>"$git_dir"/{lock}
+claimed=127
+if command -v perl >/dev/null 2>&1; then
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 75' 2>/dev/null && claimed=0 || claimed=$?
+elif command -v flock >/dev/null 2>&1; then
+    flock -n -E 75 9 && claimed=0 || claimed=$?
+fi
+[ "$claimed" != 75 ] || exit {EXIT_CLAIMED}
+[ "$claimed" = 0 ] || exit {EXIT_UNCLAIMABLE}
+"#,
+        lock = shell_quote(crate::git::claim::LOCK),
+    )
+}
+
 /// Defines `capture LABEL STAMP KEEP`: snapshots the working tree, skips a
 /// snapshot identical to the latest one, then keeps only the newest `KEEP`.
 /// Leaves `$tree` (the working tree's tree) and `$tmp` (an index of it) set.
@@ -74,13 +111,14 @@ if [ -f "$index" ]; then cp "$index" "$tmp"; else rm -f "$tmp"; fi
 capture() {
     GIT_INDEX_FILE="$tmp" git -c core.fsmonitor=false add -A
     tree=$(GIT_INDEX_FILE="$tmp" git -c core.fsmonitor=false write-tree)
-    latest=$(g for-each-ref --count=1 --sort=-refname --format='%(objectname)' "$namespace")
-    if [ -n "$latest" ] \
+    latest_id=$(g for-each-ref --count=1 --sort=-refname --format='%(refname:lstrip=4)' "$namespace")
+    latest="$namespace$latest_id"
+    if [ -n "$latest_id" ] \
         && [ "$(g rev-parse "$latest^{tree}")" = "$tree" ] \
         && [ "$(g rev-parse "$latest^")" = "$head" ]; then
-        printf 'unchanged\n'
+        if [ "${4:-}" = baseline ]; then printf 'baseline %s\n' "$latest_id"; else printf 'unchanged\n'; fi
     else
-        commit=$(printf '%s\n\nHerdr-Branch: %s\n' "$1" "$branch" \
+        commit=$(printf '%s\n\nHerdr-Branch: %s\n%s' "$1" "$branch" "${5:-}" \
             | GIT_AUTHOR_NAME='Sheprd' GIT_AUTHOR_EMAIL='herdr-gpui@localhost' \
               GIT_COMMITTER_NAME='Sheprd' GIT_COMMITTER_EMAIL='herdr-gpui@localhost' \
               git -c core.fsmonitor=false commit-tree --no-gpg-sign -p "$head" "$tree")
@@ -95,8 +133,36 @@ capture() {
 
 /// Snapshot the checkout as a new checkpoint named `stamp`, keeping `keep`.
 pub(super) fn capture(checkout: &Checkout, label: &str, stamp: &str, keep: usize) -> String {
+    capture_at(
+        checkout,
+        label,
+        stamp,
+        keep,
+        &crate::checkpoint::turns::Boundary::Other,
+    )
+}
+
+pub(super) fn capture_at(
+    checkout: &Checkout,
+    label: &str,
+    stamp: &str,
+    keep: usize,
+    boundary: &crate::checkpoint::turns::Boundary,
+) -> String {
+    use crate::checkpoint::turns::Boundary;
+    let extra = match boundary {
+        Boundary::Other => String::new(),
+        Boundary::Start(_) => "baseline".to_owned(),
+        Boundary::End(link) => format!(
+            "end {}",
+            shell_quote(&format!(
+                "Sheprd-Turn: {:032x} {} {}\n",
+                link.key.chat, link.key.entry, link.before
+            ))
+        ),
+    };
     format!(
-        "{}{CAPTURE}capture {} {} {keep}\n",
+        "{}{CAPTURE}capture {} {} {keep} {extra}\n",
         prelude(checkout),
         shell_quote(&clean_label(label)),
         shell_quote(stamp),
@@ -132,6 +198,7 @@ pub(super) fn restore(
     label: &str,
     stamp: &str,
     keep: usize,
+    claim: Claim,
 ) -> String {
     format!(
         r#"{prelude}target=$(g rev-parse -q --verify "$namespace"{id}'^{{commit}}') || exit {EXIT_MISSING}
@@ -140,13 +207,17 @@ recorded=$(g log -1 --format=%B "$target" | sed -n 's/^{BRANCH_TRAILER}//p' | he
 for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
     [ ! -e "$(g rev-parse --git-path "$state")" ] || exit {EXIT_BUSY}
 done
-{CAPTURE}capture {label} {stamp} {keep}
+{claim}{CAPTURE}capture {label} {stamp} {keep}
 # The temporary index matches the working tree exactly, so a two-tree merge
 # moves every file to the checkpoint's and deletes those it did not have.
 GIT_INDEX_FILE="$tmp" git -c core.fsmonitor=false read-tree -m -u "$tree" "$target^{{tree}}"
 g reset -q "$target^"
 "#,
         prelude = prelude(checkout),
+        claim = match claim {
+            Claim::Held => String::new(),
+            Claim::InScript => self::claim(),
+        },
         id = shell_quote(id),
         label = shell_quote(&clean_label(label)),
         stamp = shell_quote(stamp),
@@ -227,7 +298,9 @@ pub(super) fn parse_list(output: &str) -> Result<Vec<Checkpoint>> {
         let branch = lines
             .find_map(|line| line.strip_prefix(BRANCH_TRAILER))
             .map(str::to_owned);
+        let turn = lines.find_map(crate::checkpoint::turns::parse_link);
         checkpoints.push(Checkpoint {
+            turn,
             id: id.to_owned(),
             created,
             label,
@@ -258,6 +331,8 @@ pub(super) fn classify(error: sheprd_client::Error) -> Error {
             Some(EXIT_MISSING) => return Error::Missing,
             Some(EXIT_BRANCH) => return Error::Branch,
             Some(EXIT_BUSY) => return Error::Busy,
+            Some(EXIT_CLAIMED) => return Error::Claimed,
+            Some(EXIT_UNCLAIMABLE) => return Error::Unclaimable,
             _ => {}
         }
     }

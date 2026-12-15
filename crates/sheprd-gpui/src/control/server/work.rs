@@ -1,4 +1,4 @@
-//! `notes`, `progress`, `worktree`, `space closed`, `checkpoint restore`,
+//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`, `checkpoint restore`,
 //! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
@@ -7,13 +7,14 @@
 //! branch, never by workspace ID, which does not survive a daemon restart.
 //! Flows that change things for real only open the app's own dialog, already
 //! pointed at that checkout; the user confirms them there.
+mod close;
 mod closed;
 mod flows;
 mod mute;
 mod notes;
 mod progress;
 mod remote;
-mod spaces;
+pub(super) mod spaces;
 #[cfg(test)]
 mod tests;
 mod worktrees;
@@ -43,15 +44,26 @@ pub(super) fn serve(
         ));
         return;
     }
+    let wait = op.wait_seconds();
     if let WorkOp::KeptCreate {
+        agent,
+        prompt,
         branch,
         backend,
         base,
+        cwd,
         yes: true,
     } = op
     {
-        let dialog = worktrees::Dialog::Create(branch, backend, base);
-        worktrees::create_now(caller, dialog, incoming, watches, cx);
+        let dialog = worktrees::Dialog::Create(worktrees::Create {
+            agent,
+            prompt,
+            branch,
+            backend,
+            base,
+            cwd,
+        });
+        worktrees::create_now(caller, dialog, incoming, watches, wait, cx);
         return;
     }
     if let WorkOp::CloseFinishedTabs { ids, dry_run } = op {
@@ -79,6 +91,15 @@ pub(super) fn serve(
         );
         return;
     }
+    if let WorkOp::SpaceClose {
+        ids,
+        force,
+        dry_run,
+    } = op
+    {
+        incoming.respond(close::close(&caller, &ids, force, dry_run, cx));
+        return;
+    }
     let ask = match op {
         WorkOp::ClosedList { filter } => closed::Ask::List(filter),
         WorkOp::ClosedForget(forget) => closed::Ask::Forget(forget),
@@ -95,6 +116,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         | WorkOp::ClosedList { .. }
         | WorkOp::ClosedForget(_)
         | WorkOp::SpaceCreate { .. }
+        | WorkOp::SpaceClose { .. }
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
@@ -131,16 +153,29 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
             )
         }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
+        WorkOp::SpaceList {} => {
+            in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))
+        }
         WorkOp::KeptCreate {
+            agent,
+            prompt,
             branch,
             backend,
             base,
+            cwd,
             yes: false,
         } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(
                 view,
                 &caller,
-                worktrees::Dialog::Create(branch, backend, base),
+                worktrees::Dialog::Create(worktrees::Create {
+                    agent,
+                    prompt,
+                    branch,
+                    backend,
+                    base,
+                    cwd,
+                }),
                 window,
                 cx,
             )

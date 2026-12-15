@@ -62,6 +62,20 @@ class RowTextTests {
     )
 
     @Test
+    fun recentCountsOnlyDistinctHostsOfListedChatsAndTerminalAgents() {
+        val chat = chatItem()
+        val terminal = terminalItem()
+        val other = terminal.copy(computer = DemoData.laptop.copy(name = computer.name))
+        val third = chat.copy(computer = computer.copy(device = "third"))
+        fun label(sort: AgentSort, chats: List<ChatItem>, agents: List<TerminalItem>) =
+            AgentSort.organize(sort, chats, agents).single().countLabel
+
+        assertEquals("4 on 3 hosts", label(AgentSort.RECENT, listOf(chat, third), listOf(terminal, other)))
+        assertEquals("2", label(AgentSort.RECENT, listOf(chat), listOf(terminal)))
+        assertEquals("2", label(AgentSort.PRIORITY, listOf(chat), listOf(other)))
+    }
+
+    @Test
     fun railStatusShowsOnlyActiveStatusesAndAskingOverridesToBlocked() {
         assertEquals(Home.AgentStatus.BLOCKED, RowText.railStatus(Home.AgentStatus.BLOCKED))
         assertEquals(Home.AgentStatus.WORKING, RowText.railStatus(Home.AgentStatus.WORKING))
@@ -135,6 +149,10 @@ class RowTextTests {
 
         val idleEmpty = chatItem(status = Home.AgentStatus.IDLE, summary = null)
         assertEquals(ChatDetail(ChatDetailKind.PLAIN, "No messages yet"), RowText.chatDetail(idleEmpty))
+
+        // An action button's preview shows its label, not the directive.
+        val button = chatItem(summary = Home.Summary(lastText = "Ready.\n::button[Install with OTA](https://x.test/ota)"))
+        assertEquals(ChatDetail(ChatDetailKind.PLAIN, "Ready. Install with OTA"), RowText.chatDetail(button))
     }
 
     @Test

@@ -359,7 +359,7 @@ impl SheprdWindow {
                     tab.error = None;
                 }
                 self.menu.page = Some(Page::RenameTab);
-                self.offer_naming(crate::naming::Field::Tab);
+                self.offer_naming(crate::naming::Field::Tab, cx);
                 cx.notify();
             }
         }
@@ -505,7 +505,7 @@ impl SheprdWindow {
         }
     }
 
-    fn submit_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = &self.menu.tab else { return };
         let Some(input) = &tab.input else { return };
         if tab.pending.is_some() || input.read(cx).is_composing() {

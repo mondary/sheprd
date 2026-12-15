@@ -207,15 +207,25 @@ impl SheprdWindow {
             WorkOp::KeptList {} => worktrees::list(self, source),
             // A creation without the dialog answers once Git is done.
             WorkOp::KeptCreate {
+                agent,
+                prompt,
                 branch,
                 backend,
                 base,
+                cwd,
                 yes: true,
             } => {
                 return match worktrees::start_now(
                     self,
                     source,
-                    worktrees::Dialog::Create(branch, backend, base),
+                    worktrees::Dialog::Create(worktrees::Create {
+                        agent,
+                        prompt,
+                        branch,
+                        backend,
+                        base,
+                        cwd,
+                    }),
                     cx,
                 ) {
                     Ok(creating) => Served::Creating(creating),
@@ -223,14 +233,24 @@ impl SheprdWindow {
                 };
             }
             WorkOp::KeptCreate {
+                agent,
+                prompt,
                 branch,
                 backend,
                 base,
+                cwd,
                 yes: false,
             } => worktrees::dialog(
                 self,
                 source,
-                worktrees::Dialog::Create(branch, backend, base),
+                worktrees::Dialog::Create(worktrees::Create {
+                    agent,
+                    prompt,
+                    branch,
+                    backend,
+                    base,
+                    cwd,
+                }),
                 window,
                 cx,
             ),
@@ -247,6 +267,10 @@ impl SheprdWindow {
             WorkOp::SpaceCreate { .. } => Response::error(
                 ErrorCode::Unsupported,
                 "Creating a space works from this computer; run `sheprd space create` there",
+            ),
+            WorkOp::SpaceList {} | WorkOp::SpaceClose { .. } => Response::error(
+                ErrorCode::Unsupported,
+                "Listing and closing spaces works from this computer; run `sheprd space list` or `sheprd space close` there",
             ),
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         };

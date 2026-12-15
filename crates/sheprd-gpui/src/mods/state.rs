@@ -29,6 +29,8 @@ use sheprd_mods::{
     ChatLabels, ChatPlanItem, ChatPlanStatus, ChatPullRequest, Focus, Host, Keeper, State, Tab,
     Workspace,
 };
+#[cfg(feature = "reviews")]
+use sheprd_mods::{ChatReviewFinding, ChatReviewService};
 use sheprd_session::Keeper as SessionKeeper;
 
 const RAIL_ROWS: usize = 24;
@@ -189,7 +191,19 @@ impl SheprdWindow {
         let (tasks, tasks_summary, tasks_ended, tasks_more) = convert_group(RailSection::Tasks);
         let changed_count = chat.prepared.changed().len();
         let plan_count = transcript.plan.len();
-        let pr_count = transcript.pull_requests.len();
+        // The checkout's own shows beside what the agent lists, but is not
+        // alone a reason to open the rail.
+        let own = self
+            .chat_own_pull_request(chat)
+            .filter(|_| chat.rail_state.pinned_open || self.chat_rail_has_content(chat));
+        let mentioned = transcript.mentioned_pull_requests(own.as_ref());
+        let pulls: Vec<_> = own
+            .iter()
+            .map(|pull| (pull, false))
+            .chain(mentioned.map(|pull| (pull, true)))
+            .collect();
+        let pr_count = pulls.len();
+        let review_labels = self.chat_review_labels(chat);
         Chat {
             pane: chat.target.pane_id.clone(),
             busy: transcript.running().total() > 0,
@@ -223,12 +237,10 @@ impl SheprdWindow {
                     removed: diff.lines.map(|lines| lines.removed),
                 })
                 .collect(),
-            pull_requests: transcript
-                .pull_requests
-                .iter()
-                .rev()
+            pull_requests: pulls
+                .into_iter()
                 .take(MAX_CHAT_ITEMS)
-                .map(|pull| {
+                .map(|(pull, mentioned)| {
                     let known = self.chat_pull_request_known(pull, cx);
                     let title = known.title.unwrap_or_else(|| pull.repo.clone());
                     ChatPullRequest {
@@ -236,13 +248,21 @@ impl SheprdWindow {
                         title: safe_text(&title, 200),
                         repo: safe_text(&pull.repo, 200),
                         url: pull.url.clone(),
-                        tone: known.tone.map(pr_tone_name),
+                        mentioned,
+                        tone: if mentioned {
+                            Some("muted".to_owned()) // i18n: data
+                        } else {
+                            known.tone.map(pr_tone_name)
+                        },
                     }
                 })
                 .collect(),
+            reviews: self.chat_reviews_mod_state(chat),
+            main_ci: self.chat_main_ci(chat).map(crate::chat::main_ci::mod_view),
             labels: ChatLabels {
                 plan: fl!("chat-rail-plan"),
                 pull_requests: fl!("chat-rail-pull-requests"),
+                mentioned: fl!("chat-rail-mentioned"),
                 subagents: fl!("chat-rail-subagents"),
                 shells: fl!("chat-rail-shells"),
                 monitors: fl!("chat-rail-monitors"),
@@ -269,9 +289,130 @@ impl SheprdWindow {
                 monitors_more,
                 tasks_more,
                 changed_more: more_label(changed_count),
+                review_issues: fl!("reviews-rail-issues"),
+                review_open_count: review_labels.summary,
+                review_footer: review_labels.footer,
+                review_fix_all: fl!("reviews-rail-fix-all"),
+                review_refresh: fl!("reviews-rail-refresh"),
+                review_trigger: fl!("reviews-rail-trigger"),
+                review_triggering: fl!("reviews-rail-triggering"),
+                review_more: review_labels.more,
+                review_resolved: review_labels.resolved,
             },
         }
     }
+
+    /// The review section's summary, footer, `+N more`, and resolved labels.
+    #[cfg(feature = "reviews")]
+    fn chat_review_labels(&self, chat: &ChatPane) -> ReviewLabels {
+        let Some((reviews, targets, _)) = self.chat_reviews(chat) else {
+            return ReviewLabels::default();
+        };
+        let footer = reviews.footer_label(targets.first().map(|t| t.pr_number));
+        ReviewLabels {
+            summary: reviews.summary_label(),
+            footer,
+            more: reviews.more_label(RAIL_ROWS),
+            resolved: fl!("reviews-rail-resolved", count = reviews.resolved.len()),
+        }
+    }
+
+    #[cfg(not(feature = "reviews"))]
+    fn chat_review_labels(&self, _chat: &ChatPane) -> ReviewLabels {
+        ReviewLabels::default()
+    }
+
+    #[cfg(feature = "reviews")]
+    fn chat_reviews_mod_state(&self, chat: &ChatPane) -> Option<sheprd_mods::ChatReviews> {
+        let (reviews, targets, key) = self.chat_reviews(chat)?;
+        // The pull request Review queues, never another one's cached review.
+        let primary_pr = targets.first().map(|t| t.pr_number);
+        if !reviews.has_content() && !(reviews.signed_in() && primary_pr.is_some()) {
+            return None;
+        }
+        let several = reviews.several();
+        let map_finding = |merged: &crate::reviews::MergedFinding<'_>| -> ChatReviewFinding {
+            let finding = merged.finding;
+            let tone = match finding.severity {
+                sheprd_review::Severity::P0 => "danger",
+                sheprd_review::Severity::P1 => "warning",
+                sheprd_review::Severity::P2 => "accent",
+                sheprd_review::Severity::Info => "muted",
+            };
+            ChatReviewFinding {
+                id: merged.qualified_id(),
+                sources: if several {
+                    merged.tags.clone()
+                } else {
+                    Vec::new()
+                },
+                source_names: merged.names.join(", "),
+                title: safe_text(&finding.title, 200),
+                severity: finding.severity.badge().to_owned(),
+                tone: tone.to_owned(),
+                location: finding
+                    .location()
+                    .map(|loc| safe_text(short_path(&loc), 120)),
+                rule: finding.rule.as_deref().map(|r| safe_text(r, 48)),
+                url: finding.url.clone(),
+                is_security: finding.is_security(),
+            }
+        };
+        let pick = |security: bool| -> Vec<ChatReviewFinding> {
+            reviews
+                .findings
+                .iter()
+                .filter(|m| m.finding.is_security() == security)
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect()
+        };
+        Some(sheprd_mods::ChatReviews {
+            confidence_score: reviews.confidences().iter().map(|(_, s)| *s).max(),
+            services: reviews
+                .services
+                .iter()
+                .map(|s| ChatReviewService {
+                    id: s.id.to_owned(),
+                    name: s.name.to_owned(),
+                    tag: s.tag.clone(),
+                    confidence_score: s.insights.and_then(|i| i.best_confidence()),
+                })
+                .collect(),
+            pr_number: primary_pr,
+            triggering: self.review_services.is_triggering(&key),
+            can_review: reviews.can_review(),
+            incomplete: reviews.incomplete(),
+            findings: reviews
+                .findings
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect(),
+            review_findings: pick(false),
+            security_findings: pick(true),
+            resolved_findings: reviews
+                .resolved
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect(),
+        })
+    }
+
+    #[cfg(not(feature = "reviews"))]
+    fn chat_reviews_mod_state(&self, _chat: &ChatPane) -> Option<sheprd_mods::ChatReviews> {
+        None
+    }
+}
+
+/// The review section's host-made labels.
+#[derive(Default)]
+struct ReviewLabels {
+    summary: String,
+    footer: String,
+    more: String,
+    resolved: String,
 }
 
 fn more_label(count: usize) -> String {

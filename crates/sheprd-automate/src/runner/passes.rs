@@ -4,10 +4,13 @@
 
 mod resolve;
 
+pub(crate) use resolve::candidate_repos;
+
 use super::Job;
-use crate::{drive::Drive, pr_gate, settings::Settings, spaces, store::Store};
+use crate::{drive::Drive, pr_gate, pr_watch, settings::Settings, spaces, store::Store};
 use sheprd_automation::{
-    BatchValues, FileValues, IssueValues, PaneValues, PrValues, RepoValues, SpaceValues,
+    BatchValues, FileValues, IssueValues, PaneValues, PrValues, RepoValues, Schedule, SpaceValues,
+    TriggerPlan,
     report::{InputKind, ItemRef, RunInput},
 };
 use sheprd_core_client::agent::Until;
@@ -64,6 +67,21 @@ impl Pass {
             Self::Batch { repo, .. } => repo.clone(),
         }
     }
+
+    /// Worktree directory associated with this pass, used for worktree-scoped
+    /// right-sidebar panels and automatic progress bars.
+    pub(super) fn worktree_cwd(&self) -> Option<PathBuf> {
+        let non_empty = |text: &str| (!text.is_empty()).then(|| PathBuf::from(text));
+        match self {
+            Self::Once | Self::Pr(_) => None,
+            Self::Space(space) => non_empty(&space.path),
+            Self::Pane(pane) => non_empty(&pane.cwd),
+            Self::Issue(issue) => non_empty(&issue.repo).filter(|p| p.is_dir()),
+            Self::Repo(repo) => non_empty(&repo.path),
+            Self::File(file) => non_empty(&file.repo).or_else(|| non_empty(&file.dir)),
+            Self::Batch { repo, .. } => repo.clone(),
+        }
+    }
 }
 
 fn plural_kind(kind: &str, count: usize) -> String {
@@ -84,11 +102,24 @@ pub(super) fn choose_passes(
     settings: &Settings,
     drive: &Drive,
     job: &Job,
-    for_each: Option<InputKind>,
-    batch: bool,
+    trigger: &TriggerPlan,
     deadline: Instant,
 ) -> Result<Option<Chosen>, String> {
-    let Some(kind) = for_each else {
+    let confirmed = job
+        .input
+        .as_ref()
+        .and_then(|input| input.confirmed.as_deref());
+    if let Some(space) = confirmed
+        && (trigger.for_each != Some(InputKind::Space)
+            || space.script_hash != job.source.hash
+            || job
+                .repo
+                .as_deref()
+                .is_some_and(|repo| repo != std::path::Path::new(&space.repo)))
+    {
+        return Err("The confirmed script or trigger changed. Review it again.".into());
+    }
+    let Some(kind) = trigger.for_each else {
         return Ok(Some((vec![Pass::Once], Vec::new())));
     };
     let until = Until {
@@ -98,12 +129,32 @@ pub(super) fn choose_passes(
     // Bounded as a step's drive is, so a Herdr that does not answer while
     // the items are listed still ends with a stop or the wall time.
     let drive = &drive.bounded(job.stop.clone(), deadline);
-    let wanted: Option<Vec<ItemRef>> = job.input.as_ref().map(|input| normalize_items(kind, input));
+    let mut wanted: Option<Vec<ItemRef>> =
+        job.input.as_ref().map(|input| normalize_items(kind, input));
+    // Started by hand with nothing selected, an `on_pr` trigger goes through
+    // the pull requests that are in its state now, not through every one.
+    if wanted.is_none()
+        && let Schedule::PullRequest { on, prs } = trigger.schedule
+    {
+        let repos = candidate_repos(store, job.repo.as_deref());
+        wanted = Some(
+            pr_watch::matching(&repos, settings.gh.as_deref(), drive, on, prs, until)
+                .map_err(|error| format!("could not list the pull requests: {error}"))?,
+        );
+    }
     let wanted_slice = wanted.as_deref();
     let (passes, notes) = match kind {
         InputKind::Space => {
-            let chosen = spaces::passes(drive, job.repo.as_deref(), wanted_slice)
+            let registered = candidate_repos(store, None);
+            let chosen = spaces::passes(drive, job.repo.as_deref(), wanted_slice, &registered)
                 .map_err(|error| format!("could not list the spaces: {error}"))?;
+            if let Some(space) = confirmed
+                && (!registered.contains(&PathBuf::from(&space.repo))
+                    || !matches_confirmed(&chosen.passes, space)
+                    || !host_confirms(space))
+            {
+                return Err("The confirmed workspace or branch changed, or its host is unavailable. Refresh and review the target again.".into());
+            }
             let mut notes = Vec::new();
             if !chosen.missing.is_empty() {
                 notes.push(format!(
@@ -138,7 +189,7 @@ pub(super) fn choose_passes(
     if passes.is_empty() {
         return Ok(None);
     }
-    if batch {
+    if trigger.batch {
         return Ok(Some((vec![resolve::fold_batch(kind, passes)], notes)));
     }
     Ok(Some((passes, notes)))
@@ -160,8 +211,13 @@ fn normalize_items(kind: InputKind, input: &RunInput) -> Vec<ItemRef> {
 }
 
 /// Why an input-taking run went through nothing.
-pub(super) fn nothing_to_do(job: &Job, for_each: Option<InputKind>) -> String {
-    match (&job.input, for_each) {
+pub(super) fn nothing_to_do(job: &Job, trigger: &TriggerPlan) -> String {
+    if job.input.is_none()
+        && let Schedule::PullRequest { on, .. } = trigger.schedule
+    {
+        return format!("no watched pull request is in the state {} now", on.name());
+    }
+    match (&job.input, trigger.for_each) {
         (Some(input), Some(InputKind::Pr)) if input.single_pane_id().is_some() => {
             let pane = input.single_pane_id().unwrap_or_default();
             format!("no open pull request has the agent in pane {pane}")
@@ -196,4 +252,61 @@ pub(super) fn nothing_to_do(job: &Job, for_each: Option<InputKind>) -> String {
 #[cfg(all(test, unix))]
 pub(crate) fn fold_batch_for_test(kind: InputKind, passes: Vec<Pass>) -> Pass {
     resolve::fold_batch(kind, passes)
+}
+
+// Herdr 1 can resolve by path after an ID disappears. Core and tmux
+// resolve by directory alone. Verify the result and the host's current
+// layout (including its boot) before folding a batch or taking any step.
+fn matches_confirmed(
+    passes: &[SpaceValues],
+    space: &sheprd_automation::report::ConfirmedSpace,
+) -> bool {
+    matches!(passes, [only] if only.id == space.workspace
+        && only.path == space.cwd
+        && only.branch == space.branch.as_deref().unwrap_or_default())
+}
+
+fn host_confirms(space: &sheprd_automation::report::ConfirmedSpace) -> bool {
+    use sheprd_remote_control::control;
+    let Some(dir) = sheprd_client::local_path::state_dir() else {
+        return false;
+    };
+    let address = control::address(&dir.join("remote"));
+    let request = control::Request::VerifyAutomationSpace {
+        space: Box::new(space.clone()),
+    };
+    matches!(
+        control::request(&address, &request),
+        Ok(control::Response::Done)
+    )
+}
+
+#[test]
+fn confirmed_space_never_falls_back_to_another_workspace_or_branch() {
+    let expected = sheprd_automation::report::ConfirmedSpace {
+        target: "token".into(),
+        workspace: "w1".into(),
+        cwd: "/trees/topic".into(),
+        repo: "/repo".into(),
+        branch: Some("topic".into()),
+        script_hash: "a".into(),
+    };
+    let mut pass = SpaceValues {
+        id: expected.workspace.clone(),
+        path: expected.cwd.clone(),
+        branch: "topic".into(),
+        ..SpaceValues::default()
+    };
+    let valid = |item: &SpaceValues| matches_confirmed(std::slice::from_ref(item), &expected);
+    assert!(valid(&pass));
+    assert!(!matches_confirmed(&[], &expected));
+    assert!(!matches_confirmed(&[pass.clone(), pass.clone()], &expected));
+    pass.id = "w2".into();
+    assert!(!valid(&pass));
+    pass.id = "w1".into();
+    pass.branch = "main".into();
+    assert!(!valid(&pass));
+    pass.branch = "topic".into();
+    pass.path = "/other".into();
+    assert!(!valid(&pass));
 }

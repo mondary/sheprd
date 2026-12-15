@@ -68,10 +68,10 @@ fn retain_panels_prunes_removed_panels_and_removed_controls() {
     state.set_choice("old", "mode", "b".to_owned());
     state.set_choice("live", "mode", "b".to_owned());
 
-    state.retain_panels(&[check_panel("live", &["keep"])]);
+    state.retain_panels(&[check_panel("live", &["keep"])], &[]);
 
-    assert!(state.is_panel_open("old"));
-    assert!(!state.is_panel_open("live"));
+    assert!(state.is_panel_open("old", true));
+    assert!(!state.is_panel_open("live", true));
     assert!(!state.is_group_open("old", "grp", false));
     assert!(state.is_group_open("live", "grp", false));
     assert!(!state.is_checked("old", "item", false));
@@ -105,4 +105,54 @@ fn controls_still_respond_at_capacity_via_oldest_eviction() {
     assert_eq!(state.choice("p", "fresh", "a"), "b");
     assert_eq!(state.checks.len(), MAX_STATE_ENTRIES);
     assert!(!state.is_checked("p", "c0", false));
+}
+
+#[test]
+fn retain_panels_keeps_worktree_state_distinct_from_tab_panels() {
+    use sheprd_chat_protocol::{RailSource, WorktreeRailPanel};
+
+    let mut state = RailPanelState::default();
+    let wt_key = worktree_state_key("security");
+    state.toggle_panel("security");
+    state.toggle_panel(&wt_key);
+    state.toggle_check(&wt_key, "keep", false);
+
+    let wt = WorktreeRailPanel {
+        panel: check_panel("security", &["keep"]),
+        source: RailSource::Automation,
+        owner: Some("audit".to_owned()),
+        run_id: Some(1),
+        updated_at: None,
+    };
+    state.retain_panels(&[], &[wt]);
+
+    // Tab panel "security" was pruned, while worktree panel "security" stayed.
+    assert!(state.is_panel_open("security", true));
+    assert!(!state.is_panel_open(&wt_key, true));
+    assert!(state.is_checked(&wt_key, "keep", false));
+}
+
+#[test]
+fn a_panel_inherits_its_first_default_and_keeps_explicit_choices() {
+    let mut state = RailPanelState::default();
+    assert!(!state.is_panel_open("tests", false));
+    assert!(!state.is_panel_open("tests", true));
+    assert!(state.toggle_panel("tests"));
+    assert!(state.is_panel_open("tests", false));
+    state.retain_panels(&[check_panel("tests", &[])], &[]);
+    assert!(!state.is_group_open("tests", "grp", true));
+    state.toggle_group("tests", "grp", false);
+    state.toggle_group("tests", "grp", false);
+    assert!(!state.is_group_open("tests", "grp", true));
+}
+
+#[test]
+fn expanding_a_job_only_changes_that_job() {
+    let mut state = RailPanelState::default();
+    assert!(!state.job_open(42));
+    state.toggle_job(42);
+    assert!(!state.job_open(43));
+    assert!(state.job_open(42));
+    state.toggle_job(42);
+    assert!(!state.job_open(42));
 }

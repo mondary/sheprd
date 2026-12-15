@@ -44,6 +44,8 @@ pub struct Options {
     /// GitHub Enterprise Server hosts besides those `gh` is signed in to,
     /// whose remotes a phone is told are on GitHub.
     pub github_hosts: Vec<String>,
+    /// Permit paired devices to publish via this host's GitHub.com CLI account.
+    pub github_publish: bool,
     /// The Herdr daemon's client socket, as Sheprd resolved it; `None`
     /// discovers it from this process's environment. A service manager's
     /// environment may lack the shell's `XDG_CONFIG_HOME`.
@@ -64,6 +66,14 @@ pub struct Options {
     /// The saved WSL distributions, as Sheprd resolved them; `None` resolves
     /// them from this process's environment.
     pub wsl_catalog: Option<PathBuf>,
+    /// Whether to serve the web app through the first relay as a web share
+    /// (`crate::web_share`).
+    pub web_share: bool,
+    /// The ACME directory web share certificates come from; `None` is
+    /// Let's Encrypt.
+    pub acme_directory: Option<String>,
+    /// A PEM root to trust that directory's HTTPS with, for a private CA.
+    pub acme_root: Option<PathBuf>,
 }
 
 /// A relay to listen on, what the user calls it, and the QUIC certificate
@@ -106,6 +116,9 @@ pub enum ParseError {
         #[source]
         source: crate::relay_label::Error,
     },
+    /// Never repeats the argument: it may be a share link and its secret.
+    #[error("share-open reads the link on stdin, never from the command line")]
+    ShareOpenArgument,
     #[error("unknown option {0}")]
     Unknown(String),
     #[error("{option} has an invalid value")]
@@ -132,6 +145,16 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Runs one operation for a client's `Link` (`crate::ops`): its request
+    /// as JSON on standard input, its reply as JSON on standard output.
+    Call {
+        name: String,
+    },
+    /// Prints the pull request badges the running daemon shows as JSON, or
+    /// nothing when none answers (`app::pull_requests`).
+    PullRequests {
+        state_dir: Option<PathBuf>,
+    },
     /// Prints the running daemon's public identity and relay details as JSON
     /// (`app::relay_info`).
     RelayInfo {
@@ -142,6 +165,9 @@ pub enum Invocation {
     Share {
         state_dir: Option<PathBuf>,
     },
+    /// Fetches the shared session a share link on stdin names, as a guest,
+    /// and prints its transcript as JSON (`sharing::open`). Needs no daemon.
+    ShareOpen,
     /// Marks a device near or away, for Sheprd on the computer the phone
     /// is near (`app::presence`).
     Presence {
@@ -224,6 +250,11 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
         action: FleetAction,
     },
+    /// Runs as Git's `gpg.ssh.program`, with the `ssh-keygen` arguments
+    /// Git gives it (`crate::signing::helper`).
+    SignGit(Vec<OsString>),
+    /// Prints a key for Git to sign with (`gpg.ssh.defaultKeyCommand`).
+    SigningKey,
     Help,
     Version,
 }
@@ -250,6 +281,9 @@ pub enum FleetAction {
     /// (`control::fleet::sync::Admission`) and admits it: the person who
     /// asked reaches this account over SSH, which proves they control it.
     Admit,
+    /// Signs a checkpoint covering the current fleet log and prunes superseded
+    /// history.
+    Checkpoint,
 }
 
 pub const USAGE: &str = "\
@@ -259,7 +293,10 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control pull-requests [--state-dir DIR]
+       sheprd-remote-control call NAME < REQUEST.json
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
+       sheprd-remote-control share-open < LINK
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
        sheprd-remote-control tags [--offer] [--state-dir DIR] [< TAGS.json]
@@ -273,12 +310,15 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
+       sheprd-remote-control fleet checkpoint [--state-dir DIR]
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
        sheprd-remote-control desktop-keys [--state-dir DIR]
        sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
        sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
        sheprd-remote-control relay-broker [--state-dir DIR]
+       sheprd-remote-control signing-key
+       sheprd-remote-control -Y ... (Git's gpg.ssh.program in Sheprd's chats)
 
 Serves this computer's Herdr chats to paired phones over HTTPS. Sheprd
 starts it when Remote control is on.
@@ -302,6 +342,8 @@ Options:
   --chat-dir DIR           Where chat sockets live (default: discovered)
   --github-cli             Read PRs/checks/logs using this host's gh sign-in;
                            permits paired phones to read accessible repositories
+  --github-publish         Allow paired phones to push and open GitHub.com PRs
+                           with this computer’s gh account (off by default)
   --github-host HOST       Count HOST as a GitHub Enterprise Server host for
                            phones, besides those gh is signed in to; repeatable
   --wsl-catalog FILE       The saved WSL distributions (default: discovered)
@@ -326,6 +368,13 @@ Options:
   --relay-pin PIN          Trust only this QUIC certificate on the --relay
                            before it: its SHA-256 in base64url, as Sheprd's
                            signed relay list gives it
+  --web-share              Serve the web app at a public HTTPS address under
+                           the first relay's web zone, with a certificate
+                           from Let's Encrypt that only this computer holds
+  --acme-directory URL     Get web share certificates from this ACME
+                           directory instead, such as Let's Encrypt staging
+  --acme-root FILE         Trust that directory's HTTPS with this PEM root,
+                           for a private ACME CA
   --no-bonjour             Do not advertise over Bonjour; phones then pair
                            by QR code only (on macOS, Sheprd advertises
                            while its pairing dialog is open instead)
@@ -342,6 +391,21 @@ push-status prints how the daemon running here sends iPhone pushes, as
 JSON (its mode, and how the last alert and Live Activity push went), so
 Sheprd on another computer can show it; it prints nothing when no daemon
 answers.
+pull-requests prints the pull request badges the daemon running here
+shows phones, as JSON, so Sheprd on another computer shows this computer's
+workspaces' pull requests as read with this computer's own accounts; it
+prints nothing when no daemon answers.
+call runs one operation for Sheprd on another computer, such as
+checkpoint.list: its request as JSON on standard input, and on standard
+output {\"ok\": ANSWER} or {\"refused\": {\"kind\", \"message\"}}.
+call capabilities lists the operations this build knows.
+share-open reads a share link on stdin, never from the command line, as
+its #fragment is the secret, and fetches that shared session as its
+browser viewer does, with no daemon running. It prints one JSON object,
+{\"version\":1,\"relay\",\"mode\":\"live\"|\"static\",\"transcript\"}, with a live
+share's older messages before its current view, within 30 seconds, 4 MiB,
+and 5000 messages. Exit codes: 2 not a share link, 3 the share ended,
+4 it expired, 5 offline, 6 it needs a newer version, 1 anything else.
 presence --near marks a phone near Sheprd on another computer, so the
 daemon here holds its alerts too until presence --away, or until two
 minutes pass without another --near; Sheprd there runs it over SSH.
@@ -369,9 +433,20 @@ Their state directory defaults to the one Sheprd on this computer uses.
 ";
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, ParseError> {
-    let mut args = args.into_iter().skip(1);
+    let mut args = args.into_iter().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "-Y") {
+        return Ok(Invocation::SignGit(args.collect()));
+    }
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("serve") => {}
+        // `call NAME` and nothing else: the name is checked when it runs.
+        Some("call") => {
+            let name = args.next().and_then(|name| name.into_string().ok());
+            return match (name, args.next()) {
+                (Some(name), None) => Ok(Invocation::Call { name }),
+                _ => Err(ParseError::Value { option: "call" }),
+            };
+        }
         Some(verb @ ("enroll" | "revoke")) => return parse_host(verb == "enroll", args),
         // Takes `enroll`'s options, `--state-dir` alone.
         Some("relay-enroll") => {
@@ -384,6 +459,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("pull-requests") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::PullRequests { state_dir },
                 other => other,
             });
         }
@@ -416,6 +497,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
                 Invocation::Enroll { state_dir } => Invocation::Share { state_dir },
                 other => other,
             });
+        }
+        Some("share-open") => {
+            return match args.next() {
+                None => Ok(Invocation::ShareOpen),
+                Some(arg) if arg == "-h" || arg == "--help" => Ok(Invocation::Help),
+                Some(_) => Err(ParseError::ShareOpenArgument),
+            };
         }
         Some("presence") => return parse_presence(args),
         Some("labels") => {
@@ -467,6 +555,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
                 offer,
             });
         }
+        Some("signing-key") => return Ok(Invocation::SigningKey),
         Some("fleet") => return parse_fleet(args),
         Some(verb @ ("desktop-pair" | "relay-connect")) => {
             return parse_desktop(verb == "desktop-pair", args);
@@ -492,8 +581,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let (mut core_socket, mut core_session) = (None, None);
     let mut bonjour = true;
     let mut github_cli = false;
+    let mut github_publish = false;
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
+    let mut web_share = false;
+    let mut acme_directory = None;
+    let mut acme_root = None;
     let mut relays = Vec::new();
     let mut computer = None;
     let mut demo = false;
@@ -598,9 +691,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
             }
             "--no-bonjour" => bonjour = false,
             "--github-cli" => github_cli = true,
+            "--github-publish" => github_publish = true,
             // Service definitions written while it was off by default.
             "--push-relay" => push_relay = true,
             "--no-push-relay" => push_relay = false,
+            "--web-share" => web_share = true,
+            "--acme-directory" => {
+                let directory = text(value("--acme-directory")?, "--acme-directory")?;
+                if !directory.starts_with("https://") {
+                    return Err(ParseError::Value {
+                        option: "--acme-directory",
+                    });
+                }
+                acme_directory = Some(directory);
+            }
+            "--acme-root" => {
+                acme_root = Some(PathBuf::from(text(value("--acme-root")?, "--acme-root")?))
+            }
             "--github-host" => {
                 let host = text(value("--github-host")?, "--github-host")?;
                 if !crate::control::github::valid_host(&host) {
@@ -649,6 +756,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         exit_with_parent,
         github_cli,
         github_hosts,
+        github_publish,
         herdr_socket,
         live_activities,
         name: computer,
@@ -658,6 +766,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         relays,
         state_dir: state_dir.ok_or(ParseError::NoStateDir)?,
         wsl_catalog,
+        web_share,
+        acme_directory,
+        acme_root,
     })))
 }
 
@@ -786,13 +897,13 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
+/// `fleet apply|bundle|checkpoint|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
         .and_then(|verb| verb.to_str().map(str::to_owned))
         .ok_or(ParseError::Missing(
-            "apply, bundle, intro, scrub, status, or admit",
+            "apply, bundle, checkpoint, intro, scrub, status, or admit",
         ))?;
     let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
@@ -825,6 +936,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
         "status" if fleet.is_none() && !auto => FleetAction::Status,
         "admit" if fleet.is_none() && !auto => FleetAction::Admit,
+        "checkpoint" if fleet.is_none() && !auto => FleetAction::Checkpoint,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
             auto,

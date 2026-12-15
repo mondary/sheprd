@@ -5,6 +5,7 @@ use super::{
 use std::{ffi::OsString, net::IpAddr, path::PathBuf};
 
 mod bonjour;
+mod call_verb;
 mod control_socket;
 mod desktop;
 mod enroll;
@@ -15,6 +16,7 @@ mod github;
 mod idle;
 mod name;
 mod presence_verb;
+mod pull_requests_verb;
 mod push_relay;
 mod push_relay_revoke;
 mod push_status;
@@ -22,7 +24,10 @@ mod push_status_verb;
 mod relay_enroll;
 mod relay_info_verb;
 mod relay_options;
+mod share_open_verb;
 mod shutdown;
+#[cfg(unix)]
+mod signing;
 mod test_push;
 mod watchdog;
 

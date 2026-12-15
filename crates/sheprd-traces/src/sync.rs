@@ -20,8 +20,10 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_RECORDS: usize = 64;
 pub(crate) const MAX_EVENTS: usize = 32;
+/// The most usage rows one record carries.
+pub(crate) const MAX_USAGE: usize = 256;
 pub(crate) const BATCH_BYTES: usize = 512 * 1024;
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 // Host labels may change; the account before the final @ does not.
 fn account(user: &str) -> &str {
@@ -45,6 +47,47 @@ pub(crate) struct Record {
     host: crate::Host,
     session: crate::Session,
     events: Vec<crate::Event>,
+    /// What the session's model replies used; journals written before
+    /// usage was recorded carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    usage: Vec<crate::usage::Usage>,
+}
+
+impl Record {
+    /// This record as every peer accepts it: without NUL in the fields
+    /// validation refuses it in. The agent's own session name is cleaned like
+    /// free text, as indexing now cleans it; the other identifiers are made
+    /// here and never hold NUL. Usage models are left as they are: peers have
+    /// always accepted NUL there, so cleaning them would make an older peer's
+    /// copy conflict with the echo.
+    pub(crate) fn without_nul(mut self) -> Self {
+        fn strip(text: &mut String) {
+            if text.contains('\0') {
+                text.retain(|c| c != '\0');
+            }
+        }
+        let s = &mut self.session;
+        strip(&mut s.native_id);
+        for text in [
+            &mut s.title,
+            &mut s.model,
+            &mut s.cwd,
+            &mut s.branch,
+            &mut s.agent_version,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            strip(text);
+        }
+        for event in &mut self.events {
+            strip(&mut event.text);
+            if let Some(tool) = &mut event.tool {
+                strip(tool);
+            }
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

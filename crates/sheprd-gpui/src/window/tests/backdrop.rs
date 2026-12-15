@@ -16,6 +16,9 @@ fn layers(cx: &mut VisualTestContext, region: Bounds<Pixels>) -> Vec<f32> {
                     && quad.bounds.origin.y <= region.origin.y
                     && quad.bounds.bottom_right().x >= region.bottom_right().x
                     && quad.bounds.bottom_right().y >= region.bottom_right().y
+                    // GPUI paints a large rounded quad as tiles, and an
+                    // outline as its sides; count what covers the middle.
+                    && quad.content_mask.bounds.contains(&region.center())
             })
             .filter_map(|quad| quad.background.as_solid())
             .map(|color| color.a)
@@ -51,7 +54,7 @@ fn every_region_of_a_translucent_window_is_as_clear_as_the_opacity(cx: &mut gpui
     let terminal = cx.debug_bounds("terminal").unwrap();
     assert_eq!(layers(cx, strip.union(&terminal)), Vec::<f32>::new());
     assert_eq!(layers(cx, strip).first(), Some(&0.5));
-    // The sidebar's search, resting as its heading, adds nothing over the panel.
+    // Search paints a visible mark at the square of the panel opacity.
     let field = cx.debug_bounds("sidebar-search").unwrap();
-    assert_eq!(layers(cx, field), [0.5]);
+    assert_eq!(layers(cx, field), [0.5, 0.25]);
 }

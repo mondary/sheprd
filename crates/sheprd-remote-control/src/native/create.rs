@@ -5,6 +5,7 @@
 //! the first prompt never runs in a mode the person did not pick.
 
 pub(crate) mod creations;
+mod finder;
 mod inventory;
 pub(super) mod sources;
 
@@ -25,10 +26,12 @@ use axum::{
     extract::{Path, State},
 };
 use serde::{Deserialize, Serialize};
+use sheprd_backend::WorktreeBackend;
 use sheprd_chat_protocol::{
     Agent, Attachment, Command, HostAgents, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionCategory,
     OptionKind, OptionValue, Origin, Rejection, Transcript,
 };
+use sheprd_client::herdr::AgentKind;
 use std::{
     future::Future,
     time::{Duration, Instant},
@@ -42,6 +45,17 @@ const START_RETRY: Duration = Duration::from_millis(200);
 pub(crate) struct NewOptions {
     /// The agents installed on this computer, in Herdr's order.
     pub(crate) agents: Vec<AgentChoice>,
+    /// This daemon answers quick questions (`find.ask`). One too old to
+    /// leaves it out, and would look for the question as a search.
+    #[serde(default)]
+    pub(crate) asks: bool,
+    /// Issue worktrees can use a client-generated creation ID.
+    #[serde(default)]
+    pub(crate) issue_tasks: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) backends: Vec<WorktreeBackend>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) terminals: Vec<String>,
     /// The home folder, where a workspace in no project starts; absent
     /// when this computer has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,6 +90,10 @@ impl NewOptions {
                 .iter()
                 .map(AgentChoice::from_info)
                 .collect(),
+            asks: true,
+            issue_tasks: true,
+            backends: Vec::new(),
+            terminals: Vec::new(),
             home,
             recent,
             roots: roots
@@ -88,13 +106,24 @@ impl NewOptions {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct NewWorkspace {
+    #[serde(default)]
+    task: Option<IssueTask>,
     agent: String,
     /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
     #[serde(default)]
     attachments: Vec<String>,
     #[serde(default)]
+    pub(super) backend: Option<WorktreeBackend>,
+    terminal: Option<String>,
+    /// Full commit shown in the base picker.
+    base: Option<String>,
+    #[serde(default)]
     branch: String,
     cwd: String,
+    /// A search that found nothing: the chat looks for what it meant and
+    /// is temporary, its workspace closing with it.
+    #[serde(default)]
+    find: Option<finder::Request>,
     #[serde(default)]
     prompt: String,
     /// A workspace of its own even when one is already in `cwd`, for a
@@ -116,6 +145,43 @@ pub(crate) struct NewWorkspace {
     /// The workspace's name; empty names it for its folder or branch.
     #[serde(default)]
     title: String,
+}
+
+/// A github.com issue reference from the phone. Only the operation ID
+/// identifies a creation. No URLs, tokens or issue prose enter Git here.
+#[derive(Debug, Deserialize)]
+struct IssueTask {
+    request: String,
+    repository: String,
+    number: u64,
+}
+
+impl IssueTask {
+    fn validate(&self, title: Option<&str>) -> Result<(), ApiError> {
+        let valid_part = |part: &str| {
+            !matches!(part, "" | "." | "..")
+                && part.len() <= 100
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        };
+        let key = format!("#{}", self.number);
+        if self.number == 0
+            || title.and_then(|t| t.split_whitespace().next()) != Some(key.as_str())
+            || !self
+                .repository
+                .split_once('/')
+                .is_some_and(|(owner, repo)| valid_part(owner) && valid_part(repo))
+            || self.request.len() != 32
+            || !self
+                .request
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(ApiError::Invalid("invalid issue worktree reference"));
+        }
+        Ok(())
+    }
 }
 
 /// What a new workspace's first pane runs, as the desktop's "Opens in".
@@ -295,7 +361,22 @@ pub(crate) async fn new_options(
             inventory::installed_inventory(state.hub.program().as_deref()).await,
         )
     };
-    Ok(Json(NewOptions::from_inventory(&inventory, folders)))
+    let mut options = NewOptions::from_inventory(&inventory, folders);
+    let (backends, terminals) = state.hub.workspace_options().await?;
+    options.backends = backends;
+    options.terminals = terminals
+        .into_iter()
+        .map(|agent| agent.name().to_owned())
+        .collect();
+    Ok(Json(options))
+}
+
+/// What `sheprd-acp agents` lists, the same search that starts a chat, or
+/// `None` when it could not say.
+pub(crate) async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
+    inventory::installed_inventory(program)
+        .await
+        .map(|inv| inv.agents.into_iter().map(|info| info.agent).collect())
 }
 
 /// `POST /api/v2/workspaces`: answers once the workspace is made and its
@@ -314,6 +395,7 @@ pub(crate) async fn create_workspace(
 
 /// A request that passed every check made before anything is created.
 pub(crate) struct Checked {
+    terminal: Option<AgentKind>,
     agent: Agent,
     attachments: Vec<Attachment>,
     branch: Option<String>,
@@ -325,16 +407,73 @@ pub(crate) struct Checked {
 /// background creation refuses it while the form is still open.
 pub(crate) async fn check(state: &Shared, request: NewWorkspace) -> Result<Checked, ApiError> {
     check_prompt(&request.prompt)?;
+    let terminal = match request.terminal.as_deref() {
+        None => None,
+        Some(name) if request.opens == Opens::Shell && request.backend.is_some() => {
+            Some(AgentKind::parse(name).ok_or(ApiError::Invalid("unknown terminal agent"))?)
+        }
+        Some(_) => {
+            return Err(ApiError::Invalid(
+                "choose a terminal backend for this agent",
+            ));
+        }
+    };
+    if terminal.is_some()
+        && (!request.attachments.is_empty()
+            || (!request.prompt.is_empty() && request.backend != Some(WorktreeBackend::CORE)))
+    {
+        return Err(ApiError::Invalid(
+            "terminal agents take a text prompt on Herdr 2",
+        ));
+    }
+    if let Some(backend) = request.backend {
+        let (backends, terminals) = state.hub.workspace_options().await?;
+        if terminal.is_some_and(|agent| !terminals.contains(&agent)) {
+            return Err(ApiError::Invalid(
+                "the chosen terminal agent is unavailable on this computer",
+            ));
+        }
+        if !backends.contains(&backend) {
+            return Err(ApiError::Invalid(
+                "the chosen backend is unavailable on this computer",
+            ));
+        }
+        if backend == WorktreeBackend::T3
+            && (request.opens == Opens::Shell || request.find.is_some() || request.start.is_some())
+        {
+            return Err(ApiError::Invalid("T3 Code opens its own chat"));
+        }
+        if backend != WorktreeBackend::HERDR && request.session.is_some() {
+            return Err(ApiError::Invalid("only Herdr 1 supports a session"));
+        }
+    }
+    if let Some(base) = &request.base
+        && (!sources::valid_commit(base)
+            || request.branch.trim().is_empty()
+            || request.source.is_some())
+    {
+        return Err(ApiError::Invalid("choose a base commit for a new branch"));
+    }
     if state.demo && request.source.is_some() {
         return Err(ApiError::Invalid(
             "demo mode does not fetch pull requests or checkouts",
         ));
     }
+    if let Some(find) = &request.find {
+        find.check()?;
+    }
     let attachments = resolve_attachments(state, &request.attachments)?;
     let title = check_title(&request.title)?.map(str::to_owned);
+    if let Some(task) = &request.task {
+        if request.find.is_some() || request.source.is_some() || request.branch.trim().is_empty() {
+            return Err(ApiError::Invalid("an issue needs a worktree branch"));
+        }
+        task.validate(title.as_deref())?;
+    }
     let (agent, branch) =
         check_new_workspace(state, &request.cwd, &request.branch, &request.agent).await?;
     Ok(Checked {
+        terminal,
         agent,
         attachments,
         branch,
@@ -361,13 +500,14 @@ impl Checked {
         step: impl Fn(creations::Step),
     ) -> Result<CreatedWorkspace, ApiError> {
         let Self {
+            terminal,
             agent,
             attachments,
             mut branch,
             request,
             title,
         } = self;
-        let (mut base, mut checkout) = (None, None);
+        let (mut base, mut checkout) = (request.base, None);
         if let Some(source) = request.source.clone() {
             let cwd = std::path::PathBuf::from(&request.cwd);
             match source {
@@ -401,27 +541,48 @@ impl Checked {
             creations::Step::Opening
         });
         let shell = request.opens == Opens::Shell;
+        let find = match request.find {
+            Some(find) if !shell => find.write().await,
+            _ => None,
+        };
         let created = state
             .hub
-            .create_workspace(hub::NewWorkspace {
-                agent,
-                base: base.as_deref(),
-                branch: branch.as_deref(),
-                checkout: checkout.as_deref(),
-                cwd: &request.cwd,
-                separate: request.separate,
-                session: request.session.as_deref(),
-                shell,
-                title: title.as_deref(),
-            })
+            .create_finder(
+                hub::NewWorkspace {
+                    agent,
+                    base: base.as_deref(),
+                    branch: branch.as_deref(),
+                    checkout: checkout.as_deref(),
+                    cwd: &request.cwd,
+                    separate: request.separate,
+                    session: request.session.as_deref(),
+                    shell,
+                    title: title.as_deref(),
+                },
+                find.as_deref(),
+                request.backend,
+                terminal,
+            )
             .await?;
         if shell {
+            let prompted = if terminal.is_some() && !request.prompt.trim().is_empty() {
+                step(creations::Step::StartingChat);
+                state
+                    .hub
+                    .prompt_new_agent(created.pane.clone(), request.prompt)
+                    .await
+            } else {
+                false
+            };
             return Ok(CreatedWorkspace {
                 pane: Some(created.pane),
-                prompted: false,
+                prompted,
                 started: true,
                 workspace: created.workspace,
             });
+        }
+        if find.is_some() {
+            finder::close_when_done(state, created.workspace.clone(), created.pane.clone());
         }
         step(creations::Step::StartingChat);
         let opened = open(
@@ -433,6 +594,9 @@ impl Checked {
             origin,
         )
         .await;
+        // The chat removed its file as it started; one that did not start
+        // leaves nothing behind.
+        drop(find);
         Ok(CreatedWorkspace {
             pane: opened.pane,
             prompted: opened.prompted,

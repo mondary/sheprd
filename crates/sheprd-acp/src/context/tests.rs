@@ -3,11 +3,14 @@
 use crate::context::*;
 
 mod device;
+mod find;
 mod guest;
 mod launch;
 mod memory;
 mod phone_app;
+mod signing;
 mod spoken;
+mod starts;
 mod suggest;
 
 /// The built-in text for a person at `origin`.
@@ -102,6 +105,7 @@ fn a_note_names_where_the_person_is_and_reads_back() {
             instructions: Some("Be brief.".to_owned()),
             chat: None,
             memory: false,
+            shortcuts: None,
         }
     );
 }
@@ -134,6 +138,7 @@ fn a_continued_chat_tells_only_what_the_agent_has_not_heard() {
         instructions: Some("Be brief.".to_owned()),
         chat: None,
         memory: false,
+        shortcuts: None,
     };
     let mut context = Context::new(
         Prompts::with_instructions("Be brief."),
@@ -285,6 +290,7 @@ fn hiding_notes_keeps_them_apart_from_the_persons_words_and_drops_empty_messages
             instructions: Some("Be brief.".to_owned()),
             chat: None,
             memory: false,
+            shortcuts: None,
         }
     );
     assert_eq!(
@@ -346,6 +352,7 @@ fn a_phone_is_told_to_attach_pictures_rather_than_give_paths() {
     assert!(text.contains("cannot open files or folders"));
     assert!(text.contains("![what it shows](/absolute/path.png)"));
     assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(text.contains("PNG screenshot"));
     assert!(text.contains("small"));
 }
@@ -354,8 +361,11 @@ fn a_phone_is_told_to_attach_pictures_rather_than_give_paths() {
 fn the_desktop_on_this_computer_may_use_paths_and_browser_tabs() {
     let text = describe(DESKTOP);
     assert!(text.contains("paths are fine"));
+    assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(text.contains("sheprd browser open"));
     let terminal = describe(Origin::new(Device::Terminal, Via::Local));
+    assert!(terminal.contains("caption, shown over it"));
     assert!(!terminal.contains("sheprd browser open"));
 }
 
@@ -364,6 +374,8 @@ fn the_desktop_on_another_computer_cannot_open_paths_here() {
     let text = describe(Origin::new(Device::Desktop, Via::Remote));
     assert!(text.contains("over SSH"));
     assert!(text.contains("cannot open files or folders"));
+    assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(!text.contains("small"));
 }
 

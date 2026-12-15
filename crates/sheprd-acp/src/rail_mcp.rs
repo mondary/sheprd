@@ -12,13 +12,16 @@ use std::{
 
 use serde_json::{Value, json};
 use sheprd_chat_protocol::{
-    ClientKind, ClientMessage, Command, CommandId, EndpointId, MAX_RAIL_PANELS, REVISION,
-    RailPanel, ServerMessage, VERSION, endpoint_address, read_frame, write_frame,
+    ClientKind, ClientMessage, Command, CommandId, EndpointId, MAX_RAIL_PANELS,
+    MAX_WORKTREE_RAIL_PANELS, REVISION, RailPanel, RailScope, RailSource, ServerMessage, VERSION,
+    WorktreeRailPanel, endpoint_address, read_frame, write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
 use sheprd_mcp::{Annotations, Call, Handler, ServerInfo, Tool, ToolResult, UnknownTool};
 
+mod merge;
 mod schema;
+mod show;
 #[cfg(test)]
 mod tests;
 
@@ -45,7 +48,7 @@ pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
     let handler = RailHandler { address };
     let info = ServerInfo {
         name: NAME.to_owned(),
-        title: Some("Sheprd right sidebar".to_owned()),
+        title: Some("Sheprd chat views and right sidebar".to_owned()),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
     sheprd_mcp::serve(info, BufReader::new(io::stdin()), io::stdout(), handler)?;
@@ -59,11 +62,19 @@ pub(crate) struct RailHandler {
 impl Handler for RailHandler {
     fn instructions(&mut self) -> Option<String> {
         Some(
-            "These tools manage structured panels in this chat's right sidebar (beside Pull \
-             requests, TODO, Shells, and Changed files). Use `rail_upsert` with a stable `id` \
-             to create or update a live progress tracker, interactive checklist, metric grid, \
-             item list, key-value metadata, score bar, table, or log tail in place without \
-             spamming the transcript. Use `rail_remove` when finished."
+            "Use `show` to show the person an interactive view in the chat itself: a table to \
+             pick from, a chart, a comparison, a diagram, or a form, drawn natively. For a requested GitHub PR merge, use \
+             `request_pull_request_merge` for confirmation in Sheprd. The other \
+             tools manage structured panels in the chat right sidebar, which the user \
+             may call the context pane or right pane (beside Pull requests, TODO, Shells, and \
+             Changed files). Use `rail_upsert` with a stable `id` to create or update a live \
+             progress tracker, interactive checklist, metric grid, findings list, key-value \
+             metadata, score bar, table, or log tail in place without spamming the transcript. \
+             Pass `\"scope\": \"worktree\"` to share panels (such as security findings or review \
+             checklists) across every chat tab in the same worktree; omit `scope` (or pass \
+             `\"tab\"`) for this chat tab only. Use `rail_remove` when finished. \
+             To show tests live while they run, which a tool call between commands \
+             cannot, run them with `sheprd chat rail run --name NAME -- COMMAND` instead."
                 .to_owned(),
         )
     }
@@ -82,17 +93,26 @@ impl Handler for RailHandler {
             open_world_hint: false,
         });
         vec![
+            show::tool(),
+            merge::tool(),
             Tool {
                 name: UPSERT.to_owned(),
                 title: Some("Add or update a right-sidebar panel".to_owned()),
                 description: format!(
-                    "Create or replace a panel in this chat's right sidebar by stable `id` \
-                     (up to {MAX_RAIL_PANELS} panels). Each item in `body` is tagged with `type` \
-                     (see `$defs.component` in the input schema). Example: \
-                     `{{\"id\":\"build\",\"title\":\"Build\",\"body\":[\
-                     {{\"type\":\"progress\",\"label\":\"Tests\",\"value\":3,\"max\":4,\"tone\":\"accent\"}},\
-                     {{\"type\":\"checklist\",\"items\":[{{\"id\":\"lint\",\"label\":\"Clippy\",\"checked\":true,\"interactive\":true}}]}},\
-                     {{\"type\":\"actions\",\"buttons\":[{{\"label\":\"Re-run\",\"tone\":\"accent\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Re-run tests\"}}}}]}}]}}`."
+                    "Create or replace a panel in the right sidebar by stable `id` \
+                     (up to {MAX_RAIL_PANELS} tab panels and {MAX_WORKTREE_RAIL_PANELS} worktree \
+                     panels). Pass `\"scope\": \"worktree\"` to share the panel across every chat \
+                     tab in this worktree (ideal for findings or status from a background agent); \
+                     default `\"tab\"` updates only this chat. Each item in `body` is tagged with \
+                     `type` (see `$defs.component` in the input schema). Example: \
+                     `{{\"scope\":\"worktree\",\"id\":\"security\",\"title\":\"Security Findings\",\"body\":[\
+                     {{\"type\":\"list\",\"items\":[{{\"title\":\"SQL injection in auth.rs:42\",\"dot\":\"danger\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Fix SQL injection in auth.rs:42\"}}}}]}}]}}`. \
+                     A button's `send` action shows its whole prompt and sends it to you once \
+                     the user confirms; `merge_pull_request` merges a pull request after the \
+                     user confirms and the app re-reads it as ready. Give a \
+                     button `when` conditions (`pr_ready`, `pr_conflicts`, `checks_failed`, \
+                     `greptile_below`) and the app shows it only while one holds, so a Merge \
+                     button can wait for green checks and a Fix button for a conflict."
                 ),
                 input_schema: schema::upsert_input_schema(),
                 annotations: write,
@@ -101,12 +121,14 @@ impl Handler for RailHandler {
                 name: REMOVE.to_owned(),
                 title: Some("Remove a right-sidebar panel".to_owned()),
                 description:
-                    "Remove a previously added panel from this chat's right sidebar by `id`."
+                    "Remove a previously added panel from the right sidebar by `id`. Pass \
+                     `\"scope\": \"worktree\"` to remove a worktree-shared panel."
                         .to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "id": { "type": "string", "minLength": 1, "maxLength": 64 }
+                        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                        "scope": { "type": "string", "enum": ["tab", "worktree"], "default": "tab" }
                     },
                     "required": ["id"]
                 }),
@@ -115,11 +137,14 @@ impl Handler for RailHandler {
             Tool {
                 name: LIST.to_owned(),
                 title: Some("List right-sidebar panels".to_owned()),
-                description: "List the panels currently shown in this chat's right sidebar."
+                description: "List the panels currently shown in the right sidebar. Pass \
+                              `\"scope\": \"tab\"`, `\"worktree\"`, or `\"all\"` (default)."
                     .to_owned(),
                 input_schema: json!({
                     "type": "object",
-                    "properties": {}
+                    "properties": {
+                        "scope": { "type": "string", "enum": ["all", "tab", "worktree"], "default": "all" }
+                    }
                 }),
                 annotations: read_only,
             },
@@ -128,17 +153,42 @@ impl Handler for RailHandler {
 
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool> {
         match call.name.as_str() {
+            merge::NAME => Ok(self.request_merge(&call.arguments)),
+            show::NAME => Ok(self.show(&call.arguments)),
             UPSERT => Ok(self.upsert(&call.arguments)),
             REMOVE => Ok(self.remove(&call.arguments)),
-            LIST => Ok(self.list()),
+            LIST => Ok(self.list(&call.arguments)),
             _ => Err(UnknownTool),
         }
     }
 }
 
+fn parse_scope(args: &serde_json::Map<String, Value>) -> Result<RailScope, &'static str> {
+    match args.get("scope") {
+        None => Ok(RailScope::Tab),
+        Some(value) => match value.as_str() {
+            Some("tab") => Ok(RailScope::Tab),
+            Some("worktree") => Ok(RailScope::Worktree),
+            _ => Err("Invalid `scope`: expected `tab` or `worktree`."),
+        },
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 impl RailHandler {
     fn upsert(&self, args: &serde_json::Map<String, Value>) -> ToolResult {
-        let panel: RailPanel = match serde_json::from_value(Value::Object(args.clone())) {
+        let scope = match parse_scope(args) {
+            Ok(scope) => scope,
+            Err(error) => return ToolResult::error(error),
+        };
+        let mut panel_args = args.clone();
+        panel_args.remove("scope");
+        let panel: RailPanel = match serde_json::from_value(Value::Object(panel_args)) {
             Ok(panel) => panel,
             Err(error) => return ToolResult::error(format!("Invalid rail panel JSON: {error}")),
         };
@@ -147,18 +197,38 @@ impl RailHandler {
         }
         let id = panel.id.clone();
         let title = panel.title.clone();
-        match send_command(
-            &self.address,
-            Command::UpsertRailPanel {
+        let command = match scope {
+            RailScope::Tab => Command::UpsertRailPanel {
                 panel: Box::new(panel),
             },
-        ) {
-            Ok(()) => ToolResult::text(format!("Updated right-sidebar panel `{id}` ({title}).")),
+            RailScope::Worktree => Command::UpsertWorktreeRailPanel {
+                panel: Box::new(WorktreeRailPanel {
+                    panel,
+                    source: RailSource::Agent,
+                    owner: None,
+                    run_id: None,
+                    updated_at: Some(unix_now()),
+                }),
+            },
+        };
+        match send_command(&self.address, command) {
+            Ok(()) => match scope {
+                RailScope::Tab => {
+                    ToolResult::text(format!("Updated right-sidebar panel `{id}` ({title})."))
+                }
+                RailScope::Worktree => ToolResult::text(format!(
+                    "Updated worktree right-sidebar panel `{id}` ({title})."
+                )),
+            },
             Err(error) => ToolResult::error(error),
         }
     }
 
     fn remove(&self, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let scope = match parse_scope(args) {
+            Ok(scope) => scope,
+            Err(error) => return ToolResult::error(error),
+        };
         let Some(id) = args
             .get("id")
             .and_then(Value::as_str)
@@ -166,21 +236,45 @@ impl RailHandler {
         else {
             return ToolResult::error("Give a valid panel `id`.");
         };
-        match send_command(
-            &self.address,
-            Command::RemoveRailPanel { id: id.to_owned() },
-        ) {
-            Ok(()) => ToolResult::text(format!("Removed right-sidebar panel `{id}`.")),
+        let command = match scope {
+            RailScope::Tab => Command::RemoveRailPanel { id: id.to_owned() },
+            RailScope::Worktree => Command::RemoveWorktreeRailPanel { id: id.to_owned() },
+        };
+        match send_command(&self.address, command) {
+            Ok(()) => match scope {
+                RailScope::Tab => ToolResult::text(format!("Removed right-sidebar panel `{id}`.")),
+                RailScope::Worktree => {
+                    ToolResult::text(format!("Removed worktree right-sidebar panel `{id}`."))
+                }
+            },
             Err(error) => ToolResult::error(error),
         }
     }
 
-    fn list(&self) -> ToolResult {
-        match fetch_panels(&self.address) {
-            Ok(panels) => match serde_json::to_string_pretty(&panels) {
-                Ok(text) => ToolResult::text(text),
-                Err(error) => ToolResult::error(format!("Could not format panels: {error}")),
+    fn list(&self, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let filter = match args.get("scope") {
+            None => "all",
+            Some(value) => match value.as_str() {
+                Some(scope @ ("all" | "tab" | "worktree")) => scope,
+                _ => {
+                    return ToolResult::error(
+                        "Invalid `scope`: expected `all`, `tab`, or `worktree`.",
+                    );
+                }
             },
+        };
+        match fetch_panels(&self.address) {
+            Ok((tab, worktree)) => {
+                let value = match filter {
+                    "tab" => json!(tab),
+                    "worktree" => json!(worktree),
+                    _ => json!({ "tab": tab, "worktree": worktree }),
+                };
+                match serde_json::to_string_pretty(&value) {
+                    Ok(text) => ToolResult::text(text),
+                    Err(error) => ToolResult::error(format!("Could not format panels: {error}")),
+                }
+            }
             Err(error) => ToolResult::error(error),
         }
     }
@@ -198,8 +292,11 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
         auth: false,
+        viewed: false,
         client: ClientKind::Cli,
         drafts: false,
+        initial_tail: 0,
+        lazy_media: false,
         revision: REVISION,
         since: None,
         version: VERSION,
@@ -249,12 +346,14 @@ fn send_command(address: &Path, command: Command) -> Result<(), String> {
     Err("Timed out waiting for acknowledgement.".to_owned())
 }
 
-fn fetch_panels(address: &Path) -> Result<Vec<RailPanel>, String> {
+fn fetch_panels(address: &Path) -> Result<(Vec<RailPanel>, Vec<WorktreeRailPanel>), String> {
     let (mut reader, _writer) = connect(address)?;
     let deadline = Instant::now() + WAIT;
     for _ in 0..MAX_MESSAGES {
         match next_message(&mut reader, deadline)? {
-            ServerMessage::Snapshot { transcript, .. } => return Ok(transcript.rail_panels),
+            ServerMessage::Snapshot { transcript, .. } => {
+                return Ok((transcript.rail_panels, transcript.worktree_rail_panels));
+            }
             ServerMessage::Bye { .. } => return Err("Chat refused the connection.".to_owned()),
             _ => {}
         }

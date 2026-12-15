@@ -10,7 +10,7 @@
 //! (see [`log_layer`]).
 
 pub use crate::{
-    sidebar::hosted::{Action, Drag, HostedState, Menu, Palette, Stamp},
+    sidebar::hosted::{Action, Drag, HostedState, Menu, NewWorktreeEdit, Palette, Stamp},
     window::host_regions::{Region, Sizes},
 };
 
@@ -183,8 +183,12 @@ impl Host {
         let window_handle = window.window_handle();
         // The first host installs the app, and its view checks for updates
         // as the app's first window does.
+        // A secondary app leaves updating to the primary (`instance.rs`).
         let updater = startup.map(|startup| {
             install(startup, cx);
+            if crate::instance::is_secondary() {
+                return crate::updater::Updater::default();
+            }
             let updates = cx.global::<InitialAppearance>().config.updates;
             let mut updater = crate::updater::Updater::start(updates.channel);
             updater.set_auto_update(updates.auto_update);
@@ -203,6 +207,7 @@ impl Host {
             view.use_sound(sound);
             if let Some(updater) = updater {
                 view.updater = updater;
+                view.note_secondary(cx);
             }
             view
         });
@@ -230,6 +235,31 @@ impl Host {
     /// What holds the keyboard for the terminals and pages.
     pub fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
         self.window.read(cx).focus.clone()
+    }
+
+    /// What holds the keyboard while a native menu or dialog is open.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn menu_focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        self.window.read(cx).menu.focus.clone()
+    }
+
+    /// What takes the keyboard when focus rests on nothing or the host window:
+    /// an open native menu or dialog keeps it, otherwise the terminal.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn idle_focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        let view = self.window.read(cx);
+        if (view.menu.page.is_some() && !view.hosted_picker_open())
+            || view.menu.application.is_some()
+        {
+            view.menu.focus.clone()
+        } else {
+            view.focus.clone()
+        }
+    }
+
+    #[cfg(all(test, feature = "moonframe"))]
+    pub(crate) fn from_window(window: Entity<SheprdWindow>) -> Self {
+        Self { window }
     }
 
     pub fn region(&self, region: Region, cx: &mut App) -> AnyView {
@@ -283,6 +313,15 @@ impl Host {
     /// Equal stamps say [`Self::state`] has nothing new from the window.
     pub fn stamp(&self, cx: &App) -> Stamp {
         self.window.read(cx).hosted_stamp()
+    }
+
+    /// Has the layout draw the new worktree dialog's form itself, from
+    /// `HostedState::new_worktree`, rather than the window drawing it.
+    pub fn draw_new_worktree(&self, layout: bool, cx: &mut App) {
+        self.window.update(cx, |view, cx| {
+            view.luau_new_worktree = layout;
+            cx.notify();
+        });
     }
 
     /// Does what a layout of mods asked.
@@ -344,7 +383,11 @@ struct CachedRegion {
 }
 
 impl Render for CachedRegion {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Its body's marks show only while Moonframe places this region.
+        if let Some(marks) = Marks::of(window, cx) {
+            marks.note_drawn(self.body.entity_id());
+        }
         AnyView::from(self.body.clone()).cached(StyleRefinement::default().size_full())
     }
 }

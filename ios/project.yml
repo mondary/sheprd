@@ -29,8 +29,8 @@ packages:
   # MoonKit draws screens written in Luau (SheprdRemote/Luau, Luau/). The
   # app links MoonKit and MoonUI only, never MoonLive: tools/luau_store_audit.sh.
   MoonKit:
-    url: https://github.com/moonframehq/moonswift
-    revision: 66bbde39e8ef4a07dbdf074cd027fd9d0650961d
+    url: https://github.com/moonframehq/moonframe
+    revision: 8977dba15bd58753c8c38de5b33b2e4dad861027
   SheprdRemoteCore:
     path: SheprdRemoteCore
 
@@ -40,10 +40,21 @@ targets:
     platform: iOS
     sources:
       - SheprdRemote
+      - path: ../assets/icons/sheprd-github-app-200.png
+        buildPhase: resources
       - Shared
       # Bundled as is, folders kept: Luau/pull-requests/main.luau.
       - path: Luau
         type: folder
+      - path: ../assets/card-fonts/FiraCode-Regular.ttf
+        buildPhase: resources
+      - path: ../assets/card-fonts/FiraCode-Bold.ttf
+        buildPhase: resources
+      - path: ../assets/card-fonts/notices/UsageCardFonts.txt
+        buildPhase: resources
+      # What runs a chat's Luau components, shared with Android.
+      - path: ../design/components/kit.luau
+        buildPhase: resources
     dependencies:
       - package: MoonKit
         product: MoonKit
@@ -95,8 +106,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Sheprd reads the pairing QR code Sheprd shows on your computer, and takes photos you send to a chat.
-        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking.
+        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking, and before it opens a secret in your vault.
         NSMicrophoneUsageDescription: Sheprd listens while you dictate a prompt or talk to it, transcribing it on your phone.
+        NSPhotoLibraryAddUsageDescription: Sheprd saves usage cards, pictures and videos to Photos when you ask.
         NSSpeechRecognitionUsageDescription: Sheprd transcribes your dictated prompts and spoken commands on your phone.
         NSLocalNetworkUsageDescription: Sheprd talks to Sheprd on your computers over your local network.
         NSBonjourServices: [_herdr-remote._tcp]
@@ -186,6 +198,7 @@ targets:
       - path: SheprdRemote/Keychain.swift
       - path: SheprdRemote/PreparedImage.swift
       - path: SheprdRemote/RemoteClient.swift
+      - path: SheprdRemote/Sessions.swift
     dependencies:
       - package: SheprdRemoteCore
     info:
