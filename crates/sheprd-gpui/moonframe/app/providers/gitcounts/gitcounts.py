@@ -71,11 +71,27 @@ def icon_for(root: str):
             return None
         stat = source.stat()
         key = (stat.st_mtime_ns, stat.st_size)
+        cached = COPIED.get(str(source))
+        if cached is not None and cached[0] == key and cached[1].is_file():
+            return str(cached[1])
         CACHE.mkdir(parents=True, exist_ok=True)
-        dest = CACHE / f"gitcounts-{hashlib.sha1(str(source).encode()).hexdigest()[:12]}{source.suffix}"
-        if COPIED.get(str(source)) != key or not dest.is_file():
+        base = hashlib.sha1(str(source).encode()).hexdigest()[:12]
+        # The app keeps every image it drew under its path for the whole
+        # run: copy the icon under a content-versioned name, so an edited
+        # icon gets a new path the view loads instead of the old cached one.
+        digest = hashlib.sha1(source.read_bytes()).hexdigest()[:12]
+        dest = CACHE / f"gitcounts-{base}-{digest}{source.suffix}"
+        if not dest.is_file():
             shutil.copyfile(source, dest)
-            COPIED[str(source)] = key
+        # Drop older copies of this checkout's icon; the view no longer
+        # names them.
+        for stale in CACHE.glob(f"gitcounts-{base}*{source.suffix}"):
+            if stale != dest:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        COPIED[str(source)] = (key, dest)
         return str(dest)
     except Exception:
         return None

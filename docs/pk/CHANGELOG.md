@@ -2,6 +2,12 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.14] - 2026-12-17
+
+### Fixed
+
+- The project icon at the foot of Details follows a changed `icon.png`: the `gitcounts` provider now copies it under a content-versioned cache name, so the app draws the new icon instead of its cached old path.
+
 ## [2026.11.15] - 2026-11-30
 
 ### Fixed
