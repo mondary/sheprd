@@ -2,6 +2,23 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.15] - 2026-12-17
+
+### Changed
+
+- Synced `pk/app` onto upstream main `07ffd544` (302 commits, including official releases `v20261215.266` and `v20261216.286`): latest upstream fixes and features while keeping the PK build (Spaces groups/Today/search/status filters, Details pane and icon, project size pill, commit graph and GitHub link, PK status bar, PK theme/creator profile, isolated PK profile/state/socket/files).
+- Kept the PK Spaces sidebar mod across upstream's worktrees header rewrite, preserving the PK interface and its filters.
+
+### Fixed
+
+- The project icon at the foot of Details follows a changed `icon.png`: the `gitcounts` provider copies it under a content-versioned cache name, so the app draws the new icon instead of its cached old path.
+
+## [2026.12.14] - 2026-12-17
+
+### Fixed
+
+- The project icon at the foot of Details follows a changed `icon.png`: the `gitcounts` provider copies it under a content-versioned cache name, so the app draws the new icon instead of its cached old path.
+
 ## [2026.12.13] - 2026-12-15
 
 ### Fixed

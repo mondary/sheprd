@@ -427,7 +427,7 @@ local function shared_notice(focused)
 		else `This workspace works in the same folder as {other}: both see the same files, index, and branch.`
 	return ui.column {
 		gap = "small",
-		ui.text { "Not a linked worktree", weight = "semibold", tone = if focused.shared_checkout == "contended" then "warning" else nil },
+		ui.text { "Shared checkout", weight = "semibold", tone = if focused.shared_checkout == "contended" then "warning" else nil },
 		ui.text { text, tone = "muted", wrap = true },
 		ui.column { msg = { command = "new_worktree" }, to = "provider:sheprd", list_row(),
 			ui.icon { "folder", size = "small" }, ui.text { "New worktree…", truncate = true } },
