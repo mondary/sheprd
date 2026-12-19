@@ -41,7 +41,7 @@ const SELECTION_ALPHA: u32 = 0x59;
 /// find at a glance among the others.
 const MATCH_ALPHA: u32 = 0x4d;
 const CURRENT_MATCH_ALPHA: u32 = 0xa6;
-const REPORT_INTERVAL: Duration = Duration::from_secs(5);
+const REPORT_INTERVAL: Duration = Duration::from_secs(30);
 const SLOW_PAINT: Duration = Duration::from_millis(16);
 const SCROLLBAR_INSET: f32 = 1.;
 

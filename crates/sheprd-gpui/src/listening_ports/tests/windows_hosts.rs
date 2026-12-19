@@ -62,7 +62,10 @@ fn the_script_lists_listeners_and_reads_their_environment() {
     assert!(script.contains("[HerdrEnvironment]::Of("));
     assert!(script.contains("'HERDR_WORKSPACE_ID'"));
     assert!(script.contains("'HC_TERMINAL_ID'"));
-    assert!(script.contains("Start-Sleep -Seconds 5\n"));
+    assert!(script.contains(&format!(
+        "Start-Sleep -Seconds {}\n",
+        super::super::INTERVAL.as_secs()
+    )));
     assert!(!script.contains("__"), "every placeholder is filled");
     // The C# here-string ends at the start of its own line, as PowerShell
     // requires.

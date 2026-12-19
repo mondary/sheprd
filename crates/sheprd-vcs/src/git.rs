@@ -40,11 +40,11 @@ use std::{
 
 /// Status refreshes touch the disk, so they are slow-polled and only for the
 /// checkout the chrome is actually showing.
-const REFRESH: Duration = Duration::from_secs(5);
+const REFRESH: Duration = Duration::from_secs(10);
 const ERROR_BACKOFF: Duration = Duration::from_secs(60);
 /// Rows the user is not working in change rarely and cost a process each, so
 /// they refresh slowly and a failure waits longer still.
-const PROBE_REFRESH: Duration = Duration::from_secs(30);
+const PROBE_REFRESH: Duration = Duration::from_secs(60);
 const PROBE_BACKOFF: Duration = Duration::from_secs(300);
 /// One scan per second at most, and a bounded cache: a daemon listing hundreds
 /// of workspaces cannot turn into hundreds of queued probes.

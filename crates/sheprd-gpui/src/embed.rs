@@ -315,6 +315,12 @@ impl Host {
         self.window.read(cx).hosted_state(cx)
     }
 
+    /// Only the machine's load, which changes without the window noticing.
+    pub fn loads(&self, cx: &App) -> (serde_json::Value, serde_json::Value) {
+        let view = self.window.read(cx);
+        (view.hosted_load(), view.hosted_device_loads())
+    }
+
     /// Equal stamps say [`Self::state`] has nothing new from the window.
     pub fn stamp(&self, cx: &App) -> Stamp {
         self.window.read(cx).hosted_stamp()

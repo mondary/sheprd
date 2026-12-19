@@ -18,7 +18,7 @@ mod sessions;
 /// How often an unchanged folder is read again. The provider ticks more often
 /// (its `provider.toml` interval) only to notice another focused worktree,
 /// which nothing else tells it about: that is read at once.
-const REFRESH: Duration = Duration::from_secs(5);
+const REFRESH: Duration = Duration::from_secs(10);
 /// What Git gets in all to describe the focused folder.
 const GIT_BUDGET: Duration = Duration::from_secs(2);
 

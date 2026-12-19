@@ -78,7 +78,10 @@ fn the_script_carries_the_gpu_choice_and_the_interval() {
         let script = script(gpu);
         assert!(script.contains(line), "{gpu}");
         assert!(script.contains("cpu-idle"));
-        assert!(script.contains("Start-Sleep -Seconds 2\n"));
+        assert!(script.contains(&format!(
+            "Start-Sleep -Seconds {}\n",
+            super::super::INTERVAL.as_secs()
+        )));
         assert!(!script.contains("__"), "every placeholder is filled");
     }
 }

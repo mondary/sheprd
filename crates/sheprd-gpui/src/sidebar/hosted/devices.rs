@@ -105,7 +105,7 @@ impl SheprdWindow {
 
     /// Each listed device's load by its id, as its row in the sidebar
     /// shows it: see [`Self::hosted_device_load`].
-    pub(super) fn hosted_device_loads(&self) -> Value {
+    pub(crate) fn hosted_device_loads(&self) -> Value {
         Value::Object(
             self.displayed_devices()
                 .into_iter()

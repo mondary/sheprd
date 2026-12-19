@@ -50,7 +50,7 @@ pub(crate) use tunnel::Tunnel;
 pub(crate) use tunnel::{Key, Tunnels};
 
 /// Ports open and close at human pace; `lsof` is not free on a busy machine.
-const INTERVAL: Duration = Duration::from_secs(5);
+const INTERVAL: Duration = Duration::from_secs(10);
 /// A host that could not be scanned is tried again after this long.
 const RETRY: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);

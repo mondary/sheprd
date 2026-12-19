@@ -39,7 +39,7 @@ type Drawable = (
 
 /// The most frames a second a repeating mark asks for. A window can show
 /// many at once, and a turning or pulsing mark reads as smooth at this rate.
-pub(crate) const MAX_FPS: f32 = 30.;
+pub(crate) const MAX_FPS: f32 = 20.;
 
 /// One reserved slot: where it landed, the clip it landed under, and how to
 /// draw the mark there.

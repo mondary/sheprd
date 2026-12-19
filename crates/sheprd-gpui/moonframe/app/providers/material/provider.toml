@@ -1,5 +1,5 @@
 # Optional Material Icon Theme pack for the native Details pane.
 # Rust in src/luau_window/material.rs.
 kind     = "native"
-interval = 10.0
+interval = 30.0
 publish  = "latest"

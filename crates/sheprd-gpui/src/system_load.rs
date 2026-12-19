@@ -49,7 +49,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const INTERVAL: Duration = Duration::from_secs(2);
+const INTERVAL: Duration = Duration::from_secs(5);
 /// A host that could not be reached is tried again after this long.
 const RETRY: Duration = Duration::from_secs(30);
 /// macOS hosts spend one second of this measuring CPU.

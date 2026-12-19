@@ -48,7 +48,7 @@ const NAME: &str = "sheprd-moonframe";
 struct Layout;
 /// How often state is read anyway: the machine's load, the activity counts
 /// and Git's marks change without the window saying so.
-const REFRESH: Duration = Duration::from_secs(2);
+const REFRESH: Duration = Duration::from_secs(5);
 /// Actions waiting for the UI: clicks, so few. More are dropped, not queued.
 const ACTION_QUEUE: usize = 64;
 /// One provider's data: `app.<name>`, published as it changes. Each part of
@@ -181,6 +181,18 @@ impl Feeds {
             .offer(&mut last.new_worktree, state.new_worktree);
         let theme = self.theme.offer(&mut last.theme, state.theme);
         device_load && load && main && new_worktree && theme
+    }
+
+    /// Only the load feeds, which change without the window saying so.
+    fn offer_load(
+        &self,
+        last: &mut Published,
+        load: Value,
+        device_load: Value,
+    ) -> bool {
+        let device_load = self.device_load.offer(&mut last.device_load, device_load);
+        let load = self.load.offer(&mut last.load, load);
+        device_load && load
     }
 }
 
@@ -820,11 +832,16 @@ fn publish_state(
                     cx.try_global::<crate::sidebar::hosted::project_groups::Groups>()
                         .map_or(0, |groups| groups.revision()),
                 );
-                if due || stamp.as_ref() != Some(&now) {
+                if stamp.as_ref() != Some(&now) {
                     let state = host.state(cx);
                     follow.apply(&state.palette, cx);
                     let delivered = feeds.offer(&mut last, state);
                     stamp = delivered.then_some(now);
+                } else if due {
+                    // Nothing the mods show changed: only the machine's load,
+                    // which moves on its own, is read and offered again.
+                    let (load, device_load) = host.loads(cx);
+                    feeds.offer_load(&mut last, load, device_load);
                 }
             });
             if alive.is_err() {

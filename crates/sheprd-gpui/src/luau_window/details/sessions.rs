@@ -9,7 +9,7 @@ use std::{
 };
 
 const LIMIT: usize = 100;
-const REFRESH: Duration = Duration::from_secs(10);
+const REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default)]
 pub(super) struct Reader {
