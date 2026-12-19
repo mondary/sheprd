@@ -169,12 +169,41 @@ local function worst_status(sessions)
 	return worst
 end
 
-local function lead_star(row, group, lead, theme)
-	local is_lead = lead == row.id
+-- A group stores its leads as a list; older saves kept one session id.
+local function lead_ids(value)
+	if type(value) == "string" then return { value } end
+	local ids = {}
+	if type(value) == "table" then
+		for _, id in ipairs(value) do
+			if type(id) == "string" then table.insert(ids, id) end
+		end
+	end
+	return ids
+end
+
+local function lead_lookup(ids)
+	local lookup = {}
+	for _, id in ipairs(ids) do lookup[id] = true end
+	return lookup
+end
+
+local function fallback_lead_key(group, section)
+	if section and section.device and section.device.id == "local" then return group.folder end
+	return nil
+end
+
+local function group_lead_ids(leads, key, fallback)
+	local value = leads[key]
+	if value == nil and fallback then value = leads[fallback] end
+	return lead_ids(value)
+end
+
+local function lead_star(row, group, leads, theme)
+	local is_lead = leads[row.id] == true
 	return ui.row {
 		class = if is_lead then "spaces-lead-star spaces-lead-star-on" else "spaces-lead-star",
 		align = "center", justify = "center", shrink = false, width = 16, height = 16,
-		msg = { set_lead = { group = group, session = if is_lead then nil else row.id } },
+		msg = { set_lead = { group = group, session = row.id } },
 		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
 		ui.icon { name = if is_lead then "star-fill" else "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
 	}
@@ -351,12 +380,25 @@ return mod {
 			announce_filter = true
 		elseif type(msg) == "table" and msg.set_lead then
 			local group = msg.set_lead.group
+			local session = msg.set_lead.session
 			if group then
-				if msg.set_lead.session then
-					state.leads[group] = msg.set_lead.session
+				local prefix, folder = string.match(group, "^(.-)\0(.+)$")
+				local fallback = if prefix == "local" then folder else nil
+				local ids = group_lead_ids(state.leads, group, fallback)
+				if session == nil then
+					ids = {}
 				else
-					state.leads[group] = nil
+					local found
+					for index, id in ipairs(ids) do
+						if id == session then
+							found = index
+							break
+						end
+					end
+					if found then table.remove(ids, found) else table.insert(ids, session) end
 				end
+				if fallback then state.leads[fallback] = nil end
+				state.leads[group] = if #ids > 0 then ids else nil
 			end
 		elseif type(msg) == "table" and msg.pin_group then
 			local key = msg.pin_group
@@ -522,21 +564,19 @@ return mod {
 			if visible or state.show_hidden then
 				table.insert(visible_keys, key)
 				local folded = state.collapsed[key] == true
-				local lead = state.leads[key] or (section.device and section.device.id == "local" and state.leads[group.folder])
-				local lead_row
-				if lead then
-					for _, row in group.sessions do
-						if row.id == lead then lead_row = row end
-					end
-				end
-				local lead_matches = false
-				if lead_row then
-					if searching then
-						lead_matches = name_match or search_matches(lead_row, state.query)
-					else
-						lead_matches = status_matches(lead_row, state.status_filters, agents_by_workspace)
-							and today_matches(lead_row, state.today, pinned)
-							and search_matches(lead_row, state.query)
+				local leads = lead_lookup(group_lead_ids(state.leads, key, fallback_lead_key(group, section)))
+				local lead_rows = {}
+				for _, row in group.sessions do
+					if leads[row.id] then
+						local lead_matches
+						if searching then
+							lead_matches = name_match or search_matches(row, state.query)
+						else
+							lead_matches = status_matches(row, state.status_filters, agents_by_workspace)
+								and today_matches(row, state.today, pinned)
+								and search_matches(row, state.query)
+						end
+						if lead_matches then table.insert(lead_rows, row) end
 					end
 				end
 				local count = if filtering then `{tostring(#matching)}/{tostring(#group.sessions)}` else tostring(#group.sessions)
@@ -558,14 +598,14 @@ return mod {
 					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
 					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
 					ui.text { count, size = "small", tone = "muted" },
-					if lead_row and lead_matches then ui.badge { "lead" } else false,
+					if #lead_rows > 0 then ui.badge { "lead" } else false,
 					ui.spacer(),
 					pin_group_button(key, pinned, theme),
 					status_dot { status = group_status, theme = theme },
 				})
 				if not folded then
-					if lead_row and lead_matches then
-						table.insert(rows, session_row(lead_row, key, lead, false, compact, theme, mains))
+					for _, lead_row in ipairs(lead_rows) do
+						table.insert(rows, session_row(lead_row, key, leads, false, compact, theme, mains))
 					end
 					for _, row in group.sessions do
 						local search_match = search_matches(row, state.query)
@@ -577,8 +617,8 @@ return mod {
 								and today_matches(row, state.today, pinned)
 								and (name_match or search_match)
 						end
-						if row.id ~= lead and included then
-							table.insert(rows, session_row(row, key, lead, false, compact, theme, mains))
+						if not leads[row.id] and included then
+							table.insert(rows, session_row(row, key, leads, false, compact, theme, mains))
 						end
 					end
 					if #matching == 0 then

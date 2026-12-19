@@ -221,6 +221,46 @@ fn a_pinned_project_stays_in_today_without_activity() {
 }
 
 #[test]
+fn several_sessions_can_be_leads_of_the_same_group() {
+    let mut workspace = open(vec![device(
+        "local",
+        "Local",
+        vec![
+            session("a", "Alpha", Some("/projects/code/a"), "idle"),
+            session("b", "Beta", Some("/projects/code/b"), "idle"),
+            session("c", "Gamma", Some("/projects/code/c"), "idle"),
+        ],
+    )]);
+    let group = "local\0/projects/code";
+    let lead = |session: &str| {
+        Data::map([(
+            "set_lead",
+            Data::map([("group", group.into()), ("session", session.into())]),
+        )])
+    };
+    let position = |workspace: &Workspace, label: &str| {
+        shown(workspace)
+            .iter()
+            .position(|text| text == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+
+    click(&mut workspace, lead("b"));
+    click(&mut workspace, lead("c"));
+    let view = shown(&workspace);
+    let beta = view.iter().position(|text| text == "Beta").unwrap();
+    let gamma = view.iter().position(|text| text == "Gamma").unwrap();
+    let alpha = view.iter().position(|text| text == "Alpha").unwrap();
+    assert!(beta < alpha && gamma < alpha, "{view:?}");
+    assert!(view.iter().any(|text| text == "lead"), "{view:?}");
+
+    // Clicking a filled star removes only that session from the leads.
+    click(&mut workspace, lead("b"));
+    assert!(position(&workspace, "Gamma") < position(&workspace, "Alpha"));
+    assert!(position(&workspace, "Alpha") < position(&workspace, "Beta"));
+}
+
+#[test]
 fn filters_name_the_all_and_today_choices() {
     let mut workspace = fixture();
     click(&mut workspace, "filter".into());
