@@ -105,6 +105,7 @@ fn shown(patches: &[(&str, &str)], sidebar_visible: bool) -> (Vec<String>, Vec<S
     }
     std::fs::write(mods.join("main.luau"), source).unwrap();
     let mut workspace = Workspace::open(Roots::new([app, fixture.path().to_path_buf()]), true);
+    workspace.set_languages(&["en-US"]);
     let rows = Data::List(vec![
         session(
             "webstore",
@@ -165,7 +166,7 @@ fn shown(patches: &[(&str, &str)], sidebar_visible: bool) -> (Vec<String>, Vec<S
 #[test]
 fn sessions_group_themselves_by_parent_folder() {
     let (shown, marked) = shown(&[], true);
-    for name in ["Chrome", "Macos", "Sans dossier"] {
+    for name in ["Chrome", "Macos", "No folder"] {
         assert!(
             shown.iter().any(|text| text == name),
             "missing {name}: {shown:?}"

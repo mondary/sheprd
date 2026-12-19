@@ -10,9 +10,10 @@ fn device(id: &str, label: &str, rows: Vec<Data>) -> Data {
     ])
 }
 
-fn open(devices: Vec<Data>) -> Workspace {
+fn open_in(devices: Vec<Data>, language: &str) -> Workspace {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([app]), true);
+    workspace.set_languages(&[language]);
     workspace.set_host(
         "sheprd",
         Data::map([
@@ -23,6 +24,10 @@ fn open(devices: Vec<Data>) -> Workspace {
     );
     workspace.flush();
     workspace
+}
+
+fn open(devices: Vec<Data>) -> Workspace {
+    open_in(devices, "en-US")
 }
 
 fn shown(workspace: &Workspace) -> Vec<String> {
@@ -280,6 +285,26 @@ fn filters_name_the_all_and_today_choices() {
         1,
         "{strings:?}"
     );
+}
+
+#[test]
+fn spaces_labels_are_translated_in_french() {
+    let mut workspace = open_in(
+        vec![device(
+            "local",
+            "Local",
+            vec![session("working", "Working", Some("/projects/code/a"), "working")],
+        )],
+        "fr",
+    );
+    click(&mut workspace, "filter".into());
+    let strings = shown(&workspace);
+    for expected in ["Espaces", "Aujourd’hui", "Tous", "Aujourd’hui · tous statuts"] {
+        assert!(
+            strings.iter().any(|text| text == expected),
+            "missing {expected}: {strings:?}"
+        );
+    }
 }
 
 #[test]

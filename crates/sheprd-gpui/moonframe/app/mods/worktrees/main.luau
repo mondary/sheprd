@@ -8,6 +8,10 @@ local UNGROUPED = "__ungrouped"
 local worktree_row = use "sheprd-row"
 local status_dot = use "sheprd-status-dot"
 
+local function t(id, args)
+	return ui.t(id, args)
+end
+
 local function button(text, message, to, tooltip)
 	return ui.row {
 		class = "spaces-tool", align = "center", padding = "small", msg = message, to = to, tooltip = tooltip,
@@ -19,7 +23,7 @@ local function new_session_button()
 	return ui.row {
 		class = "spaces-tool", align = "center", justify = "center",
 		shrink = false, width = 22, height = 22,
-		msg = { command = "new_workspace" }, to = SHEPRD, tooltip = "New session",
+		msg = { command = "new_workspace" }, to = SHEPRD, tooltip = t("worktrees-new-session"),
 		ui.icon { name = "plus", size = "small" },
 	}
 end
@@ -27,7 +31,7 @@ end
 local function command_button()
 	return ui.row {
 		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
-		msg = { command = "command_palette" }, to = SHEPRD, tooltip = "Command palette",
+		msg = { command = "command_palette" }, to = SHEPRD, tooltip = t("worktrees-command-palette"),
 		ui.icon { name = "command", size = "small" },
 	}
 end
@@ -35,7 +39,7 @@ end
 local function sidebar_toggle_button()
 	return ui.row {
 		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
-		msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = "Toggle sidebar",
+		msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = t("worktrees-toggle-sidebar"),
 		ui.icon { name = "panel-left", size = "small" },
 	}
 end
@@ -44,7 +48,7 @@ local function filter_button(active)
 	return ui.row {
 		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
 		align = "center", justify = "center", shrink = false,
-		msg = "filter", tooltip = "Filter sessions by status or recent work",
+		msg = "filter", tooltip = t("worktrees-filter-sessions"),
 		ui.icon { name = "filter", size = "small" },
 	}
 end
@@ -54,16 +58,16 @@ local function today_button(active)
 	return ui.row {
 		class = if active then "spaces-tool spaces-tool-active" else "spaces-tool",
 		align = "center", gap = "small", shrink = false, height = 20,
-		msg = { today = not active }, tooltip = "Today — sessions used today, any status",
+		msg = { today = not active }, tooltip = t("worktrees-today-tooltip"),
 		ui.icon { name = "calendar-days", size = "small" },
-		ui.text { "Today", size = "small" },
+		ui.text { t("worktrees-today"), size = "small" },
 	}
 end
 
 local function collapse_button(collapsed)
 	return ui.row {
 		class = "spaces-tool", align = "center", justify = "center", shrink = false, width = 22, height = 22,
-		msg = { collapse_all = not collapsed }, tooltip = if collapsed then "Expand all groups" else "Collapse all groups",
+		msg = { collapse_all = not collapsed }, tooltip = if collapsed then t("worktrees-expand-all") else t("worktrees-collapse-all"),
 		ui.icon { name = if collapsed then "chevron-down" else "chevron-up", size = "small" },
 	}
 end
@@ -132,7 +136,7 @@ local function group_of(row)
 end
 
 local function group_name(key)
-	if key == UNGROUPED then return "Sans dossier" end
+	if key == UNGROUPED then return t("worktrees-no-folder") end
 	return string.match(key, "([^/\\]+)$") or key
 end
 
@@ -204,7 +208,7 @@ local function lead_star(row, group, leads, theme)
 		class = if is_lead then "spaces-lead-star spaces-lead-star-on" else "spaces-lead-star",
 		align = "center", justify = "center", shrink = false, width = 16, height = 16,
 		msg = { set_lead = { group = group, session = row.id } },
-		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
+		tooltip = if is_lead then t("worktrees-remove-lead") else t("worktrees-make-lead"),
 		ui.icon { name = if is_lead then "star-fill" else "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
 	}
 end
@@ -216,7 +220,7 @@ local function pin_group_button(group, pinned, theme)
 		class = if pinned then "spaces-pin spaces-pin-on" else "spaces-pin",
 		align = "center", justify = "center", shrink = false, width = 16, height = 16,
 		msg = { pin_group = group },
-		tooltip = if pinned then "Stop showing this project in Today" else "Always show this project in Today",
+		tooltip = if pinned then t("worktrees-pin-stop") else t("worktrees-pin-start"),
 		ui.icon { name = "pin", size = "small", style = { color = if pinned then theme.accent else theme.muted } },
 	}
 end
@@ -245,8 +249,8 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 				ui.row { align = "center", gap = "small", label },
 				if secondary then ui.text { secondary, truncate = true, size = "small", style = { color = theme.muted } } else false,
 			},
-			if row.muted then ui.icon { "bell-off", size = "small", style = { color = theme.muted }, tooltip = "Notifications muted" } else false,
-			if row.teleported then ui.icon { "send", size = "small", style = { color = theme.accent }, tooltip = "Uncommitted work teleported" } else false,
+			if row.muted then ui.icon { "bell-off", size = "small", style = { color = theme.muted }, tooltip = t("worktrees-notifications-muted") } else false,
+			if row.teleported then ui.icon { "send", size = "small", style = { color = theme.accent }, tooltip = t("worktrees-teleported") } else false,
 			if row.dirty then ui.icon { "pencil", size = "small", style = { color = theme.warning } } else false,
 			if row.ahead and row.ahead > 0 then ui.text { `↑{row.ahead}`, size = "small", style = { color = theme.accent } } else false,
 			if row.behind and row.behind > 0 then ui.text { `↓{row.behind}`, size = "small", style = { color = theme.muted } } else false,
@@ -255,7 +259,7 @@ local function session_row(row, group, lead, filtered, layout, theme, mains)
 			if count_text(row.removed, "−") then ui.text { count_text(row.removed, "−"), size = "small", style = { color = theme.removed or theme.danger } } else false,
 			if row.group then ui.row {
 				msg = { toggle_repository = row.group, endpoint = row.endpoint }, to = SHEPRD,
-				tooltip = if row.collapsed then "Show worktrees" else "Hide worktrees",
+				tooltip = if row.collapsed then t("worktrees-show-worktrees") else t("worktrees-hide-worktrees"),
 				ui.icon { if row.collapsed then "chevron-right" else "chevron-down", size = "small", style = { color = theme.muted } },
 			} else false,
 			lead_star(row, group, lead, theme),
@@ -291,7 +295,7 @@ local function rail_view(devices, workspaces, theme)
 		ui.row {
 			class = "spaces-tool",
 			align = "center", justify = "center", width = 46, height = 32, shrink = false,
-			msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = "Expand the sidebar",
+			msg = { command = "toggle_sidebar" }, to = SHEPRD, tooltip = t("worktrees-expand-sidebar"),
 			ui.icon { name = "panel-left", size = "small" },
 		},
 	}
@@ -520,7 +524,7 @@ return mod {
 			local count = 0
 			for _, key in section.order do count += #section.groups[key].sessions end
 			local device = section.device
-			local label = device and device.label or "Device"
+			local label = device and device.label or t("worktrees-device")
 			local icon = if device and device.id ~= "local" then "server" else "laptop"
 			return ui.row {
 				class = "spaces-device",
@@ -590,7 +594,7 @@ return mod {
 				table.insert(rows, ui.row {
 					class = "spaces-group",
 					align = "center", shrink = false, height = 20, style = group_style,
-					msg = { fold_group = key }, tooltip = if folded then "Show sessions" else "Hide sessions",
+					msg = { fold_group = key }, tooltip = if folded then t("worktrees-show-sessions") else t("worktrees-hide-sessions"),
 					ui.row {
 						class = "spaces-fold", align = "center", justify = "center", shrink = false,
 						ui.icon { if folded then "chevron-right" else "chevron-down", size = "small" },
@@ -598,7 +602,7 @@ return mod {
 					ui.icon { "folder", size = "small", style = { color = color or theme.muted } },
 					ui.text { group.name, weight = "semibold", size = "small", truncate = true, style = { color = color or theme.foreground } },
 					ui.text { count, size = "small", tone = "muted" },
-					if #lead_rows > 0 then ui.badge { "lead" } else false,
+					if #lead_rows > 0 then ui.badge { t("worktrees-lead") } else false,
 					ui.spacer(),
 					pin_group_button(key, pinned, theme),
 					status_dot { status = group_status, theme = theme },
@@ -625,7 +629,7 @@ return mod {
 						table.insert(rows, ui.row {
 							class = "spaces-empty-group", align = "center", height = 18,
 							style = { padding = { x = 6 } },
-							ui.text { "No matching session", size = "small", tone = "muted" },
+							ui.text { t("worktrees-no-matching-session"), size = "small", tone = "muted" },
 						})
 					end
 				end
@@ -645,8 +649,8 @@ return mod {
 			table.insert(chips, ui.row {
 				class = if #state.status_filters == 0 and not state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
 				align = "center", gap = "small", shrink = false, height = 20,
-				msg = { status_filter = "all" }, tooltip = `All sessions — {all_count}`,
-				ui.text { "All", size = "small" },
+				msg = { status_filter = "all" }, tooltip = t("worktrees-all-sessions", { count = all_count }),
+				ui.text { t("worktrees-all"), size = "small" },
 			})
 			for _, status in { "working", "blocked", "done", "idle", "unknown" } do
 				table.insert(chips, ui.row {
@@ -654,7 +658,7 @@ return mod {
 						then "spaces-tool spaces-tool-active" else "spaces-tool",
 					align = "center", justify = "center", shrink = false, width = 22, height = 20,
 					msg = { status_filter = status },
-					tooltip = (string.gsub(status, "^%l", string.upper)) .. " — " .. tostring(status_counts[status]),
+					tooltip = t("worktrees-status-count", { status = t("worktrees-status-" .. status), count = status_counts[status] }),
 					status_dot { status = status, theme = theme, height = 10 },
 				})
 			end
@@ -663,9 +667,9 @@ return mod {
 				class = if state.today then "spaces-tool spaces-tool-active" else "spaces-tool",
 				align = "center", gap = "small", shrink = false, height = 20,
 				msg = { today = not state.today },
-				tooltip = `Today — used today or active now, any status ({today_count})`,
+				tooltip = t("worktrees-today-count", { count = today_count }),
 				ui.icon { "calendar-days", size = "small" },
-				ui.text { "Today · any status", size = "small", truncate = true },
+				ui.text { t("worktrees-today-any-status"), size = "small", truncate = true },
 			})
 		end
 
@@ -681,7 +685,7 @@ return mod {
 				gap = "none", shrink = false,
 				ui.row {
 					class = "spaces-toolbar", height = 26, shrink = false, align = "center", style = { gap = 2 },
-					ui.text { "Spaces", weight = "bold", truncate = true, size = "small" },
+					ui.text { t("worktrees-spaces"), weight = "bold", truncate = true, size = "small" },
 					today_button(state.today),
 					ui.spacer(),
 					new_session_button(), command_button(),
@@ -693,7 +697,7 @@ return mod {
 					align = "center", style = { gap = 4, padding = { x = 6, y = 3 } },
 					ui.input {
 						id = "spaces-search", grow = true, value = state.query,
-						placeholder = "Search sessions and groups", change = { query = true },
+						placeholder = t("worktrees-search"), change = { query = true },
 						keys = { escape = "clear-query" },
 					},
 					if state.query ~= "" then button("×", "clear-query") else false,
@@ -706,20 +710,20 @@ return mod {
 			ui.column {
 				grow = true, scroll = true, scrollbar = false,
 				ui.column { shrink = false, gap = "none", table.unpack(rows) },
-				if #rows == 0 then ui.row { style = { padding = { x = 6 } }, ui.text { "No matching sessions", tone = "muted" } } else false,
+				if #rows == 0 then ui.row { style = { padding = { x = 6 } }, ui.text { t("worktrees-no-matching-sessions"), tone = "muted" } } else false,
 			},
 			if hidden > 0 and not state.show_hidden then ui.row {
 				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
 				style = { gap = 4, padding = { x = 6 } },
-				ui.text { `{hidden} {if hidden == 1 then "group" else "groups"} hidden by the filter`, size = "small", tone = "muted" },
+				ui.text { t("worktrees-hidden-groups", { count = hidden }), size = "small", tone = "muted" },
 				ui.spacer(),
-				button("Show all", "show-hidden"),
+				button(t("worktrees-show-all"), "show-hidden"),
 			} elseif state.show_hidden then ui.row {
 				class = "spaces-hidden-groups", align = "center", shrink = false, height = 20,
 				style = { gap = 4, padding = { x = 6 } },
-				ui.text { "Showing empty groups", size = "small", tone = "muted" },
+				ui.text { t("worktrees-showing-empty"), size = "small", tone = "muted" },
 				ui.spacer(),
-				button("Hide", "hide-hidden"),
+				button(t("worktrees-hide"), "hide-hidden"),
 			} else false,
 		}
 	end,
