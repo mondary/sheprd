@@ -31,6 +31,9 @@ fn the_choices_are_system_then_each_language() {
 #[test]
 fn languages_go_by_their_own_names() {
     assert_eq!(crate::i18n::endonym(&Locale::FALLBACK), "English");
+    let french: Locale = "fr".parse().unwrap();
+    assert!(crate::i18n::selectable().contains(&french));
+    assert_eq!(crate::i18n::endonym(&french), "Français");
     let missing: Locale = "tlh".parse().unwrap();
     assert_eq!(crate::i18n::endonym(&missing), "tlh");
 }
