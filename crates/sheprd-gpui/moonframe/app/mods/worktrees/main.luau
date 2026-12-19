@@ -85,8 +85,8 @@ local function status_matches(row, filters, agents_by_workspace)
 	return false
 end
 
-local function today_matches(row, wanted)
-	if not wanted then return true end
+local function today_matches(row, wanted, pinned)
+	if not wanted or pinned then return true end
 	-- Agent work, or a session brought to the front: both count as used.
 	return row.worked_today == true or row.used_today == true
 end
@@ -177,6 +177,18 @@ local function lead_star(row, group, lead, theme)
 		msg = { set_lead = { group = group, session = if is_lead then nil else row.id } },
 		tooltip = if is_lead then "Remove the group lead" else "Make this session the group lead",
 		ui.icon { name = if is_lead then "star-fill" else "star", size = "small", style = { color = if is_lead then theme.accent else theme.muted } },
+	}
+end
+
+-- A pinned project stays listed in Today even when no session in it was used
+-- today; it only speaks to the Today preset, not to the status filters.
+local function pin_group_button(group, pinned, theme)
+	return ui.row {
+		class = if pinned then "spaces-pin spaces-pin-on" else "spaces-pin",
+		align = "center", justify = "center", shrink = false, width = 16, height = 16,
+		msg = { pin_group = group },
+		tooltip = if pinned then "Stop showing this project in Today" else "Always show this project in Today",
+		ui.icon { name = "pin", size = "small", style = { color = if pinned then theme.accent else theme.muted } },
 	}
 end
 
@@ -289,6 +301,8 @@ return mod {
 		[".spaces-device"] = { color = "muted-foreground" },
 		[".spaces-lead-star"] = { radius = 3 },
 		[".spaces-lead-star:hover"] = { background = "list-hover" },
+		[".spaces-pin"] = { radius = 3 },
+		[".spaces-pin:hover"] = { background = "list-hover" },
 		[".spaces-fold"] = { width = 18, height = 18, radius = 3, color = "muted-foreground" },
 		[".spaces-fold:hover"] = { background = "list-hover", color = "foreground" },
 	},
@@ -300,6 +314,7 @@ return mod {
 			query = "",
 			collapsed = {},
 			leads = previous and previous.leads or {},
+			pins = previous and previous.pins or {},
 			show_hidden = false,
 		}
 	end,
@@ -342,6 +357,13 @@ return mod {
 				else
 					state.leads[group] = nil
 				end
+			end
+		elseif type(msg) == "table" and msg.pin_group then
+			local key = msg.pin_group
+			if state.pins[key] == true then
+				state.pins[key] = nil
+			else
+				state.pins[key] = true
 			end
 		elseif type(msg) == "table" and msg.fold_group then
 			local key = msg.fold_group
@@ -476,6 +498,7 @@ return mod {
 			end
 			for _, key in section.order do
 			local group = section.groups[key]
+			local pinned = state.pins[key] == true
 			local name_match = searching and string.find(string.lower(group.name), string.lower(state.query), 1, true) ~= nil
 			local matching = {}
 			for _, row in group.sessions do
@@ -488,7 +511,7 @@ return mod {
 					included = name_match or search_match
 				else
 					included = status_matches(row, state.status_filters, agents_by_workspace)
-						and today_matches(row, state.today)
+						and today_matches(row, state.today, pinned)
 						and (name_match or search_match)
 				end
 				if included then
@@ -512,7 +535,7 @@ return mod {
 						lead_matches = name_match or search_matches(lead_row, state.query)
 					else
 						lead_matches = status_matches(lead_row, state.status_filters, agents_by_workspace)
-							and today_matches(lead_row, state.today)
+							and today_matches(lead_row, state.today, pinned)
 							and search_matches(lead_row, state.query)
 					end
 				end
@@ -537,6 +560,7 @@ return mod {
 					ui.text { count, size = "small", tone = "muted" },
 					if lead_row and lead_matches then ui.badge { "lead" } else false,
 					ui.spacer(),
+					pin_group_button(key, pinned, theme),
 					status_dot { status = group_status, theme = theme },
 				})
 				if not folded then
@@ -550,7 +574,7 @@ return mod {
 							included = name_match or search_match
 						else
 							included = status_matches(row, state.status_filters, agents_by_workspace)
-								and today_matches(row, state.today)
+								and today_matches(row, state.today, pinned)
 								and (name_match or search_match)
 						end
 						if row.id ~= lead and included then

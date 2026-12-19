@@ -419,6 +419,24 @@ fn a_collapsed_sidebar_keeps_the_project_tiles() {
 }
 
 #[test]
+fn a_pinned_project_is_restored_into_today() {
+    let (shown, marked) = shown(
+        &[
+            ("today = false,", "today = true,"),
+            (
+                "pins = previous and previous.pins or {},",
+                "pins = { [\"local\\0/Users/me/PROJECTS/Macos\"] = true },",
+            ),
+        ],
+        true,
+    );
+    assert!(shown.iter().any(|text| text == "Macos"), "{shown:?}");
+    assert!(shown.iter().any(|text| text == "SheprdPK"), "{shown:?}");
+    assert!(!shown.iter().any(|text| text == "Chrome"), "{shown:?}");
+    assert!(marked.is_empty(), "{marked:?}");
+}
+
+#[test]
 fn a_search_finds_sessions_outside_the_active_today_filter() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let fixture = tempfile::tempdir().unwrap();

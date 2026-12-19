@@ -194,6 +194,33 @@ fn a_pinned_lead_does_not_bypass_the_today_filter() {
 }
 
 #[test]
+fn a_pinned_project_stays_in_today_without_activity() {
+    let mut workspace = fixture();
+    let pin = Data::map([("pin_group", "local\0/projects/quiet".into())]);
+    click(&mut workspace, pin.clone());
+    click(&mut workspace, "filter".into());
+    click(&mut workspace, Data::map([("today", true.into())]));
+    let today = shown(&workspace);
+    assert!(today.iter().any(|text| text == "Working"), "{today:?}");
+    assert!(today.iter().any(|text| text == "Idle"), "{today:?}");
+
+    // The pin speaks to Today only: another status filter still hides it.
+    click(
+        &mut workspace,
+        Data::map([("status_filter", "blocked".into())]),
+    );
+    let blocked = shown(&workspace);
+    assert!(!blocked.iter().any(|text| text == "Idle"), "{blocked:?}");
+    assert!(blocked.iter().any(|text| text == "Blocked"), "{blocked:?}");
+
+    click(&mut workspace, Data::map([("today", true.into())]));
+    click(&mut workspace, pin);
+    let unpinned = shown(&workspace);
+    assert!(unpinned.iter().any(|text| text == "Working"), "{unpinned:?}");
+    assert!(!unpinned.iter().any(|text| text == "Idle"), "{unpinned:?}");
+}
+
+#[test]
 fn filters_name_the_all_and_today_choices() {
     let mut workspace = fixture();
     click(&mut workspace, "filter".into());
