@@ -2,6 +2,44 @@
 
 Local fork versions; upstream release notes are generated separately.
 
+## [2026.12.21] - 2026-12-22
+
+### Changed
+
+- Synced `pk/app` onto official stable `v20261220.350` (200 commits since `07ffd544`, the only stable release in the range): upstream's fixes and features up to 20 December (Luau API named `sheprd.*` with `herdr` aliases kept, sidebar row drag order, Settled Stream redesign, release notes when clicking the version, scrollbar width and grab-area settings, etc.) while keeping every PK feature (Spaces groups/Today/search/status filters and FR translations, Details pane and icon, PK status bar, PK creator profile, compact sidebar buttons).
+- Kept the PK compact icon button for the sidebar's New action instead of upstream's `New ▾` text button and space-picker chevron.
+- Caught `docs/pk/CHANGELOG.md` up with 2026.12.16–2026.12.20: the status bar, About and update panel now show the build's real version (`PK 2026.12.21`) instead of staying on `PK 2026.12.15`.
+
+## [2026.12.20] - 2026-12-19
+
+### Added
+
+- French appears in **Settings > Language** (`Système (Français)` and `Français`): `locales/fr` catalogue with the language name and the main Settings and General page labels, on top of the Spaces translation.
+
+## [2026.12.19] - 2026-12-19
+
+### Added
+
+- French translation of Spaces through `ui.t` and the `moonframe/app/locales/{en-US,fr}/worktrees.ftl` catalogues: titles, filters, search, groups, leads, pins and tooltips show in French when the system language is French, with English as fallback.
+
+## [2026.12.18] - 2026-12-19
+
+### Added
+
+- Each Spaces group accepts several leads: clicking a session's star adds it to the group's leads (at the top, `lead` badge) without removing the others, and clicking a full star removes it; old single leads are read back automatically.
+
+## [2026.12.17] - 2026-12-19
+
+### Changed
+
+- Performance optimisations without removing features: Moonframe state is rebuilt only when it changes, background polls are spaced out (load 5 s, ports 10 s, Details 10 s/30 s, Git 10 s/60 s, Material icons 30 s, PK providers 10 s/60 s), animations are capped at 20 fps and the terminal image cache at 128 MB.
+
+## [2026.12.16] - 2026-12-19
+
+### Added
+
+- Each Spaces group's pin button keeps the project visible in the Today filter even when none of its sessions was started today; the state is remembered between launches and does not bypass the status filters.
+
 ## [2026.12.15] - 2026-12-17
 
 ### Changed
